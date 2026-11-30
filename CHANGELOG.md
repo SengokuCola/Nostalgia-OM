@@ -4,6 +4,20 @@ What changed in each version of Caduceus for OM-3, newest first. To install or u
 [install guide](docs/INSTALL.md). When you update, always copy the new `GUIDES.BIN` with the firmware, and keep your
 `LOOKS.BIN`, `EDITS.BIN` and `BUNDLES.BIN` (from v0.29 only the firmware: the rest is built in or kept in the camera).
 
+## Nostalgia-OM v0.6.0 · 2026-11-30
+
+- **机内 81 波段物理胶片暗房引擎 (`A53BENCH.DAT`)**：
+  - 拍摄后由相机内部 64 位协处理器直接从 12-bit RAW 进行光谱乳剂、防光晕与颗粒冲洗，输出 20MP 物理胶片成片，并完整写入方向、焦距、光圈、快门、ISO、拍摄时间与镜头型号等 EXIF 信息（动态写入当前胶卷名称）。
+  - 暗房即时显影预览升级为 4:3 无拉伸居中显示与 4×4 抗锯齿缩放，并按胶片工艺区分显影观感（C-41 / ECN-2 负片反转显影，E-6 / Instant 正像浮现），移除多余进度条。
+- **CMOS 偏移合成模式 (`S2SHIFT.DAT`)**：
+  - 支持机内 **28.3MP 四角偏移高像素合成** 与 **XPan 宽画幅拼接**，成片同样完整保留拍摄 EXIF；与物理胶片选卷自动互斥切换。
+- **走片窗胶卷盒体验与稳定性升级**：
+  - **光谱彩虹条**：开机首次打开胶卷盒即自动识别卡上 `.PHF` 物理胶卷并显示 16 段彩虹条，无需先半按快门。
+  - **长按 OK 开关滤镜**：关闭滤镜后左侧胶卷罐与彩虹条变为黑白，且上下滚动切换胶卷时保持关闭状态。
+  - **开盒预览、关盒纯净**：打开胶卷盒时右侧实时预览当前卷色调，关闭后自动恢复原厂中性 Live View 且不改动相机白平衡；重新打开胶卷盒立即恢复滤镜预览。
+  - **快速切卷防重启**：为胶卷盒 `fb_apply` 加入单线程 250ms 节流合并与松键/确认补发，彻底消除快速连按上下键切卷导致的系统队列拥堵重启，同时修复折叠屏开机重启问题。
+- **LookLab v0.6.0**：同步更新内置 `A53BENCH.DAT` 与暗房静态产物，发版流水线自动打包 `A53BENCH.DAT`、`S2SHIFT.DAT` 并同步构建上传 LookLab Windows 安装包。
+
 ## Nostalgia-OM v0.2.1 · 2026-11-25
 
 - 合并 0.1.1-SL 的按卷 Sunlit 重着色，保留旧胶片库通过第 20 卷名称启用效果的方式。
