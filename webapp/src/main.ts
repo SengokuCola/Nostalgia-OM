@@ -308,6 +308,27 @@ function modal(title: string, body: Node, actions: (HTMLElement | null)[] = []):
   return dlg;
 }
 
+function confirmModal(title: string, message: string, okText = '确定', cancelText = '取消'): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean, dlg: HTMLDialogElement) => {
+      if (settled) return;
+      settled = true;
+      dlg.close();
+      resolve(ok);
+    };
+    const cancelBtn = h('button', { class: 'btn', type: 'button' }, cancelText);
+    const okBtn = h('button', { class: 'btn primary', type: 'button' }, okText);
+    const dlg = modal(title, h('p', { style: 'margin:0;line-height:1.6' }, message), [cancelBtn, okBtn]);
+    cancelBtn.onclick = () => finish(false, dlg);
+    okBtn.onclick = () => finish(true, dlg);
+    dlg.addEventListener('close', () => {
+      if (!settled) { settled = true; resolve(false); }
+    });
+    okBtn.focus();
+  });
+}
+
 async function copy(text: string, what = 'Copied') {
   try { await navigator.clipboard.writeText(text); toast(what); } catch { toast('Copy failed: select the text and copy it by hand', 'err'); }
 }
@@ -2761,7 +2782,21 @@ function om3InstallDialog() {
      h('a', { class: 'btn primary', href: project + '/releases', target: '_blank', rel: 'noopener' }, '固件下载')]);
 }
 
-type DirHandle = { name: string; getDirectoryHandle(n: string, o?: { create?: boolean }): Promise<DirHandle>; getFileHandle(n: string, o?: { create?: boolean }): Promise<{ createWritable(): Promise<{ write(d: BlobPart): Promise<void>; close(): Promise<void> }> }>; values(): AsyncIterable<{ name: string }> };
+type FileHandle = {
+  getFile(): Promise<File>;
+  createWritable(): Promise<{ write(d: BlobPart): Promise<void>; close(): Promise<void> }>;
+};
+type DirHandle = {
+  name: string;
+  getDirectoryHandle(n: string, o?: { create?: boolean }): Promise<DirHandle>;
+  getFileHandle(n: string, o?: { create?: boolean }): Promise<FileHandle>;
+  values(): AsyncIterable<{ name: string }>;
+};
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 async function om3ToCard(status: HTMLElement) {
   const pick = (window as unknown as { showDirectoryPicker?: (o?: object) => Promise<DirHandle> }).showDirectoryPicker;
   if (!pick) return;
@@ -2773,19 +2808,46 @@ async function om3ToCard(status: HTMLElement) {
   }
   const rootName = dir.name.replace(/[\\/]+$/, '');
   const destination = rootName.toUpperCase() === 'OM3MOD' ? 'OM3MOD' : (rootName ? `${rootName}/OM3MOD` : 'OM3MOD');
-  if (!confirm(`将「${O.name}」写入 ${destination}，并替换其中同名的配方文件？`)) return;
+  const ok = await confirmModal('写入 SD 卡', `将「${O.name}」写入 ${destination}，并替换其中同名的配方文件？`, '开始写入', '取消');
+  if (!ok) return;
   try {
+    const t0 = performance.now();
     status.textContent = `正在准备配方文件…`;
     const files = await cardFiles((msg) => { status.textContent = msg; });
     let om3 = dir;
     if (rootName.toUpperCase() !== 'OM3MOD') om3 = await dir.getDirectoryHandle('OM3MOD', { create: true });
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
-      status.textContent = `正在写入 ${destination} (${i + 1}/${files.length})：${f.name}…`;
-      const w = await (await om3.getFileHandle(f.name, { create: true })).createWritable();
-      await w.write(f.data as BlobPart); await w.close();
-    }
-    status.textContent = `已写入 ${destination}（共 ${files.length} 个文件）。现在可以将卡插回相机。`;
+
+    let done = 0, written = 0, skipped = 0;
+    let nextIdx = 0;
+    const CONCURRENCY = 4;
+    const worker = async () => {
+      while (nextIdx < files.length) {
+        const f = files[nextIdx++];
+        let same = false;
+        try {
+          const existing = await om3.getFileHandle(f.name);
+          const oldFile = await existing.getFile();
+          if (oldFile.size === f.data.length) {
+            const oldBytes = new Uint8Array(await oldFile.arrayBuffer());
+            same = bytesEqual(oldBytes, f.data);
+          }
+        } catch { /* file does not exist yet */ }
+        if (same) {
+          skipped++;
+        } else {
+          const fh = await om3.getFileHandle(f.name, { create: true });
+          const w = await fh.createWritable();
+          await w.write(f.data as BlobPart);
+          await w.close();
+          written++;
+        }
+        done++;
+        status.textContent = `正在写入 ${destination} (${done}/${files.length}${skipped ? `，跳过 ${skipped} 个未变动` : ''})：${f.name}…`;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    status.textContent = `已更新 ${destination}（写入 ${written} 个，跳过 ${skipped} 个未变动，共 ${files.length} 个文件，耗时 ${sec} 秒）。现在可以将卡插回相机。`;
   } catch (e) { status.textContent = `写入失败，${(e as Error).message}`; }
 }
 

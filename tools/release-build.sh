@@ -37,7 +37,7 @@ bundle="$work/$name"
 release="$bundle/releases/$version"
 mkdir -p "$release" "$bundle/firmware"
 python3 firmware/build.py --stock "$stock" --toolchain "${OM3_TOOLCHAIN:?set OM3_TOOLCHAIN to the binutils build directory}" \
-    --out "$build" --version "$version" --highlight-trial
+    --out "$build" --version "$version" --without-sunlit --is-center-shift-test --a53-bench
 python3 tools/mkpatch.py --stock "$stock" --build "$build" --version "$version" \
     --name "Nostalgia 怀旧" --description "Firmware patch for OM SYSTEM OM-3 firmware 1.1" --out "$release/patch.json"
 
@@ -46,6 +46,8 @@ cp CHANGELOG.md "$bundle/"
 cp firmware/{patch,frames}.py "$bundle/firmware/"
 cp "$build/"{GUIDES,LABELS,TONES}.BIN "$release/"
 cp "$build/"{LOOKS.BIN,CURVES.BIN} "$release/"
+cp tools/a53_bench/A53BENCH.DAT "$release/"
+cp tools/a53_shift/S2SHIFT.DAT "$release/"
 cp releases/v0.40.2/DEBUG.TXT "$release/"
 
 # Test through the same launcher entry point and compare against the developer build.
@@ -55,6 +57,8 @@ cmp "$build/E1479999.BIN" "$reconstructed/DCOLYMP/E1479999.BIN"
 for card_file in GUIDES.BIN LABELS.BIN TONES.BIN LOOKS.BIN CURVES.BIN; do
     cmp "$build/$card_file" "$reconstructed/OM3MOD/$card_file"
 done
+cmp tools/a53_bench/A53BENCH.DAT "$reconstructed/OM3MOD/A53BENCH.DAT"
+cmp tools/a53_shift/S2SHIFT.DAT "$reconstructed/OM3MOD/S2SHIFT.DAT"
 
 mkdir -p "$output"
 output=$(cd "$output" && pwd)

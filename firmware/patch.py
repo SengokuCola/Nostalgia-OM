@@ -247,7 +247,7 @@ def main():
     film_files = [name for name in ('CURVES.BIN', 'LOOKS.BIN') if (template / name).is_file()]
     if any((out / 'OM3MOD' / name).exists() for name in ('LOOKS.BIN', 'CURVES.BIN', 'PROFILES.BIN')):
         film_files = []
-    cards = [n for n in ('GUIDES.BIN', 'LABELS.BIN', 'TONES.BIN') if (rdir / n).is_file()]   # page labels + Extras code (v0.20), Extras dial labels (v0.20), split toning guides (v0.26); none from v0.29 (built into the firmware)
+    cards = [n for n in ('GUIDES.BIN', 'LABELS.BIN', 'TONES.BIN', 'A53BENCH.DAT', 'S2SHIFT.DAT') if (rdir / n).is_file()]   # built-in UI guides + A53 darkroom & shift stitcher engines
     for sub in ('DCOLYMP', 'restore') + (('OM3MOD',) if cards or film_files else ()):
         (out / sub).mkdir(parents=True, exist_ok=True)
     (out / 'DCOLYMP' / 'E1479999.BIN').write_bytes(pkg)
