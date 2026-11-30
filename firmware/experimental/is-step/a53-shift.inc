@@ -42,6 +42,8 @@ s2_a53_dat_path: .asciz "C:\\OM3MOD\\S2SHIFT.DAT"
 .balign 4
 s2_a53_rep_path: .asciz "C:\\OM3MOD\\S2A53.TXT"
 .balign 4
+s2_orf_mrd:      .asciz "rd"
+.balign 4
 .balign 4
 s2_orf_tpl:      .asciz "C:\\DCIM\\299OMSYS\\P2990001.ORF"
 .balign 4
@@ -597,17 +599,24 @@ s2_a53_run_v21:
  cmp 0,d0
  beq .Lorf_abort
 
- /* Open .ORF and stream into cached canvas+4096 in 512 KB chunks overlapped with A53! */
+ /* Open .ORF with Direct-DMA "rd" (fallback "r") into UNCACHED canvas+4096 in 1 MB chunks! */
+ mov sp,a0
+ add 40,a0
+ mov s2_orf_mrd,a1
+ call fopen,[],4
+ cmp 0,a0
+ bne 315f
  mov sp,a0
  add 40,a0
  mov s2_dng_mr,a1
  call fopen,[],4
  cmp 0,a0
  beq .Lorf_abort
+315:
  mov a0,(28,sp)                    /* FILE* */
- mov a2,d0
+ mov (s2_dng_raw_buf+0x40000000),d0 /* UNCACHED Pool-3 ptr (0xae...): zero MN cache pollution! */
  add S2_DNG_HDR,d0
- mov d0,(32,sp)                    /* cur_dst */
+ mov d0,(32,sp)                    /* cur_dst (uncached) */
  mov S2_ORF_MAX_RD,d0
  mov d0,(36,sp)                    /* rem_max */
  mov (12,sp),a0
@@ -617,7 +626,7 @@ s2_a53_run_v21:
  mov (36,sp),d1
  cmp 0,d1
  beq .Lorf_rd_end
- mov 524288,d0                     /* 512 KB chunk -> wakes A53 in ~80 ms! */
+ mov 1048576,d0                    /* 1 MB Direct-DMA chunk -> full UHS-II burst + wakes A53! */
  cmp d0,d1
  bls 32f
  mov d0,d1
@@ -635,8 +644,7 @@ s2_a53_run_v21:
  mov (36,sp),d1
  sub d0,d1
  mov d1,(36,sp)
- /* Flush this 512 KB chunk to DRAM and publish live avail bytes + orf_req = k+1! */
- call FLUSH,[d2,d3],16
+ /* Uncached DMA target already landed in DRAM — publish live avail bytes + orf_req = k+1! */
  mov (12,sp),a0
  mov d3,(108,a0)                   /* ctrl->orf_len = total_read so far */
  mov (24,sp),d0

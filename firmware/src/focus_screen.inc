@@ -579,19 +579,34 @@ fs_capture_geometry:
  mov (A53_PROG),d0
  cmp 0,d0
  beq 10f
- /* Full-screen darkroom developing canvas: read live panel W x H from 0x9bb80000+(panel<<15)! */
+ /* Exact 4:3 darkroom developing canvas (800x600 centered on 900x600 3:2 LCD -> ZERO stretching!) */
  mov (4,sp),d0
  asl 15,d0
  add 0x9bb80000,d0
  mov d0,a0
- mov (0x420,a0),d0
- exthu d0
- mov d0,(FS_LV_W)
- mov (0x424,a0),d0
- exthu d0
- mov d0,(FS_LV_H)
- clr d0
- mov d0,(12,sp)
+ mov (0x420,a0),d2                  /* panel_w (900 on LCD, 1024 on EVF) */
+ exthu d2
+ mov (0x424,a0),d1                  /* panel_h (600 on LCD, 768 on EVF) */
+ exthu d1
+ mov d1,(FS_LV_H)
+ mov d1,d0
+ asl2 d0                            /* panel_h * 4 */
+ clr d3
+ mov d3,mdr
+ mov 3,d3
+ divu d3,d0                         /* target_w = (panel_h * 4) / 3 (800 on LCD, 1024 on EVF) */
+ and -2,d0                          /* keep even pixel width */
+ clr d3                             /* x0 = 0 */
+ cmp d0,d2
+ bls 101f                           /* panel_w <= target_w -> full width */
+ mov d2,d3
+ sub d0,d3
+ lsr 1,d3                           /* x0 = (panel_w - target_w) / 2 (50 on 900x600 LCD!) */
+ and -2,d3
+ mov d0,d2
+101:
+ mov d2,(FS_LV_W)
+ mov d3,(12,sp)                     /* (y0=0 << 16) | x0 */
  jmp fs_captured_tile
 10:
  .endif

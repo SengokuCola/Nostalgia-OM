@@ -98,7 +98,21 @@ fb_event:
  bhi 4f
  mov d1,d0
  and 3,d0
+ beq 3f
+ /* Key release (and 3 == 1): flush deferred fb_apply once >= 180ms elapsed since last sx_set. */
+ cmp 1,d0
  bne fb_take
+ mov (FB_APPLY_DIRTY),d0
+ cmp 0,d0
+ beq fb_take
+ mov (FB_LAST_APPLY_US),d0
+ mov (USCLK),d1
+ sub d1,d0
+ and 0x7fffffff,d0
+ cmp 180000,d0
+ bcs fb_take
+ jmp fb_apply
+3:
  /* Up/left step back; down/right step forward. */
  btst 4,d1
  mov -1,d2
@@ -142,10 +156,10 @@ fb_dial:
  sub d3,d0
  mov d0,d3
 1:
- /* Limit work on a malformed encoder report. */
- cmp 255,d3
+ /* Limit work on a malformed or ultra-fast coalesced encoder report to 1 full lap (20). */
+ cmp 20,d3
  bls fb_steps
- mov 255,d3
+ mov 20,d3
  bra fb_steps
 fb_step:
  mov 1,d3
@@ -160,8 +174,20 @@ fb_steps:
  bne 2b
  mov d2,(FB_DIRECTION)
  mov d0,(FB_SLOT)
- clr d1
- mov d1,(FB_OFF)
+ /* Rate-limit heavy sx_set/manager calls to <= 1 per 250ms during rapid mashing (prevents RTOS queue flood). */
+ mov (FB_LAST_APPLY_US),d0
+ cmp 0,d0
+ beq 3f
+ mov (USCLK),d1
+ sub d1,d0
+ and 0x7fffffff,d0
+ cmp 250000,d0
+ bcc 3f
+ mov 1,d0
+ mov d0,(FB_APPLY_DIRTY)
+ jmp fb_take
+3:
+ /* Preserve FB_OFF state while browsing rolls; only long-press OK toggles filters ON/OFF! */
  jmp fb_apply
 /* The shooting router timestamps the press. Genifa's periodic message 1
  * reaches the GUI task even when the physical key sends no repeat reports. */
@@ -172,6 +198,27 @@ fb_steps:
 fb_gui_clock:
  cmp 1,d0
  bne 2f
+ /* Auto-start background SD worker lg_wk once full boot + card are ready (for boot-time
+  * ph_quick_scan rainbow bars AND full crash telemetry even before first half-press!). */
+ mov (lg_tid),d0
+ cmp 0,d0
+ bne 100f
+ mov (SECBITS),d0
+ and 0x3ff,d0
+ cmp 0x3ff,d0
+ bne 100f
+ mov (MS_A),d0
+ cmp 61440,d0
+ beq 1001f
+ mov (MS_B),d0
+ cmp 61440,d0
+ beq 1001f
+ mov (MS_C),d0
+ cmp 61440,d0
+ bne 100f
+1001:
+ call lg_mkw,[d2,d3,a2,a3],32
+100:
  .ifdef OM3_A53_BENCH
  mov (A53_PROG),d0
  mov (a53_armed+0x40000000),d1
@@ -206,6 +253,24 @@ fb_gui_clock:
  bcs 1f
  call fb_clock_due,[d2,d3,a2,a3],28
 1:
+ /* After Film Box closes (via OK or half-press), safely restore neutral stock Live View on GUI task
+  * ONLY when in shooting live view (LG_GUI == 0x0801 && UI_PSW == 2) and FB_SLOT == 0! */
+ mov (FB_LV_RESTORE),d0
+ cmp 0,d0
+ beq 103f
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ bne 103f
+ movhu (LG_GUI),d0
+ cmp 0x0801,d0
+ bne 103f
+ movbu (UI_PSW),d0
+ cmp 2,d0
+ bne 103f
+ clr d0
+ mov d0,(FB_LV_RESTORE)
+ call fb_neutral_lv,[d2,d3,a2,a3],40
+103:
  mov (396,sp),d0
 2:
  call fb_gui_message,[],4
@@ -281,6 +346,11 @@ fb_ok_decide:
  beq fb_apply
  cmp 2,d3
  bne fb_ok_done
+ mov (FB_APPLY_DIRTY),d0
+ cmp 0,d0
+ beq 5f
+ call fb_apply,[d2,d3,a2,a3],28    /* commit final roll on shooting task before closing Film Box */
+5:
  call fb_close,[d2,d3,a2,a3],24
 fb_ok_done:
  jmp fb_take
@@ -289,9 +359,20 @@ fb_ok_done:
 .balign 4
 fb_ok_start: .long 0
 .set FB_OK_START,fb_ok_start+0x40000000
+fb_lv_restore: .long 0
+.set FB_LV_RESTORE,fb_lv_restore+0x40000000
+fb_last_apply_us: .long 0
+.set FB_LAST_APPLY_US,fb_last_apply_us+0x40000000
+fb_apply_dirty: .long 0
+.set FB_APPLY_DIRTY,fb_apply_dirty+0x40000000
 
 .section .ext13,"ax"
 fb_apply:
+ clr d0
+ mov d0,(FB_APPLY_DIRTY)
+ mov (USCLK),d0
+ or 0x80000000,d0                  /* non-zero sentinel for USCLK */
+ mov d0,(FB_LAST_APPLY_US)
  mov (FB_SLOT),d2
  cmp 0,d2
  bne 1f
@@ -558,10 +639,12 @@ fb_open_off:
  mov d1,(FB_OPENED)
  mov (FS_ON),d0
  cmp 1,d0
- beq fb_take
+ beq 10f
  mov 1,d0
  mov d0,(FB_ARMED)
  mov d0,(FS_ON)
+10:
+ jmp fb_apply
 fb_take:
  mov 1,d0
  ret [d2,d3,a2,a3],28
@@ -606,6 +689,8 @@ fb_find:
 
 fb_close:
  clr d0
+ mov d0,(FB_APPLY_DIRTY)
+ clr d0
  call LOCK,[d2],8
  mov d0,(4,sp)
  mov (FB_SLOT),d0
@@ -630,6 +715,7 @@ fb_close:
  mov d0,(FB_Q_ACTIVE)
  mov 1,d1
  mov d1,(FB_RETIRE)
+ mov d1,(FB_LV_RESTORE)           /* restore pure stock neutral Live View once Film Box closes! */
  mov (4,sp),d0
  call UNLOCK,[d2],8
  call fs_clear,[d2,d3,a2,a3],24
@@ -829,7 +915,7 @@ fb_visible_lane:
  mov d3,d0
  mov a3,a0
  mov (4,sp),a1
- call fb_lane,[d2,d3,a2,a3],64
+ call fb_lane,[d2,d3,a2,a3],80
 1:
  add 10,a3
  mov d3,d0
@@ -850,6 +936,7 @@ fb_lane:
  mov a1,(8,sp)
  add -1,d0
  mov d0,(28,sp)
+ mov d0,(48,sp)                   /* preserve 0-based slot index (0..19) for ph_has_phf rainbow bar */
  asl 4,d0
  PVAL fb_lane_end
  mov (LPTR,a2),a0
@@ -1029,6 +1116,34 @@ fb_tag_row:
  mov d0,(40,sp)
  bne fb_tag_row
 fb_tag_done:
+ /* When filters are OFF (FB_OFF != 0), desaturate left film canisters to crisp B&W! */
+ mov (FB_OFF),d0
+ cmp 0,d0
+ beq fb_bw_skip
+ mov (4,sp),a3
+ movhu (a3),d0
+ mov FB_PITCH,d1
+ mulu d1,d0
+ mov (8,sp),a1
+ add d0,a1
+ add 88,a1
+ mov (20,sp),d2                     /* rem_rows = box_size */
+fb_bw_row:
+ mov a1,a0
+ mov (20,sp),d3
+ lsr 1,d3                           /* pairs = box_size / 2 */
+fb_bw_px:
+ mov (a0),d0
+ and 0x00ff00ff,d0
+ or 0x80008000,d0                   /* Cb=128, Cr=128 -> pure monochrome B&W! */
+ mov d0,(a0)
+ inc4 a0
+ add -1,d3
+ bne fb_bw_px
+ add FB_PITCH,a1
+ add -1,d2
+ bne fb_bw_row
+fb_bw_skip:
  mov (4,sp),a3
  movhu (6,a3),d0
  mov FB_PITCH,d1
@@ -1043,6 +1158,84 @@ fb_tag_done:
  sub d0,d1
  mov (12,sp),a0
  call fb_lane_name,[d2,d3,a2,a3],32
+ /* LookLab-style 16-stop spectral rainbow bar directly underneath the film NAME on the right side! */
+ mov d0,d1                          /* d1 = 1 (single-line) or 2 (two-line) */
+ mov (48,sp),d0
+ cmp 20,d0
+ bcc fb_rb_skip
+ mov ph_has_phf+0x40000000,a0
+ movbu (d0,a0),d0
+ cmp 1,d0
+ bne fb_rb_skip
+ mov (4,sp),a3
+ movhu (6,a3),d0                    /* name_y */
+ cmp 2,d1
+ bne 11f
+ add 38,d0                          /* 2-line name bottom + gap */
+ bra 12f
+11:
+ add 27,d0                          /* 1-line name bottom + gap */
+12:
+ cmp 595,d0
+ bcc fb_rb_skip
+ mov FB_PITCH,d1
+ mulu d1,d0
+ mov (8,sp),a1
+ add d0,a1
+ movhu (4,a3),d0                    /* name_x */
+ and -2,d0                          /* align to YC422 2-px pair */
+ mov 234,d3
+ sub d0,d3                          /* available width */
+ cmp 72,d3
+ bls 13f
+ mov 72,d3                          /* sleek 72px wide LookLab rainbow accent bar */
+13:
+ lsr 1,d3                           /* pairs */
+ cmp 4,d3
+ bcs fb_rb_skip
+ add d0,d0
+ add d0,a1
+ mov d3,(52,sp)                     /* save pairs */
+ mov 16*256,d0
+ clr d1
+ mov d1,mdr
+ divu d3,d0
+ mov d0,(56,sp)                     /* save step_q8 */
+ mov fb_rainbow_lut,a2
+ mov 3,d1                           /* 3px tall sleek spectral bar */
+ mov d1,(60,sp)
+fb_rb_row:
+ mov a1,a0
+ mov (52,sp),d3
+ clr d2
+fb_rb_px:
+ mov d2,d0
+ lsr 8,d0
+ cmp 15,d0
+ bls 14f
+ mov 15,d0
+14:
+ asl2 d0
+ mov (d0,a2),d0
+ mov (FB_OFF),d1
+ cmp 0,d1
+ beq 15f
+ and 0x00ff00ff,d0
+ or 0x80008000,d0                   /* muted monochrome bar when filter is OFF */
+15:
+ mov d0,(a0)
+ inc4 a0
+ mov (56,sp),d0
+ add d0,d2
+ add -1,d3
+ bne fb_rb_px
+ add FB_PITCH,a1
+ mov (60,sp),d0
+ add -1,d0
+ mov d0,(60,sp)
+ bne fb_rb_row
+fb_rb_skip:
+ mov (4,sp),a3
  movhu (8,a3),d0
  cmp 0,d0
  beq fb_lane_end
@@ -1081,7 +1274,7 @@ fb_caption_char:
  add 44,a3
  bra fb_caption_char
 fb_lane_end:
- ret [d2,d3,a2,a3],64
+ ret [d2,d3,a2,a3],80
 
 .section .ext12,"ax"
 fb_footer:
@@ -1271,16 +1464,21 @@ fb_lane_name:
  mov a2,a0
  mov a3,a1
  add 11*FB_PITCH,a1
+ mov 2,d0
+ mov d0,(8,sp)                      /* 2-line name */
  bra 4f
 1:
  mov a2,a0
  mov a3,a1
+ mov 1,d0
+ mov d0,(8,sp)                      /* 1-line name */
 4:
  mov d2,d0
  cmp 0,d0
  beq 5f
  call fb_text_count,[d2,d3,a2,a3],24
 5:
+ mov (8,sp),d0
  ret [d2,d3,a2,a3],32
 
 fb_line_count:
@@ -1546,6 +1744,10 @@ fb_next_page:
  ret [],0
 .balign 4
 fb_head: .asciz "Custom"
+.balign 4
+fb_rainbow_lut:
+ .long 0xcb766776,0xc77f597f,0xc3884a88,0xbc913f91,0xb09c369c,0xa4a72da7,0x7c9a469a,0x548c5e8c
+ .long 0x3d857785,0x37838f83,0x3182a782,0x417eb07e,0x517bb97b,0x657abd7a,0x7f7cbc7c,0x997ebb7e
 .balign 2
 .include "fb_art.inc"
 .set FB_RIM_OFFSET,128+2*FB_PAGE_BYTES+FB_LOOK_COUNT*6400

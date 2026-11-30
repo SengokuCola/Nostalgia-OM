@@ -74,6 +74,7 @@ a53_rv_entry:
  .set A53_FRAME_CNT,  a53_frame_cnt + 0x40000000
  .set A53_NO_RV,      a53_no_rv + 0x40000000
  .set A53_SWEEP,      a53_sweep + 0x40000000
+ .set A53_FILM_CAT,   a53_film_cat + 0x40000000
 
 a53_sget_recview:
  mov (A53_NO_RV),d1
@@ -142,6 +143,10 @@ a53_bayer_capture:
  mov (a53_armed+0x40000000),d0
  cmp 1,d0
  bne .Lbh_ret
+ /* Film Box long-press OK turned filters OFF -> NEVER intercept shutter for physical film! */
+ mov (FB_OFF),d0
+ cmp 0,d0
+ bne .Lbh_ret
  /* In multi-roll mode, trigger A53 ONLY when shooting an active physical roll with P{jj}.PHF! */
  mov (a53_multi_mode+0x40000000),d0
  cmp 1,d0
@@ -151,7 +156,7 @@ a53_bayer_capture:
  blt .Lbh_ret
  cmp 20,d0
  bge .Lbh_ret
- mov ph_has_phf,a0
+ mov ph_has_phf+0x40000000,a0
  movbu (d0,a0),d1
  cmp 1,d1
  bne .Lbh_ret
@@ -288,6 +293,8 @@ a53_bayer_capture:
  mov d1,(56,a0)                     /* ctrl[14] = "APHF" pack magic (filled in a53_bg_poll) */
  mov (a53_cap_slot+0x40000000),d1
  mov d1,(60,a0)                     /* ctrl[15] = active physical slot index (0..19 or -1) */
+ mov 1,d1
+ mov d1,(64,a0)                     /* ctrl[16] = live EXIF Orientation (1/3/6/8, filled from ex_blk+0x0012) */
  clr d1
  mov d1,(A53_PREV_PTR)
  mov d1,(A53_PREV_STAGE)
@@ -567,6 +574,11 @@ a53_cpu1_worker:
  cmp 0,d2
  bne 90f
 
+ /* Warm fast-path: if /tmp/r4/a53raw64 is already unpacked on warm A53, skip 64 KB transfer! */
+ mov (a53_film_loaded+0x40000000),d0
+ cmp 1,d0
+ beq 28f
+
  /* Transfer A53BENCH.DAT in 3072-byte chunks from Pool-3 uncached +0x02be0000 */
  mov (72,a3),d0
  cmp 0,d0
@@ -630,6 +642,11 @@ a53_cpu1_worker:
  /* Execute native 64-bit a53raw64 <POOL3_HEX> 02c00000 + a53send! */
  mov (a53_cmd_buf+0x40000000),a1
  mov a53_exec_pre,a0
+ bra 285f
+28:
+ mov (a53_cmd_buf+0x40000000),a1
+ mov a53_exec_warm,a0
+285:
  call a53_put_str,[],0
  mov (100,a3),d0
  call a53_put_hex8,[d2,d3],16
@@ -645,6 +662,11 @@ a53_cpu1_worker:
  sub a0,d0
  call a53_c1_run_cmd,[d2,d3,a2,a3],64
  mov d0,(56,a3)
+ cmp 0,d0
+ blt 286f
+ mov 1,d0
+ mov d0,(a53_film_loaded+0x40000000)
+286:
  mov (8,sp),d0
  mov (USCLK),d1
  sub d1,d0
@@ -773,7 +795,23 @@ a53_bench_check:
  mov d0,(a53_armed+0x40000000)
 
 50:
- /* Sync A53_NO_RV dynamically on every half-press (NEVER suppress RecView during Shift Mode!) */
+ /* If PHYS.BIN became ready after initial check, upgrade cleanly to multi-roll mode! */
+ mov (a53_multi_mode+0x40000000),d0
+ cmp 1,d0
+ beq 51f
+ movbu (ph_have),d0
+ cmp 1,d0
+ bne 51f
+ mov a53_uu_path,a0
+ mov gd_mode,a1
+ call fopen,[],4
+ cmp 0,a0
+ beq 51f
+ call fclose,[d2,a2,a3],16
+ mov 1,d0
+ mov d0,(a53_multi_mode+0x40000000)
+51:
+ /* Sync A53_NO_RV dynamically on every half-press (NEVER suppress RecView during Shift Mode or FB_OFF!) */
 .ifdef OM3_IS_CENTER_SHIFT
  mov (MF_CFG_SHIFT),d0
  cmp 0,d0
@@ -783,6 +821,13 @@ a53_bench_check:
  bra 99f
 52:
 .endif
+ mov (FB_OFF),d0
+ cmp 0,d0
+ beq 53f
+ clr d0
+ mov d0,(A53_NO_RV)
+ bra 99f
+53:
  mov (a53_multi_mode+0x40000000),d0
  cmp 1,d0
  bne 60f
@@ -792,7 +837,7 @@ a53_bench_check:
  blt 55f
  cmp 20,d0
  bge 55f
- mov ph_has_phf,a0
+ mov ph_has_phf+0x40000000,a0
  movbu (d0,a0),d1
 55:
  mov d1,(A53_NO_RV)
@@ -895,6 +940,31 @@ a53_bg_poll:
  asl 16,d2
  or d2,d1
  mov d1,(28,a0)                     /* ctrl[7] = (blB << 16) | blGb */
+ movhu (0x0012,a1),d1               /* live camera EXIF Orientation (0x0112: 1/3/6/8) */
+ mov d1,(64,a0)                     /* ctrl[16] = Orientation */
+ /* Copy live camera ExposureTime, FNumber, FocalLength, ISO, DateTimeOriginal & LensModel! */
+ mov (0x1038,a1),d1; mov d1,(68,a0) /* ctrl[17] = ExposureTime num */
+ mov (0x103c,a1),d1; mov d1,(72,a0) /* ctrl[18] = ExposureTime den */
+ mov (0x1060,a1),d1; mov d1,(76,a0) /* ctrl[19] = FNumber num */
+ mov (0x1064,a1),d1; mov d1,(80,a0) /* ctrl[20] = FNumber den */
+ mov (0x1058,a1),d1; mov d1,(84,a0) /* ctrl[21] = FocalLength num */
+ mov (0x105c,a1),d1; mov d1,(88,a0) /* ctrl[22] = FocalLength den */
+ movhu (0x106a,a1),d1; mov d1,(92,a0) /* ctrl[23] = ISOSpeedRatings */
+ /* DateTimeOriginal (20 B at ex_blk+0x0ff9 -> ctrl+96, byte-copied for odd alignment) */
+ mov a1,a2; add 0x0ff9,a2
+ mov a0,a3; add 96,a3
+ mov 20,d2
+51:
+ movbu (a2),d1; movbu d1,(a3)
+ inc a2; inc a3; add -1,d2; bne 51b
+ /* LensModel (32 B at ex_blk+0x10d8 -> ctrl+116) */
+ mov a1,a2; add 0x10d8,a2
+ mov a0,a3; add 116,a3
+ mov 32,d2
+52:
+ movbu (a2),d1; movbu d1,(a3)
+ inc a2; inc a3; add -1,d2; bne 52b
+ mov A53_DIAG_UC,a3                 /* restore a3 = A53_DIAG_UC! */
 5:
  /* Build instant 320x240 YC422 real-photo latent map from Pool-3 BAYER12 (~6 ms!)
   * so darkroom silver-halide noise follows the EXACT photo distribution from 8% onward! */
@@ -977,9 +1047,11 @@ a53_bg_poll:
  call fclose,[d2,a2,a3],16
  cmp A53_PACK_LEN,d3
  bne 20f
- /* Verify CRC-32 matches PHYS.BIN record +32 (phf_crc32) */
+ /* Flush MN D-cache to DRAM first, then verify CRC-32 via UNCACHED Pool-3 ptr so stale
+  * MN D-cache from a previous roll at the same Pool-3 address can NEVER break CRC! */
+ call FLUSH,[d2,d3],16
  mov -1,d0
- mov (16,sp),a0
+ mov (100,a3),a0                    /* pool3_raw (uncached 0xae.../0xab...) */
  add A53_PACK_OFF,a0
  mov A53_PACK_LEN,d1
  call sd_crc,[d2,d3],12
@@ -992,11 +1064,19 @@ a53_bg_poll:
  mov (32,a1),d1
  cmp d1,d0
  bne 20f
- call FLUSH,[d2,d3],16
  mov (20,sp),a0                     /* ctrl_uc */
  mov A53_PACK_MAGIC,d0              /* "APHF" */
  mov d0,(56,a0)
  mov d2,(60,a0)                     /* active slot index */
+ /* Record stock category (0=C-41 neg, 1=E-6 slide, 2=ECN-2 cinema, 3=instant) for darkroom bath! */
+ mov (100,a3),a0
+ add A53_PACK_OFF,a0
+ movbu (12,a0),d0
+ cmp 4,d0
+ bcs 18f
+ clr d0
+18:
+ mov d0,(A53_FILM_CAT)
 
 20:
  /* Phase 2: Power ON Cortex-A53 Compute-Only (cmd = 1, NO Wi-Fi) if not already warm */
@@ -1004,7 +1084,9 @@ a53_bg_poll:
  mov d0,(A53_PROG)
  movbu (0xa32a8749),d0
  cmp 0,d0
- bne 21f                            /* already warm (e.g. from Shift Mode) — reuse immediately! */
+ bne 21f                            /* already warm (from Film or Shift) — reuse immediately! */
+ clr d0
+ mov d0,(a53_film_loaded+0x40000000) /* cold boot: /tmp/r4 not unpacked yet */
  mov (USCLK),d0
  mov d0,(12,sp)
  movhu (a53_pwr_qid),d0
@@ -1107,36 +1189,56 @@ a53_bg_poll:
  mov d0,(12,sp)
  call FLUSH,[d2,d3],16              /* ensure clean MN cache before DMA fwrite */
 
- /* 1. Query live PlayDB newest file number (1..9998) via 1-indexed dcffnode_get(0, count)! */
+ /* 1. Query live PlayDB newest folder (dnode+22, e.g. 300) & file number (e.g. 76)! */
  mov (a53_dcf_seq+0x40000000),d3    /* fallback sequence */
+ mov 299,d0
+ mov d0,(28,sp)                     /* fallback dir_num = 299 */
  clr d0
  mov d0,(a53_dcf_last+0x40000000)
  call dcffnode_count,[d2,d3,a2],24
  cmp 0,d0
  beq 42f
- mov d0,d1                          /* 1-indexed: count = newest photo! (proven at 0x608b6a70) */
+ mov d0,d1                          /* 1-indexed: count = newest photo! */
  clr d0
  call dcffnode_get,[d2,d3,a2,a3],36
  cmp 0,a0
  beq 42f
- movhu (38,a0),d0                   /* newest DCF 4-digit file number (e.g. 9121 for P2999121.JPG) */
+ mov (8,a0),a1                      /* dnode */
+ cmp 0,a1
+ beq 415f
+ movhu (22,a1),d0                   /* live 3-digit DCF folder (100..999, e.g. 300) */
+ cmp 100,d0
+ bcs 415f
+ cmp 1000,d0
+ bcc 415f
+ mov d0,(28,sp)
+415:
+ movhu (38,a0),d0                   /* newest DCF 4-digit file number (1..9999) */
  mov d0,(a53_dcf_last+0x40000000)
  cmp 1,d0
  bcs 42f
  cmp 9999,d0
  bcc 42f
- cmp d3,d0
- bls 42f
- mov d0,d3
+ mov d0,d3                          /* always adopt live newest number in active folder! */
 
 42:
+ /* Format live 3-digit dir_num into a53_dcf_path[8..10] & [18..20] ("C:\DCIM\NNNOMSYS\PNNNMMMM.JPG") */
+ mov a53_dcf_path,a1
+ mov (28,sp),d0
+ mov 100,d1; ext d0; div d1,d0; mov mdr,d2; add 48,d0
+ movbu d0,(8,a1); movbu d0,(18,a1)
+ mov d2,d0
+ mov 10,d1; ext d0; div d1,d0; mov mdr,d2; add 48,d0
+ movbu d0,(9,a1); movbu d0,(19,a1)
+ add 48,d2
+ movbu d2,(10,a1); movbu d2,(20,a1)
  /* 2. Find strictly free slot > d3 (NEVER overwrite any existing photo!) */
  inc d3
  cmp 9999,d3
  bls 421f
  mov 9999,d3
 421:
- /* Format 4 decimal digits of d3 into a53_dcf_path[21..24] ("C:\DCIM\299OMSYS\P299NNNN.JPG") */
+ /* Format 4 decimal digits of d3 into a53_dcf_path[21..24] */
  mov a53_dcf_path,a1
  mov d3,d0
  mov 1000,d1
@@ -1173,15 +1275,23 @@ a53_bg_poll:
 
 422:
  mov d3,(a53_dcf_seq+0x40000000)
- /* 3. ALWAYS use standard cached fopen("w") — NEVER "wd" (direct unbuffered DMA corrupts cached buf)! */
+ /* 3. Direct-DMA fopen("wd") with UNCACHED Pool-3 ptr (0xae.../0xab... + A53_JPG_OFF):
+  *    A53 already cleaned D-cache to DRAM; bypasses MN CPU copy for full UHS-II write speed!
+  *    Falls back cleanly to standard fopen("w") if "wd" ever fails. */
+ mov a53_dcf_path,a0
+ mov a53_mwd,a1
+ call fopen,[],4
+ cmp 0,a0
+ bne 423f
  mov a53_dcf_path,a0
  mov lg_mw,a1
  call fopen,[],4
  cmp 0,a0
  beq 44f
+423:
  mov a0,a2                          /* FILE* */
- mov (16,sp),a0
- add A53_JPG_OFF,a0                 /* pool3_cached + 0x02000000 (NEVER touched by MN!) */
+ mov (100,a3),a0                    /* UNCACHED pool3_raw (0xae.../0xab...): zero MN cache hazard! */
+ add A53_JPG_OFF,a0                 /* pool3_raw + 0x02000000 */
  mov 1,d0
  mov (24,sp),d1                     /* jpg_len bytes */
  mov a2,a1
@@ -1250,18 +1360,8 @@ a53_bg_poll:
  mov 3,a1
  call s2_pool_free,[d2,d3,a2,a3],36
 
- /* Phase 5: Power OFF Cortex-A53 Compute-Only (cmd = 0) */
- mov (USCLK),d0
- mov d0,(12,sp)
- movhu (a53_pwr_qid),d0
- exth d0
- clr d1
- mov 0,a0
- call a53_pwr_sync,[d2,d3,a2,a3],72
- mov (12,sp),d0
- mov (USCLK),d1
- sub d1,d0
- and 0x7fffffff,d0
+ /* Phase 5: Keep Cortex-A53 WARM across consecutive Film & Shift shots (zero reboot/unpack delay!) */
+ clr d0
  mov d0,(60,a3)
 
  /* Phase 6A: Save 128-byte A53BENCH.BIN */
@@ -2227,7 +2327,23 @@ a53_prog_draw:
 42:
  asl 16,d0
  or d3,d0
- or 0x8a007400,d0                   /* Cb=116, Cr=138 */
+ mov (A53_FILM_CAT),d0
+ cmp 1,d0
+ beq .Ldr_e6_base
+ cmp 2,d0
+ beq .Ldr_ecn2_base
+ cmp 3,d0
+ beq .Ldr_inst_base
+ or 0x8a007400,d0                   /* C-41: warm orange mask Cb=116, Cr=138 */
+ jmp .Ldr_store
+.Ldr_e6_base:
+ or 0x74009400,d0                   /* E-6 Slide: cool 5000K reversal bath Cb=148, Cr=116 */
+ jmp .Ldr_store
+.Ldr_ecn2_base:
+ or 0x72009000,d0                   /* ECN-2 Cinema: dark carbon remjet bath Cb=144, Cr=114 */
+ jmp .Ldr_store
+.Ldr_inst_base:
+ or 0x80008000,d0                   /* Instant: neutral opalescent base Cb=128, Cr=128 */
  jmp .Ldr_store
 
 4:
@@ -2258,10 +2374,16 @@ a53_prog_draw:
  lsr 10,d3                          /* veil (0..64) */
  mov d3,(68,sp)
 
- /* Compute authentic Kodak Gold C-41 orange-mask negative word (preserves d2!) */
+ /* C-41 & ECN-2: negative emergence; E-6 Slide & Instant: positive reversal/emergence! */
  mov (28,sp),d0
+ mov (A53_FILM_CAT),d1
+ cmp 1,d1
+ beq 46f
+ cmp 3,d1
+ beq 46f
  call a53_c41_neg_word,[d2,d3],24
- mov d0,(40,sp)                     /* negW */
+46:
+ mov d0,(40,sp)                     /* target bath word */
 
  /* Y0: base(18) -> negY0 by lp, then milky veil(162) by veil, then +grain */
  and 255,d0                         /* ny0 */
@@ -2407,38 +2529,6 @@ a53_prog_draw:
  jmp .Ldr_row
 
 .Ldr_hairline:
- /* Ultra-thin minimalist 2px darkroom-amber progress hairline during C-41 bath (hidden in Stage 3!) */
- mov (8,sp),d0
- cmp 100,d0
- bcc .Ldr_ret
- mov (4,sp),a1
- mov 236 * 640 + 16 * 2,d0
- add d0,a1
- mov 144,d0
- mov 2,d1
- mov 0x80288028,a0
- call wl_fill_rect,[d2,d3,a2,a3],24
- mov (8,sp),d0
- mov 144,d1
- mulu d1,d0
- mov 100,d1
- ext d0
- div d1,d0
- cmp 2,d0
- bcc 8f
- mov 2,d0
-8:
- cmp 144,d0
- bls 9f
- mov 144,d0
-9:
- mov (4,sp),a1
- mov 236 * 640 + 16 * 2,d1
- add d1,a1
- mov 2,d1
- mov 0x94d860d8,a0
- call wl_fill_rect,[d2,d3,a2,a3],24
-
 .Ldr_ret:
  ret [d2,d3,a2,a3],96
 
@@ -2472,12 +2562,14 @@ a53_prev_stage:.long 0
 a53_frame_cnt: .long 0
 a53_no_rv:     .long 0
 a53_sweep:     .long 0
+a53_film_cat:  .long 0
 a53_coarse:    .space 100
 a53_dcf_seq:   .long 9000
 a53_dcf_last:  .long 0
 a53_dcf_ret:   .long 0
 a53_dcf_req:   .space 40
 a53_armed:     .long 0
+a53_film_loaded:.long 0
 a53_multi_mode:.long 0
 a53_cap_slot:  .long -1
 a53_job_ready: .long 0
@@ -2499,6 +2591,7 @@ a53_hdr_echo:  .asciz ":cc echo -n '"
 a53_ftr_first: .asciz "' >/tmp/b.s"
 a53_ftr_app:   .asciz "' >>/tmp/b.s"
 a53_exec_pre:  .asciz ":cc rm -rf /tmp/r4 && mkdir /tmp/r4 && tr jkvw '\\045\\047\\012\\134' </tmp/b.s >/tmp/b.uu && uudecode /tmp/b.uu && zcat /tmp/b.gz | tar -xf - -C /tmp/r4 && /tmp/r4/a53raw64 "
+a53_exec_warm: .asciz ":cc /tmp/r4/a53raw64 "
 a53_exec_post: .asciz " 02c00000 >/tmp/rep64.txt 2>&1; /tmp/r4/a53send /tmp/rep64.txt"
 a53_s_hdr:     .asciz "=== OM-3 REAL-SHUTTER 64-BIT PLAN-B RAW->20MP JPEG (v5) ===\nRAW_DMA_33MB_US="
 a53_s_boot:    .asciz "\nA53_COMPUTE_BOOT_US="

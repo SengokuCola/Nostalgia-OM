@@ -1413,6 +1413,10 @@ def make_xblock(out, sy, xtag, assembler_flags):
                PT_N=sy['pt_n'], PT_US=sy['pt_us'], PT_MX=sy['pt_mx'])    # glow-shots-1: our passes' timing (log)
     if 'sunlit_run' in sy:
         ext['SUN_RUN'] = sy['sunlit_run']
+    if 's2_dng_mode' in sy:
+        ext['S2_DNG_MODE'] = sy['s2_dng_mode']
+    if 'a53_job_ready' in sy:
+        ext['A53_JOB_READY'] = sy['a53_job_ready']
     sys.path.insert(0, str(ROOT / 'firmware'))
     import mkicons                                # v0.25 WB grid row: the left cell's glyphs (xblock xb_wbc)
     inc = ''.join(f'.set {k}, {getattr(mkicons, k)}\n' for k in ('WBC_IX', 'WBC_IY', 'WBC_TY', 'WBC_GH'))

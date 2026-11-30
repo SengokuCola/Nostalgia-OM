@@ -1476,6 +1476,10 @@ s2_dng_flush:
  mov (56,sp),d0
  cmp 0,d0
  beq .Lfl_no_ifd1
+ /* Skip duplicating full-res A53 JPEG (>=1600w) inside DNG IFD1 -> write standalone P*.JPG only! */
+ mov (s2_a53_jpg_w+0x40000000),d0
+ cmp 1600,d0
+ bcc .Lfl_no_ifd1
  /* Attach IFD1 (9 entries at buf+0x300) to DNG header pointing to appended upright JPEG preview! */
  mov 0x0300,d0
  movhu d0,(274,a2)                 /* IFD0 next_ifd = 0x300 (low) */
@@ -1523,10 +1527,17 @@ s2_dng_flush:
  clr d3
  mov sp,a0
  add 24,a0
+ mov s2_dng_mwd,a1                 /* Direct-DMA "wd" (fallback "w") with uncached Pool-3 ptr! */
+ call fopen,[],4
+ cmp 0,a0
+ bne .Lfl_dcim_ok
+ mov sp,a0
+ add 24,a0
  mov s2_dng_mw,a1
  call fopen,[],4
  cmp 0,a0
  beq .Lfl_om3mod_fb                /* fallback to C:\OM3MOD\SHIFTNNN.DNG if DCIM open fails */
+.Lfl_dcim_ok:
  mov 1,d0
  mov d0,(72,sp)                    /* paired DCIM mode succeeded! */
  bra .Lfl_wr_open
@@ -1582,7 +1593,8 @@ s2_dng_flush:
 .Lfl_wr_open:
  mov a0,a3
  mov (s2_dng_size+0x40000000),d2
- mov a2,(16,sp)
+ mov (s2_dng_raw_buf+0x40000000),d0 /* UNCACHED Pool-3 base (0xae...) for safe Direct-DMA "wd"! */
+ mov d0,(16,sp)
 .Lfl_wr_loop:
  cmp 0,d2
  beq .Lfl_close
@@ -1616,11 +1628,14 @@ s2_dng_flush:
  mov d0,(S2_DNG_PROG)
  bra .Lfl_wr_loop
 .Lfl_close:
- /* Append embedded JPEG preview bytes to DNG if encoded */
+ /* Append embedded JPEG preview bytes to DNG ONLY for MN fallback (<1600w); full-res writes standalone! */
+ mov (s2_a53_jpg_w+0x40000000),d0
+ cmp 1600,d0
+ bcc .Lfl_do_close
  mov (56,sp),d1                    /* jpg_len */
  cmp 0,d1
  beq .Lfl_do_close
- mov a2,a0
+ mov (s2_dng_raw_buf+0x40000000),a0
  mov (s2_a53_jpg_off+0x40000000),d0
  add d0,a0
  mov 1,d0
@@ -1650,15 +1665,22 @@ s2_dng_flush:
  mov 92,d0
  mov d0,(S2_DNG_PROG)              /* V18.7: 92% -> writing paired DCF preview JPEG */
  mov (68,sp),d3                    /* restore DNG written_bytes for kind=22 */
- /* V17.7: ALWAYS use standard cached fopen("w") — NEVER "wd" (direct unbuffered DMA corrupts cached buf)! */
+ /* Direct-DMA "wd" (fallback "w") using UNCACHED Pool-3 ptr (4 KB aligned!) */
+ mov sp,a0
+ add 24,a0
+ mov s2_dng_mwd,a1
+ call fopen,[],4
+ cmp 0,a0
+ bne .Lfl_jopen_ok
  mov sp,a0
  add 24,a0
  mov s2_dng_mw,a1
  call fopen,[],4
  cmp 0,a0
  beq .Lfl_free
+.Lfl_jopen_ok:
  mov a0,a3
- mov a2,a0
+ mov (s2_dng_raw_buf+0x40000000),a0
  mov (s2_a53_jpg_off+0x40000000),d0
  add d0,a0
  mov 1,d0
@@ -1926,8 +1948,23 @@ s2_wb_tap:
  *   - Intermediate cmd=0x0081 (OPEN, cnt < N): sets *(u16*)(a0+2) = 1 (sub=1 native dry-run bypass -> ZERO open!).
  *   - Final cmd=0x0081 (OPEN, cnt >= N): untouched (sub=0) -> blades smoothly open wide open ONCE at end! */
 .section .hook_s2_lens_ape,"ax"
- jmp s2_lens_ape_tap
+ jmp s2_lens_ape_entry
  nop
+
+.section .fb_runtime,"ax"
+/* Boot-safe trampoline: folded-LCD boot runs lens init BEFORE .ext13 finishes loading! */
+s2_lens_ape_entry:
+ mov (SEC_READY),d0
+ and 32,d0
+ beq 1f
+ jmp s2_lens_ape_tap
+1:
+ movhu (a0),d0
+ cmp 7,d0
+ bne 2f
+ jmp s2_lens_ape_eq7
+2:
+ jmp s2_lens_ape_resume
 
 .section .ext13,"ax"
 s2_lens_ape_tap:
@@ -2049,8 +2086,19 @@ s2_lens_ape_tap:
  * During Shift burst on Frames 1..4 (s2_ape_cnt >= 2), jump straight to stock immediate-completion
  * path 0x60715601 (call 0x602f9214; call 0x60715615) -> ZERO lens motor command, ZERO deadlock! */
 .section .hook_s2_lens_bus,"ax"
- jmp s2_lens_bus_tap
+ jmp s2_lens_bus_entry
  nop
+
+.section .fb_runtime,"ax"
+/* Boot-safe trampoline: guard against early folded-LCD lens init before .ext13 is loaded! */
+s2_lens_bus_entry:
+ mov (SEC_READY),d0
+ and 32,d0
+ beq 1f
+ jmp s2_lens_bus_tap
+1:
+ mov 0x60715610,a0
+ jmp s2_lens_bus_resume
 
 .section .ext13,"ax"
 s2_lens_bus_tap:

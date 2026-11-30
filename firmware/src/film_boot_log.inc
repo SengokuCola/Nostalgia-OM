@@ -15,6 +15,10 @@ fb_boot_state: .space 32
 fb_boot_record: .space 64
 .set J_REC,fb_boot_record+0x40000000
 fb_boot_sample:
+ mov (SECBITS),d0
+ and 0x3ff,d0
+ cmp 0x3ff,d0
+ bne fb_boot_end
  mov (MS_A),d0
  cmp 61440,d0
  beq 1f
@@ -25,6 +29,8 @@ fb_boot_sample:
  cmp 61440,d0
  bne fb_boot_end
 1:
+ /* Safely populate ph_has_phf[] from SD worker task once boot & card are ready! */
+ call ph_quick_scan,[d2,d3,a2,a3],24
  mov (J_STATE+8),d0
  mov (USCLK),d1
  sub d1,d0

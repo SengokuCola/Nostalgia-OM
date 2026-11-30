@@ -95,6 +95,84 @@ ph_load_y33:
  clr d0
  ret [d2,d3,a2,a3],36
 
+/* ph_quick_scan: `call ph_quick_scan,[d2,d3,a2,a3],24` from fb_open_color (shooting task).
+ * Zero-malloc, <1ms read of C:\OM3MOD\PHYS.BIN (1,312 B) so rainbow bars appear on the VERY FIRST
+ * Film Box open after boot (even before any half-press!). */
+ph_quick_scan:
+ movbu (ph_scanned),d0
+ cmp 0,d0
+ bne 9f
+ mov (SECBITS),d0
+ and 0x3ff,d0
+ cmp 0x3ff,d0
+ bne 9f
+ mov (MS_A),d0
+ cmp 61440,d0
+ beq 1f
+ mov (MS_B),d0
+ cmp 61440,d0
+ beq 1f
+ mov (MS_C),d0
+ cmp 61440,d0
+ bne 9f
+1:
+ mov ph_path,a0
+ mov gd_mode,a1
+ call fopen,[],4
+ cmp 0,a0
+ beq 9f
+ mov a0,a3
+ mov ph_buf,a0
+ mov 1,d0
+ mov PH_LEN + 1,d1
+ mov a3,a1
+ call fread,[d2,d3,a2,a3],24
+ mov d0,d2
+ mov a3,a0
+ call fclose,[d2,a2,a3],16
+ cmp PH_LEN,d2
+ bne 9f
+ mov ph_buf,a0
+ call ph_valid,[d2,d3,a2,a3],20
+ cmp 0,d0
+ beq 9f
+ /* ONLY mark ph_scanned=1 AFTER PHYS.BIN actually opened, read, and passed CRC! */
+ mov 1,d0
+ movbu d0,(ph_scanned)
+ movbu d0,(ph_have)
+ clr d2
+2:
+ mov d2,d0
+ asl 6,d0
+ add 32,d0
+ mov ph_buf,a3
+ add d0,a3
+ movbu (4,a3),d1
+ cmp 1,d1
+ bne 4f
+ mov (40,a3),d1
+ cmp 0,d1
+ beq 3f
+ mov ph_active,a0
+ mov 1,d0
+ movbu d0,(d2,a0)
+3:
+ mov (32,a3),d1
+ cmp 0,d1
+ beq 4f
+ mov ph_has_phf+0x40000000,a0
+ mov 1,d0
+ movbu d0,(d2,a0)
+4:
+ inc d2
+ cmp 20,d2
+ bcs 2b
+ clr d0
+ mov d0,(FB_CACHE)
+ mov d0,(FB_CACHE+12)
+9:
+ ret [d2,d3,a2,a3],24
+
 /* ph_card: `call ph_card,[d2,d3,a2,a3],32` from lg_pr (after ex_live). */
 ph_card:
  PVAL 9f
@@ -108,61 +186,10 @@ ph_card:
  bne 9f
 
  call ph_diag_save,[d2,d3,a2,a3],24
-
- movbu (ph_scanned),d0
- cmp 0,d0
- bne 20f
- mov 1,d0
- movbu d0,(ph_scanned)
- mov ph_path,a0
- mov gd_mode,a1
- call fopen,[],4
- cmp 0,a0
- beq 20f
- mov a0,a3
- mov ph_buf,a0
- mov 1,d0
- mov PH_LEN + 1,d1
- mov a3,a1
- call fread,[d2,d3,a2,a3],24
- mov d0,d2
- mov a3,a0
- call fclose,[d2,a2,a3],16
- cmp PH_LEN,d2
- bne 20f
- mov ph_buf,a0
- call ph_valid,[d2,d3,a2,a3],20
+ call ph_quick_scan,[d2,d3,a2,a3],24
+ movbu (ph_have),d0
  cmp 0,d0
  beq 20f
- mov 1,d0
- movbu d0,(ph_have)
- clr d2
-10:
- mov d2,d0
- asl 6,d0
- add 32,d0
- mov ph_buf,a3
- add d0,a3
- movbu (4,a3),d1
- cmp 1,d1
- bne 11f
- mov (40,a3),d1
- cmp 0,d1
- beq 105f
- mov ph_active,a0
- mov 1,d0
- movbu d0,(d2,a0)
-105:
- mov (32,a3),d1                     /* phf_crc32 != 0 -> A53 multi-roll P{jj}.PHF present! */
- cmp 0,d1
- beq 11f
- mov ph_has_phf,a0
- mov 1,d0
- movbu d0,(d2,a0)
-11:
- inc d2
- cmp 20,d2
- bcs 10b
  mov (ph_grid_base),d0
  cmp 0,d0
  bne 20f
@@ -176,6 +203,9 @@ ph_card:
  movbu (ph_have),d0
  cmp 0,d0
  beq 28f
+ mov (FB_OFF),d0
+ cmp 0,d0
+ bne 28f                            /* Film Box long-press OK turned filters OFF -> disable physical film! */
  mov (ex_rk),d2
  cmp 0,d2
  blt 28f
@@ -199,6 +229,11 @@ ph_card:
  cmp 1,d1
  bne 28f
  mov d0,(ph_cur_slot)               /* live active physical film slot (0..19) */
+ /* A53 .PHF rolls never use MN10300 .Y33 LUT -> skip 20KB malloc + SD read on half-press! */
+ mov ph_has_phf+0x40000000,a0
+ movbu (d0,a0),d1
+ cmp 1,d1
+ beq 28f
  mov (ph_loaded),d1
  cmp d0,d1
  beq 28f
@@ -285,6 +320,29 @@ ph_slot_flag:
  *   (60) x_mask, (64) seg_bus, (68) t_row0 */
 phys_run:
  mov d0,(4,sp)
+ .ifdef OM3_IS_CENTER_SHIFT
+ /* Shift mode (XPan / 4-corner): never run 20MP fast-mode Y33 on burst frames! */
+ mov (MF_CFG_SHIFT),d1
+ cmp 0,d1
+ bne 99f
+ .endif
+ .ifdef OM3_A53_BENCH
+ /* Physical A53 darkroom owns this shot: skip redundant MN10300 fast-mode Y33 pass! */
+ mov (a53_job_ready+0x40000000),d1
+ cmp 0,d1
+ bne 99f
+ mov (a53_multi_mode+0x40000000),d1
+ cmp 1,d1
+ bne 1f
+ mov (ph_cur_slot),d1
+ cmp 20,d1
+ bcc 1f
+ mov ph_has_phf+0x40000000,a1
+ movbu (d1,a1),d1
+ cmp 1,d1
+ beq 99f
+1:
+ .endif
  movhu (16,a0),d0
  cmp 0x0c02,d0
  bne 99f

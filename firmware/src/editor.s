@@ -1930,8 +1930,14 @@ pf_put:
  add d0,a3
 1:
 pf_put1:                          /* v0.24 (fl_sw): (4) a0, (8) a1, (12) k set, a3 = the record to load */
- call cv_rec,[d2,d3,a2,a3],20     /* rgb-curves: the record's curves into COLOR k's */
  mov a3,(16,sp)
+ mov (FB_SLOT),d0                 /* Film Box OPEN -> preview film curves; CLOSED -> flat neutral stock Live View! */
+ cmp 0,d0
+ bne 15f
+ mov 0,a3
+15:
+ call cv_rec,[d2,d3,a2,a3],20
+ mov (16,sp),a3                   /* restore record ptr so capture-time slot metadata stays intact */
  mov d2,d0
  asl 6,d0
  add 32,d0
@@ -1968,6 +1974,7 @@ pf_put1:                          /* v0.24 (fl_sw): (4) a0, (8) a1, (12) k set, 
  movbu d0,(7,a0)                  /* +31 flags: H/L on */
  clr d0
  mov d0,(20,sp)
+pf_put_loop:
 5:
  mov (20,sp),d3
  mov pf_ids,a0
@@ -1980,10 +1987,16 @@ pf_put1:                          /* v0.24 (fl_sw): (4) a0, (8) a1, (12) k set, 
  movhu (a0),d0
  add d1,d0                        /* id */
  movbu (3,a0),d2                  /* record offset */
+ /* Film Box OPEN (FB_SLOT != 0) -> apply film's Color Creator preview filter on right side!
+  * Film Box CLOSED (FB_SLOT == 0) -> keep Live View at 100% neutral stock factory defaults! */
+ mov (FB_SLOT),d1
+ cmp 0,d1
+ beq 60f
  mov (16,sp),a1
  cmp 0,a1
  bne 61f
- call pf_dflt,[d2,a3],16          /* lk11: neutral = the camera's factory default of this setting */
+60:
+ call pf_dflt,[d2,a3],16
  bra 6f
 61:
  movbu (d2,a1),d1
@@ -2002,6 +2015,34 @@ pf_put1:                          /* v0.24 (fl_sw): (4) a0, (8) a1, (12) k set, 
  cmp 18,d3
  bne 5b
  ret [d2,d3,a2,a3],40
+
+.section .ext13,"ax"
+/* fb_neutral_lv: `call fb_neutral_lv,[d2,d3,a2,a3],40` from fb_gui_clock (GUI task) after Film Box closes.
+ * Restores neutral stock COLOR k Live View (flat curves + 18 pf_dflt defaults) WITHOUT touching LIDX or slot! */
+fb_neutral_lv:
+ mov (rc_in),a0
+ cmp 0,a0
+ beq 9f
+ mov a0,(4,sp)
+ clr d0
+ mov d0,(8,sp)
+ PVAL 9f
+ mov 901,d0
+ call fb_setting,[],4
+ call fl_k,[],0
+ cmp 0,d0
+ blt 9f
+ mov d0,d2
+ mov d2,(12,sp)
+ mov 0,a3
+ mov a3,(16,sp)
+ call cv_rec,[d2,d3,a2,a3],20
+ clr d0
+ mov d0,(20,sp)
+ jmp pf_put_loop
+9:
+ ret [d2,d3,a2,a3],40
+.section .ext9,"ax"
 
 /* pf_eq: `call pf_eq,[d2,d3,a2,a3],28` from pf_put, d0 = setting id, d1 = value -> d0, d1 kept, a0 = 0 when the
  * camera's value (sget) is already d1. Locals (4) id, (8) value. */
@@ -5695,6 +5736,8 @@ fw_keep:
  * for CWB, then the mode; none -> Auto. #88: first the slot's A-B / G-M into the camera's fine-tune of that WB mode
  * (fw_ft). Locals (4) a0, (8) a1, (12) k, then the mode. */
 fw_apply:
+ /* Pure stock Live View: never overwrite the camera's WB mode, Kelvin, or WB fine-tune on film selection! */
+ ret [d2,d3,a2,a3],32
  mov a0,(4,sp)
  mov a1,(8,sp)
  mov d0,(12,sp)
@@ -5999,6 +6042,8 @@ fw_kft:
  * handle rc_in, mode 0 as rc_put), fw_done 1. Afterwards: COLOR k's shift <- the camera's (fw_kft), P+DIRTY on a
  * change (saved at the next half-press, as the row's own edits). */
 fw_sync:
+ /* Pure stock Live View: never push film WB shifts into the camera on half-press! */
+ ret [d2,d3,a2,a3],20
  movbu (rc_pend),d1
  cmp 0,d1
  bne 9f
@@ -6499,7 +6544,11 @@ fl_set:
  mov (20,sp),d3
  movbu d3,(LIDX,a0)
  cmp d0,d3
+ bne 35f
+ mov (FB_SLOT),d1                 /* Film Box just opened on current roll -> apply right-side preview filter! */
+ cmp 0,d1
  beq 4f
+35:
  mov (8,sp),a0
  mov (12,sp),a1
  call fl_sw,[d2,d3,a2,a3],40      /* the film being left keeps its changes; the look (0: neutral) into the slot */

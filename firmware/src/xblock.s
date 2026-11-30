@@ -667,6 +667,18 @@ xb_gs:                           /* `calls` (0,sp) = return, a0 = job */
  add -36,sp                       /* (28) Sunlit for this invocation; (0) call slot, (4) job, (8) level, (12) result, (16) halation 0..5, (20) border 0..5,
                                      (24) gentler Shading -5..5 */
  mov a0,(4,sp)
+ .ifdef S2_DNG_MODE
+ /* Shift mode (XPan / 4-corner): skip ALL custom film/Color/Grain/Border CPU passes! */
+ mov (S2_DNG_MODE+0x40000000),d0
+ cmp 0,d0
+ bne 90f
+ .endif
+ .ifdef A53_JOB_READY
+ /* A53 physical film darkroom owns this shot: skip MN10300 fast-mode grain/glow/border! */
+ mov (A53_JOB_READY+0x40000000),d0
+ cmp 0,d0
+ bne 90f
+ .endif
  clr d0
  mov d0,(32,sp)                   /* style mask and slot */
  mov d0,(28,sp)
