@@ -3,7 +3,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
 
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -33,9 +33,16 @@
           <button data-command="newDefaults">装入默认 20 卷</button>
           <button data-command="newEmpty">清空当前胶片盒</button>
         </div>
+        <div role="group" aria-labelledby="about-heading">
+          <span id="about-heading" class="menu-heading">关于</span>
+          <button data-command="licenses">开源许可…</button>
+        </div>
       </div></details>
       <button id="export" title="导出配方文件或备份">导出到…</button>
       <button id="write-card" title="将当前胶片盒写入所选 SD 卡">写入 SD 卡</button>
+    </nav>
+    <nav class="reference-links" aria-label="固件与安装">
+      <button id="firmware-help" type="button">固件与安装</button>
     </nav>
   </header>
   <main>
@@ -58,13 +65,11 @@
           <button id="zoom" type="button" aria-pressed="false" title="放大查看细节（双击照片）">放大</button>
           <button data-view="original" aria-pressed="false">原图</button>
           <button data-view="split" aria-pressed="false">对比</button>
+          <button id="compare-prev" data-view="split-prev" aria-pressed="false" hidden disabled title="显影两次后即可与上一次结果分界线对比">上次对比</button>
           <button data-view="graded" aria-pressed="true">调色</button>
         </div>
       </div>
       <div id="preview" data-view="graded"></div>
-      <nav class="reference-links" aria-label="使用帮助">
-        <button id="workbench-help">使用说明</button><button id="firmware-help">固件与安装</button>
-      </nav>
     </section>
     <aside class="deck" aria-label="编辑胶片">
       <div class="stock" id="stock">
@@ -74,6 +79,15 @@
           <div><h2 id="film-name"></h2><p id="stock-caption" hidden></p></div>
         </div>
         <button id="edit-label" type="button" aria-haspopup="dialog">编辑盒签与描述</button>
+      </div>
+      <div id="roll-mode-bar" class="roll-mode-bar" role="tablist" aria-label="胶卷显影模式">
+        <button id="roll-mode-om3" type="button" role="tab" aria-pressed="true">快速算法</button>
+        <button id="roll-mode-phys" type="button" role="tab" aria-pressed="false">真实模拟</button>
+      </div>
+      <button id="roll-reset-default" class="roll-reset-btn" type="button" hidden>恢复默认设置</button>
+      <div class="phys-status-bar" id="stock-phys-meta" hidden>
+        <span id="phys-meta-info"></span>
+        <span id="phys-timing" class="phys-timing"></span>
       </div>
       <div class="tone-head"><h3>色调</h3><button id="reset">重置色调</button></div>
       <div class="dial-bank">
@@ -87,6 +101,7 @@
         </div>
       </div>
       <section id="editor" aria-label="胶卷参数"></section>
+      <section id="physical-deck" class="physical-deck" aria-label="物理暗房参数" hidden></section>
     </aside>
   </main>
   <dialog id="film-dialog" aria-labelledby="bank-title">
@@ -95,7 +110,7 @@
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input type="file" id="file" accept=".json,.bin,.jpg,.jpeg,.cube,.xmp,.lrtemplate" hidden>
-  <input type="file" id="photo" multiple accept="image/*" hidden>
+  <input type="file" id="photo" multiple accept="image/*,.orf" hidden>
   <input type="file" id="grade" accept=".cube,.xmp,.lrtemplate" hidden>
   <noscript>请启用 JavaScript 以打开编辑器。</noscript>
   <script type="module" src="./src/start.ts"></script>

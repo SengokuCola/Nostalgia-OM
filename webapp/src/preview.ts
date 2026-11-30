@@ -1,4 +1,6 @@
 import { bendSplit } from './split';
+import { rawDisplay, type RawPreview } from './raw';
+import { applyGoldDaylight } from './gold-daylight';
 import { previewFilmEffects } from './film-effects';
 import { mixIsFlat, mixMatrix } from './curves';
 // Approximate look preview on 8-bit sRGB images (Canvas 2D, CPU). A rough port of the repo's desktop sim
@@ -158,7 +160,7 @@ function blurredCopy(src: Float32Array, w: number, h: number, sw: number, sigma:
 
 /** camera 'om3' (Caduceus for OM-3): hue turns toward the clockwise neighbour (OM-3 camera-tested direction), no
  *  noise filter preview; glow / clarity (v0.20) and the profile's Sharpness and Shading (vignette) are previewed. */
-export interface PreviewOptions { advice: boolean; camera?: 'ep7' | 'om3'; crop?: CropRect }
+export interface PreviewOptions { advice: boolean; camera?: 'ep7' | 'om3'; crop?: CropRect; raw?: RawPreview; exposure?: number; goldDaylight?: boolean }
 /** OM-3 Image Aspect (preview): the part of the photo the camera keeps, centred, as the camera's JPEG sizes (4:3 = the
  *  whole photo; crops of the 5184 x 3888 frame: 3:2 5184 x 3456, 16:9 5184 x 2920, 1:1 3888 x 3888, 3:4 2912 x 3888, and
  *  v0.40's 5:4 4864 x 3888, XPan 5184 x 1920, 21:9 5184 x 2224; research/border/model.py). The look is made on the whole
@@ -182,17 +184,18 @@ export function cropRect(w: number, h: number, id: string): CropRect {
 export function renderLook(src: ImageData, dst: ImageData, look: Look, opt: PreviewOptions) {
   const { width: w, height: h } = src;
   const s = src.data, d = dst.data, n = w * h;
-  const img = new Float32Array(n * 3);
   const mono = look.kind === 'mono';
   // 1. WB fine-tune (linear light)
   const ab = look.wb?.a_b ?? 0, gm = look.wb?.g_m ?? 0;
   const om3 = opt.camera === 'om3';
-  const fwg = om3 ? filmWbGain(look.film_wb) : null;          // v0.28: the film's WB mode, as if shot in daylight
+  const fwg = om3 && !opt.raw ? filmWbGain(look.film_wb) : null; // Display sources assume daylight; ORF supplies camera WB.
   const [gr, gg, gb] = (om3 ? [0, 1, 2].map((c) => 1 + OM3_CAL.wbAB[c] * ab + OM3_CAL.wbGM[c] * gm)
     : [1 + WB_STEP * ab, 1 + WB_STEP * gm, 1 - WB_STEP * ab]).map((v, c) => v * (fwg ? fwg[c] : 1));
   const mx = om3 && !mono && !mixIsFlat(look.mix) ? mixMatrix(look.mix!) : null;   // OM-3 colour mix: in the camera's colour matrix, after WB
-  const fall = om3 && !look.lens_correction ? lensFalloff(w, h) : null;           // OM-3 Vignette Correction Off: the lens's own corners
-  for (let i = 0; i < n; i++) {
+  const fall = om3 && !opt.raw && !look.lens_correction ? lensFalloff(w, h) : null;
+  const img = opt.raw ? rawDisplay(opt.raw, look.film_wb, [gr, gg, gb], mx, opt.exposure) : new Float32Array(n * 3);
+  if (opt.raw && (opt.raw.width !== w || opt.raw.height !== h)) throw new Error('RAW preview dimensions changed');
+  if (!opt.raw) for (let i = 0; i < n; i++) {
     const p = i * 4, q = i * 3;
     if (fall) {
       const f = fall[i], m = mx ?? [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -225,6 +228,8 @@ export function renderLook(src: ImageData, dst: ImageData, look: Look, opt: Prev
   }
   const cosS = new Float64Array(BINS), sinS = new Float64Array(BINS);
   for (let b = 0; b < BINS; b++) { cosS[b] = lut.satMul[b] * Math.cos(lut.shift[b]); sinS[b] = lut.satMul[b] * Math.sin(lut.shift[b]); }
+  const curves = om3 && (look.split || look.rgb);
+  if (opt.raw && curves) bendSplit(img, n, look.split, OM3_CAL.split, look.tone_balance ?? 0, look.rgb);
   for (let i = 0; i < n; i++) {
     const q = i * 3;
     const r = img[q], g = img[q + 1], b = img[q + 2];
@@ -242,11 +247,25 @@ export function renderLook(src: ImageData, dst: ImageData, look: Look, opt: Prev
       cb = c0 * cosS[bin] - cr * sinS[bin]; cr = c0 * sinS[bin] + cr * cosS[bin];
     }
     let R = y + 1.402 * cr, G = y - 0.344136 * cb - 0.714136 * cr, B = y + 1.772 * cb;
+    if (opt.raw) {
+      // Preserve the recipe's luma and hue as it reaches the display gamut.
+      const neutral = clamp01(y);
+      const extent = Math.max((Math.max(R, G, B) - neutral) / Math.max(1 - neutral, 1e-6),
+        (neutral - Math.min(R, G, B)) / Math.max(neutral, 1e-6));
+      if (extent > .95) {
+        const tail = extent - .95;
+        const scale = (.95 + .05 * tail / (.05 + tail)) / extent;
+        R = neutral + (R - neutral) * scale;
+        G = neutral + (G - neutral) * scale;
+        B = neutral + (B - neutral) * scale;
+      }
+    }
     R = clamp01(R); G = clamp01(G); B = clamp01(B);
     if (mono) R = G = B = mw[0] * R + mw[1] * G + mw[2] * B;
     img[q] = R; img[q + 1] = G; img[q + 2] = B;
   }
-  if (om3 && (look.split || look.rgb)) bendSplit(img, n, look.split, OM3_CAL.split, look.tone_balance ?? 0, look.rgb);   // OM-3 v0.26 split toning (the camera bends its gamma curves); v0.28 Tone Balance; RGB curves
+  if (!opt.raw && curves) bendSplit(img, n, look.split, OM3_CAL.split, look.tone_balance ?? 0, look.rgb);
+  if (opt.goldDaylight && opt.raw && om3 && !mono) applyGoldDaylight(img, opt.raw, opt.exposure ?? 0);
   // OM-3: Sharp and Film Grain are part of the camera's development, before Glow (Soft Focus), Halation, Shading, Border
   if (om3) om3Sharp(img, w, h, look.advice.sharpness ?? 0);
   if (om3 && look.film_grain) om3Grain(img, w, h, look.grain_strength ?? GRAIN_STRENGTH[Math.min(3, look.film_grain)], look.grain_size ?? 2);

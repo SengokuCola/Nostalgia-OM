@@ -1,6 +1,7 @@
 export interface ImportedPhoto {
   file: File;
   thumbnail: string;
+  rawThumbnailRevision?: number;
 }
 
 let connection: Promise<IDBDatabase> | undefined;
@@ -43,6 +44,19 @@ export async function storePhotos(photos: ImportedPhoto[]) {
   const requests = photos.map(photo => store.add(photo));
   await committed(tx);
   return requests.map(request => Number(request.result));
+}
+
+export async function refreshRawThumbnail(key: number, thumbnail: string, revision: number) {
+  const db = await database();
+  const tx = db.transaction('imports', 'readwrite');
+  const store = tx.objectStore('imports');
+  const read = store.get(key);
+  read.onsuccess = () => {
+    const photo = read.result as (ImportedPhoto & { key: number }) | undefined;
+    if (photo && (photo.rawThumbnailRevision ?? 0) < revision)
+      store.put({ ...photo, thumbnail, rawThumbnailRevision: revision });
+  };
+  await committed(tx);
 }
 
 export async function storeRemoval(id: string, key?: number) {

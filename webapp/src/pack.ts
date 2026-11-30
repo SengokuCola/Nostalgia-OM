@@ -2,6 +2,7 @@ import { parseLabel, type BoxLabel } from './boxlabel';
 import { parseFilmEffects, type FilmEffect } from './film-effects';
 import { parseSplit, type Split } from './split';
 import { parseCurves, parseMix, type RgbCurves } from './curves';
+import { parsePhysicalParams, type PhysicalParams } from './physical/types';
 // Pack model (schema "caduceus-pack/1") and its structural parsing. The value vocabulary is the one of the repo's
 // library/bundle JSON (bundles/*.json, patches/bundles/build.py) so packs read naturally next to the Python tools.
 
@@ -90,6 +91,7 @@ export interface Look {
   film_wb?: FilmWb;            // OM-3 v0.28: the WB the camera switches to with this film (absent = Auto)
   rgb?: RgbCurves;             // OM-3 RGB curves (feature/rgb-curves): R / G / B, 5 points each, -7..7 (absent = flat); preview only, not in LOOKS.BIN yet
   mix?: number[];              // OM-3 colour mix (feature/rgb-curves): hue, strength for R, G, B, -7..7 (absent = none); preview only, not in LOOKS.BIN yet
+  physical?: PhysicalParams;   // OM-3 Physical Film Engine (PHYS.BIN v1 + P{00..19}.Y33): full 81-band / isp_equiv / Instant film params
   origin?: string;     // app-only: the built-in library look this one came from (for Reset look); not exported
   lib?: string;        // app-only: fingerprint of the library values it was copied from (unmodified = still equal)
 }
@@ -200,6 +202,7 @@ export function parseLook(v: unknown, what = 'look'): Look {
     ...(parseFilmWb(v.film_wb) ? { film_wb: parseFilmWb(v.film_wb) } : {}),
     ...(parseCurves(v.rgb) ? { rgb: parseCurves(v.rgb) } : {}),
     ...(parseMix(v.mix) ? { mix: parseMix(v.mix) } : {}),
+    ...(parsePhysicalParams(v.physical) ? { physical: parsePhysicalParams(v.physical) } : {}),
     ...(typeof v.origin === 'string' ? { origin: v.origin } : {}),
     ...(typeof v.lib === 'string' ? { lib: v.lib } : {}),
   };

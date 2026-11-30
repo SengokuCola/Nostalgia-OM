@@ -33,7 +33,7 @@ const script = bundle.replace(/<\/script/gi, '<\\/script');
 page = substitute(page, '<script defer src="assets/console.js"></script>', '<script>' + script + '</script>');
 const scriptHash = createHash('sha256').update(script).digest('base64');
 const policy = "default-src 'none'; script-src 'sha256-" + scriptHash +
-  "'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
+  "' 'wasm-unsafe-eval'; worker-src blob: data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
 page = substitute(page, '<meta charset="utf-8">', '<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="' + policy + '">');
 
 const payload = Buffer.from(page);

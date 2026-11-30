@@ -4,6 +4,20 @@ Modified by SengokuCola for the Caduceus for OM-3 fork.
 
 The darkroom workbench is the default LookLab page in both the local web app and the static `looklab/` build.
 
+### OM-3 RAW 预览
+
+点击「导入图片 / ORF」选择标准单张 Bayer ORF。工作台通过本机 Web Worker 中的 LibRaw 解包感光阵列。它读取有效画幅、方向、逐通道黑白电平、拍摄白平衡、机内固定色温标定和嵌入色彩矩阵。固定色温在文件提供的标定点之间按倒色温插值，超出范围取端点，缺少标定时沿用拍摄白平衡。快门、光圈与 ISO 描述拍摄条件，显影曝光由 RAW 滑杆控制。
+
+「原图」显示拍摄白平衡下的无胶片显影，曝光初始为 0 EV。调节 RAW 曝光会同时更新原图和胶片视图。在原图视图点「保存预览 PNG」可导出当前曝光下的无胶片画面。
+
+对于可识别的机内鲜艳、自然、柔和及人像模式，工作台会读取同一 ORF 内嵌的机内 JPEG，用两幅图的亮度分布估计一条共同作用于红绿蓝的基础影调曲线。图像本身仍从感光点显影。带有已识别的机内胶卷、艺术效果、缺少合适预览或明暗层次不足的照片使用标准 RAW 影调。机内的局部处理、镜头校正和精细颜色仍可能与工作台有差异。
+
+胶片视图在浮点数据上应用胶卷白平衡、混色和曝光，压缩高光并映射基础影调后再应用胶卷曲线、分色及质感。显影器在缩图前逐个检查 Bayer 单元里的红、蓝和两个绿色感光点。单个颜色通道饱和时，从附近仍有读数的样本估计色比。两个以上颜色通道接近饱和时，逐渐按拍摄光源的白平衡估算缺失颜色，同时保留未饱和感光点测得的亮度变化。完全饱和的反光中心只能估算颜色，原始细节已经丢失。
+
+在 ORF 上选中 Gold 200，曝光旁的「Gold 200 · 日光实验版」可切换普通版与实验版。实验版另从浮点 RAW 预测底片的透光程度，用固定的转正方式得到颜色，再与普通 Gold 有限混合。参数来自一卷 Gold 200 的三个日光场景；两个以上原始颜色通道接近饱和时，逐渐减小实验版在该处的影响。该选项用于网页预览和保存预览 PNG。
+
+ORF 保存在本机图库。打开已导入的照片会用原始 ORF 重新显影并更新旧缩略图。「移除当前照片」可删除图库中的副本。预览合并 Bayer 单元，长边最多 2048 像素，支持保存当前画幅的 PNG。全尺寸 16 位导出见[本地显影工具](../tools/raw_film/README.md)。
+
 A static web app for making, previewing and sharing the films of
 [Caduceus for OM-3](https://github.com/androidfanman/caduceus-om3) (the creative profiles the camera lists as FILM
 1–20). Everything runs in the browser: there is no backend, and no photo or look is ever uploaded. The live site is
@@ -126,8 +140,8 @@ under any other sub-path if you serve `dist/` yourself. Share links are made fro
 
 ## Limits of the preview
 
-The preview is a rough port of the desktop simulator, applied to finished JPEGs instead of RAW files. Use it for
-the direction and relative strength of a look. Exact colours will differ from the camera. The grain is drawn a
+The sample gallery and imported JPEGs start from display-encoded pixels. Imported standard Bayer ORFs with compatible sensor and calibration data use the sensor
+data and camera calibration described above. Both previews approximate the camera's film rendering. The grain is drawn a
 little stronger than the full-size grain would look when scaled down, so you can still see it. Vignette and Art
 Effects are not previewed. The tone is applied to luminance only, as a display-domain LUT after the base curve:
 each display value goes through the camera's contrast-0 LUT -> the same LUT with the look's tone, which is a

@@ -1,4 +1,5 @@
-import { loadGallery, storePhotos, storeRemoval, type ImportedPhoto } from './gallery-store';
+import { loadGallery, refreshRawThumbnail, storePhotos, storeRemoval, type ImportedPhoto } from './gallery-store';
+import { rawReference, type RawPreview } from './raw';
 import { drawRollLabel, parseLabel, styles, type BoxLabel } from './boxlabel';
 import { filmEffects, effectNames } from './film-effects';
 // Modified by SengokuCola for the Caduceus for OM-3 fork.
@@ -29,6 +30,31 @@ import { CAMERA_FILMS, FILMS, FILM_GROUPS, applyStockLabel, filmLook, filmOf, ty
 import { parseLook as parseStoredLook } from './pack';
 import { localizeDescription } from './descriptions';
 import { cubeApply, fitLook, lightroomExtras, lightroomTransform, looksLikeLog, parseCube, parseLightroom, type RGB, type Transform } from './convert';
+import {
+  PHYSICAL_STOCKS,
+  defaultPhysicalParams,
+  defaultPhysicalStockForFilm,
+  getStockSpec,
+  inferPhysicalStockId,
+  isPhysicalActive,
+  type ComputeMode,
+  type PhysicalParams,
+} from './physical/types';
+import { renderPhysicalFilmAsync } from './physical/engine';
+import { bankHasPhysical, buildPhysicalCardFiles, buildPhysicalCardFilesAsync, makePhysicalLook } from './physical/physbin';
+import {
+  bindPhysicalLook,
+  consumePhysicalRenderRequest,
+  getPhysicalParams,
+  initPhysicalMode,
+  isPhysicalMode,
+  markPhysicalDirty,
+  notifyPhysicalRenderMs,
+  requestPhysicalRender,
+  setPhysicalCachedModes,
+  setPhysicalMode,
+  showPhysicalProgress,
+} from './physical/panel';
 // ---------------------------------------------------------------- state
 function parseLook(value: unknown, what?: string): Look {
   const look = parseStoredLook(value, what);
@@ -49,11 +75,16 @@ interface LookLabView {
 }
 let view: LookLabView = {};
 const sampleUrl = (id: string) => view.sampleUrl?.(id) ?? `${import.meta.env.BASE_URL}samples/${id}.jpg?v=${SAMPLE_REV}`;
-const OM3_SAMPLES = [
-  { id: 'frames', label: '彩色窗框' }, { id: 'portrait', label: '人像' }, { id: 'headwrap', label: '头巾人像' },
-  { id: 'taxi', label: '黄色出租车' }, { id: 'meadow', label: '山地草甸' }, { id: 'forest', label: '林间日出' }, { id: 'ocean', label: '海洋' },
-  { id: 'bluehour', label: '蓝调时刻' }, { id: 'paris', label: '夜间街道' }, { id: 'neon', label: '黄昏餐馆' }, { id: 'paijanne', label: '日落' },
+const USER_RAW_IDS = [
+  'P1288264', 'P2991796', 'P2991798', 'P2991808', 'P2991814', 'P2991829',
+  'P2991892', 'P2991894', 'P2991956', 'P2991963', 'P2992049', 'P2992050', 'P2992053', 'P2992054',
 ];
+const OM3_SAMPLES: GalleryPhoto[] = USER_RAW_IDS.map((id) => ({
+  id,
+  label: `${id}.ORF`,
+  thumbnail: `${import.meta.env.BASE_URL}samples/raw/${id}.jpg`,
+  orfUrl: `${import.meta.env.BASE_URL}samples/raw/${id}.ORF`,
+}));
 /** The camera's HSL wheel pages, in its INFO order (v0.26): Color (saturation), Hue, Luminance, Shadows, Highlights. */
 type Tab = 'sat' | 'hue' | 'light' | 'sh' | 'hl';
 
@@ -62,7 +93,7 @@ const S = {
   tab: 'sat' as Tab,
   sector: 0,            // the wheel's selected colour (the camera's front dial)
   rgb: 'r' as Channel,  // the RGB curves' colour (the camera's INFO on the RGB row)
-  image: 'frames',
+  image: 'P1288264',
   cut: 50,
   aspect: (() => { try { const a = localStorage.getItem('caduceus.om3.aspect'); if (a && ASPECTS.some((x) => x.id === a)) return a; } catch { /* storage blocked */ } return '4:3'; })(),
 };
@@ -197,7 +228,7 @@ window.addEventListener('pagehide', flush);
 // an undo step at the end of the gesture (the input's change event: pointer-up, blur or Enter) via checkpoint().
 let hist = new History(snapshot(), 200);
 let drafting = false;
-function save() { persist(); if (!drafting) checkpoint(); view.sync?.(); }
+function save() { persist(); if (!drafting) checkpoint(); view.sync?.(); syncRollResetBtn(); }
 function draft(f: () => void) { drafting = true; try { f(); } finally { drafting = false; } }
 function checkpoint() { hist.commit(snapshot()); undoUi(); }
 function undoUi() {
@@ -248,7 +279,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...
 }
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
-function download(name: string, data: Uint8Array | string, type = 'application/octet-stream') {
+function download(name: string, data: Uint8Array | string | Blob, type = 'application/octet-stream') {
   const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
   const a = h('a', { href: url, download: name });
   document.body.append(a);
@@ -300,12 +331,137 @@ function renderList() {
 function focusSel() { ($('#list li.sel') as HTMLElement | null)?.focus(); }
 
 // ---------------------------------------------------------------- editor
+function setCurrentRollMode(mode: 'om3' | 'physical') {
+  const l = cur();
+  if (!l) return;
+  if (mode === 'physical') {
+    if (!l.physical) {
+      l.physical = defaultPhysicalParams(inferPhysicalStockId(l.name));
+    } else {
+      delete l.physical.enabled;
+    }
+    save();
+    renderAll();
+    requestPhysicalRender();
+  } else {
+    if (l.physical) l.physical.enabled = false;
+    save();
+    renderAll();
+  }
+}
+
+function om3RecipeKey(l: Look): string {
+  const a = l.advice ?? {};
+  const t = l.tone;
+  const split = l.split && (l.split.sh || l.split.hl)
+    ? [l.split.sh_color, l.split.sh, l.split.hl_color, l.split.hl] : null;
+  const rgb = l.rgb && (l.rgb.r.some(Boolean) || l.rgb.g.some(Boolean) || l.rgb.b.some(Boolean))
+    ? [l.rgb.r, l.rgb.g, l.rgb.b] : null;
+  const mix = l.mix?.some(Boolean) ? l.mix : null;
+  return JSON.stringify([
+    l.kind, l.hue, l.light, l.sat,
+    [t.highlights, t.shadows, t.midtones, t.blacks, t.whites],
+    l.grain, grainStrength(l), l.film_grain ? (l.grain_size ?? 2) : 2,
+    l.halation ?? 0, l.tone_balance ?? 0, l.border ?? 0, !!l.lens_correction,
+    [l.wb?.a_b ?? 0, l.wb?.g_m ?? 0],
+    l.film_wb ? [l.film_wb.mode, l.film_wb.mode === 'custom' ? (l.film_wb.kelvin ?? 5400) : null] : null,
+    l.effect ? [l.effect.type, l.effect.strength, l.effect.tint ?? 'neutral'] : null,
+    l.vignette ?? 0, l.art_effect ?? 'off',
+    split, rgb, mix,
+    l.filmEffects?.length ? l.filmEffects : null,
+    a.contrast ?? 0, a.sharpness ?? 0,
+    a.tone?.highlights ?? 0, a.tone?.shadows ?? 0, a.tone?.midtones ?? 0,
+    a.mono_filter?.colour ?? 'none', a.mono_filter?.strength ?? 1,
+  ]);
+}
+
+function defaultRollFor(l: Look): Look {
+  const film = filmOf(l);
+  if (film) return Object.assign(filmLook(film), { name: l.name });
+  if (l.origin?.startsWith('physical:')) {
+    const id = l.origin.slice('physical:'.length);
+    if (PHYSICAL_STOCKS.some((s) => s.id === id)) {
+      return Object.assign(makePhysicalLook(id), { name: l.name });
+    }
+  }
+  return toOm3(resetLook(l, LIBRARY, [])).look ?? blankProfile(l.name);
+}
+
+function physicalParamsEqual(a: PhysicalParams | undefined, b: PhysicalParams | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.stockId === b.stockId
+    && a.computeMode === b.computeMode
+    && a.inversion === b.inversion
+    && Math.abs(a.exposureEv - b.exposureEv) <= 1e-4
+    && Math.abs(a.dirScale - b.dirScale) <= 1e-4
+    && a.autoExposure === b.autoExposure
+    && a.enableMtf === b.enableMtf
+    && a.enableHalation === b.enableHalation
+    && a.enableAdjacency === b.enableAdjacency
+    && a.enableGrain === b.enableGrain
+    && a.instantSemantic === b.instantSemantic;
+}
+
+function isRollModified(l: Look): boolean {
+  const def = defaultRollFor(l);
+  const curPhys = isPhysicalActive(l);
+  const defPhys = isPhysicalActive(def);
+  if (curPhys !== defPhys) return true;
+  if (curPhys) {
+    return !physicalParamsEqual(l.physical, def.physical) || om3RecipeKey(l) !== om3RecipeKey(def);
+  }
+  return om3RecipeKey(l) !== om3RecipeKey(def);
+}
+
+function syncRollResetBtn() {
+  const btn = document.getElementById('roll-reset-default') as HTMLButtonElement | null;
+  if (!btn) return;
+  const l = cur();
+  btn.hidden = !l || !isRollModified(l);
+}
+
+function resetCurrentRoll() {
+  const l = cur();
+  if (!l) return;
+  const film = filmOf(l), orig = film ? undefined : libraryOrigin(l, LIBRARY);
+  const { boxLabel, notes } = l;
+  const r = defaultRollFor(l);
+  for (const key of Object.keys(l) as (keyof Look)[]) Reflect.deleteProperty(l, key);
+  Object.assign(l, r, { boxLabel, notes });
+  save();
+  renderAll();
+  if (isPhysicalActive(l)) requestPhysicalRender();
+  toast(film ? `"${r.name}" 已恢复为 ${film.name} 默认设置` : orig ? `"${r.name}" 已恢复默认设置` : `"${l.name}" 已恢复默认设置`);
+}
+
 function renderEditor() {
   const el = $('#editor');
+  const modeBar = document.getElementById('roll-mode-bar');
+  const btnOm3 = document.getElementById('roll-mode-om3');
+  const btnPhys = document.getElementById('roll-mode-phys');
   const l = cur();
   afterPreview = null;
-  if (!l) { el.replaceChildren(emptySlotPanel()); return; }
+  if (!l) {
+    if (modeBar) modeBar.hidden = true;
+    syncRollResetBtn();
+    setPhysicalMode(false);
+    el.replaceChildren(emptySlotPanel());
+    return;
+  }
+  const physOn = isPhysicalActive(l);
+  if (modeBar) modeBar.hidden = false;
+  if (btnOm3) btnOm3.setAttribute('aria-pressed', String(!physOn));
+  if (btnPhys) btnPhys.setAttribute('aria-pressed', String(physOn));
+  if (physOn) {
+    bindPhysicalLook(l);
+    setPhysicalMode(true);
+    syncRollResetBtn();
+    return;
+  }
+  setPhysicalMode(false);
   renderOm3Editor(l);
+  syncRollResetBtn();
 }
 
 /** The camera's slider bar: − and + at the ends (one step each, like a dial click) around the slider. */
@@ -1086,11 +1242,14 @@ function refreshProblems() {
 // ---------------------------------------------------------------- preview
 let srcData: ImageData | null = null;
 type PreviewPhoto = HTMLImageElement | HTMLCanvasElement;
-interface GalleryPhoto { id: string; label: string; key?: number; url?: string; thumbnail?: string }
+interface GalleryPhoto { id: string; label: string; key?: number; url?: string; thumbnail?: string; orf?: File; orfUrl?: string; rawThumbnailRevision?: number }
+const RAW_THUMBNAIL_REVISION = 2;
 const gallery: GalleryPhoto[] = [...OM3_SAMPLES];
 let importSerial = 0;
 const GALLERY_SELECTION = 'caduceus.om3.preview-selection';
 function importedItem(photo: ImportedPhoto, key: number): GalleryPhoto {
+  if (/\.orf$/i.test(photo.file.name)) return { id: `import-${key}`, key, label: photo.file.name, orf: photo.file,
+    thumbnail: photo.thumbnail, rawThumbnailRevision: photo.rawThumbnailRevision };
   return { id: `import-${key}`, key, label: photo.file.name, url: URL.createObjectURL(photo.file), thumbnail: photo.thumbnail };
 }
 
@@ -1137,6 +1296,24 @@ async function removeSelectedPhoto() {
 }
 
 let photoSource: PreviewPhoto | null = null;
+let rawSource: RawPreview | null = null;
+let rawExposure = 0;
+let goldDaylight = false;
+function canUseGoldDaylight(look: Look | undefined) {
+  return Boolean(rawSource && look?.kind === 'colour' && filmOf(look)?.name === 'Gold 200');
+}
+let cachedRaw: { file: File; data: RawPreview } | undefined;
+function showRawControls(raw: RawPreview | null) {
+  const controls = document.getElementById('raw-controls');
+  if (controls) controls.hidden = !raw;
+  const base = document.getElementById('raw-base');
+  if (base) base.hidden = !raw;
+  if (!raw) return;
+  const exposure = $<HTMLInputElement>('#raw-exposure');
+  exposure.value = String(rawExposure);
+  $('#raw-value').textContent = rawExposure.toFixed(1) + ' EV';
+  if (base) base.textContent = raw.cameraToneMode ? '基础色调 · 同拍机内' + raw.cameraToneMode : '基础色调 · 标准 RAW';
+}
 let detailPreview = false;
 let renderedSource: PreviewPhoto | null = null;
 let renderedSize = 0;
@@ -1187,8 +1364,32 @@ function buildPreview() {
         h('select', { onchange: (e: Event) => { S.aspect = (e.target as HTMLSelectElement).value; try { localStorage.setItem('caduceus.om3.aspect', S.aspect); } catch { /* storage blocked */ } schedulePreview(); } },
           ...ASPECTS.map((a) => h('option', { value: a.id, selected: a.id === S.aspect }, a.label))), aspectHelp.q),
       h('div', { class: 'photo-actions' },
-        h('button', { class: 'link', id: 'import-photos', disabled: true, onclick: () => $<HTMLInputElement>('#photo').click() }, '＋ 导入图片'),
+        h('button', { class: 'link', id: 'import-photos', disabled: true, onclick: () => $<HTMLInputElement>('#photo').click() }, '＋ 导入图片 / ORF'),
         h('button', { class: 'link', id: 'remove-photo', disabled: true, onclick: removeSelectedPhoto }, '移除当前照片'))),
+    h('div', { id: 'raw-controls', hidden: true },
+      h('span', { id: 'raw-base' }),
+      h('label', {}, 'RAW 曝光 ', h('input', { type: 'range', id: 'raw-exposure', min: '-4', max: '4', step: '0.1', value: '0',
+        oninput: (e: Event) => {
+          if (!rawSource) return;
+          rawExposure = Number((e.target as HTMLInputElement).value);
+          showRawControls(rawSource); schedulePreview();
+        } }), h('output', { id: 'raw-value', for: 'raw-exposure' }, '0.0 EV')),
+      h('label', { id: 'gold-daylight-control', hidden: true },
+        h('input', { type: 'checkbox', id: 'gold-daylight', onchange: (e: Event) => {
+          goldDaylight = (e.target as HTMLInputElement).checked;
+          schedulePreview();
+        } }), 'Gold 200 · 日光实验版'),
+      h('button', { class: 'link', onclick: () => {
+        const photo = gallery.find(item => item.id === S.image);
+        if (!rawSource || !photo) return;
+        if (previewQueued) renderPendingPreview();
+        if (!canvas.width) return;
+        const original = $('#preview').dataset.view === 'original';
+        const look = cur();
+        const variant = !original && goldDaylight && canUseGoldDaylight(look) ? '-daylight' : '';
+        const name = photo.label.replace(/\.orf$/i, '') + '-' + rrName(original ? 'neutral' : look?.name ?? 'neutral') + variant + '-preview.png';
+        (original ? beforeCv : canvas).toBlob(blob => { if (blob) download(name, blob, 'image/png'); }, 'image/png');
+      } }, '保存预览 PNG')),
     aspectHelp.box);
   void restoreGallery();
 }
@@ -1203,17 +1404,48 @@ async function pickImage(id: string) {
     t.setAttribute('aria-pressed', String(t.dataset.id === id));
   });
   const photo = gallery.find(item => item.id === id);
+  showRawControls(null);
+  rawSource = null; rawExposure = 0;
+  photoSource = renderedSource = srcData = null;
+  beforeOf = null; canvas.width = beforeCv.width = 0;
   if (!photo) {
     view.photoChanged?.('暂无预览照片');
     return;
   }
   try {
+    if (!photo.orf && photo.orfUrl) {
+      view.photoChanged?.('正在读取 ' + photo.label);
+      const res = await fetch(photo.orfUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (request !== photoRequest) return;
+      photo.orf = new File([blob], `${photo.id}.ORF`, { type: 'image/x-olympus-orf' });
+    }
+    if (photo.orf) {
+      view.photoChanged?.('正在显影 ' + photo.label);
+      const raw = cachedRaw?.file === photo.orf ? cachedRaw.data : await (await import('./raw-client')).openOrf(photo.orf);
+      if (request !== photoRequest) return;
+      cachedRaw = { file: photo.orf, data: raw }; rawSource = raw;
+      srcData = rawReference(raw); detailPreview = false;
+      if (photo.key !== undefined && (photo.rawThumbnailRevision ?? 0) < RAW_THUMBNAIL_REVISION) {
+        photo.thumbnail = rawThumbnail(srcData);
+        photo.rawThumbnailRevision = RAW_THUMBNAIL_REVISION;
+        renderGallery();
+        void refreshRawThumbnail(photo.key, photo.thumbnail, RAW_THUMBNAIL_REVISION)
+          .catch(() => { /* Keep the in-memory preview if the gallery is read-only. */ });
+      }
+      showRawControls(raw);
+      view.photoChanged?.(`${photo.label} · RAW · ISO ${Math.round(raw.iso)} · f/${raw.aperture.toFixed(1)}`);
+      schedulePreview();
+      return;
+    }
+    cachedRaw = undefined;
     const img = new Image();
     img.src = photo.url ?? sampleUrl(id);
     await img.decode();
     if (request !== photoRequest) return;
     showPreviewPhoto(img, photo.url ? photo.label : id + '.jpg');
-  } catch { if (request === photoRequest) toast('无法加载样片', 'err'); }
+  } catch (e) { if (request === photoRequest) { view.photoChanged?.(photo.label); toast(`无法加载样片：${(e as Error).message}`, 'err'); } }
 }
 
 function updatePreviewResolution() {
@@ -1254,16 +1486,36 @@ function toImageData(img: CanvasImageSource, w: number, h0: number, max = previe
   return ctx.getImageData(0, 0, W, H);
 }
 
+function rawThumbnail(reference: ImageData) {
+  const cv = h('canvas', { width: reference.width, height: reference.height });
+  cv.getContext('2d')!.putImageData(reference, 0, 0);
+  const ratio = Math.min(1, 180 / Math.max(cv.width, cv.height));
+  const thumb = h('canvas', { width: Math.max(1, Math.round(cv.width * ratio)), height: Math.max(1, Math.round(cv.height * ratio)) });
+  thumb.getContext('2d')!.drawImage(cv, 0, 0, thumb.width, thumb.height);
+  return thumb.toDataURL();
+}
+
 async function onPhoto(e: Event) {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
   input.value = '';
+  await importPhotoFiles(files);
+}
+async function importPhotoFiles(files: File[]) {
   if (!files.length) return;
   const serial = ++importSerial;
   const selection = photoRequest;
   const decoded: ImportedPhoto[] = [];
   const failed: string[] = [];
   for (const file of files) {
+    if (/\.orf$/i.test(file.name)) {
+      try {
+        const raw = await (await import('./raw-client')).openOrf(file);
+        decoded.push({ file, thumbnail: rawThumbnail(rawReference(raw)), rawThumbnailRevision: RAW_THUMBNAIL_REVISION });
+        if (decoded.length === 1 && serial === importSerial) cachedRaw = { file, data: raw };
+      } catch (e) { failed.push(file.name + '（' + (e as Error).message + '）'); }
+      continue;
+    }
     const url = URL.createObjectURL(file);
     try {
       const image = new Image();
@@ -1300,28 +1552,204 @@ function sizeFrame(w: number, h: number) {
   frame.style.width = `min(100%, ${(70 * w / h).toFixed(2)}vh)`;
 }
 
+let physCachedForSrc: ImageData | null = null;
+let physCachedOut: ImageData | null = null;
+let physRenderedKey = '';
+let physCurLabel = '';
+let physPrevOut: ImageData | null = null;
+let physPrevLabel = '';
+let physRenderSerial = 0;
+
+interface PhysCacheEntry {
+  out: ImageData;
+  ms: number;
+  baseLabel: string;
+}
+const ALL_PHYS_MODES: ComputeMode[] = ['full', 'isp_equiv', 'om3_h10_fast'];
+const physModeCache = new Map<string, PhysCacheEntry>();
+
+function physParamsBaseKey(p: PhysicalParams): string {
+  return `${p.stockId}|${p.inversion}|${p.exposureEv.toFixed(2)}|${p.dirScale.toFixed(2)}|` +
+    `${p.autoExposure ? 1 : 0}${p.enableMtf ? 1 : 0}${p.enableHalation ? 1 : 0}` +
+    `${p.enableAdjacency ? 1 : 0}${p.enableGrain ? 1 : 0}${p.instantSemantic ? 1 : 0}`;
+}
+
+function physModeTag(specKind: string, mode: ComputeMode): string {
+  if (specKind === 'instant') return '';
+  if (mode === 'om3_h10_fast') return ' · 算法 C 快速';
+  if (mode === 'isp_equiv') return ' · 等价 1D+33³';
+  return ' · 完整 81段';
+}
+
+function computeImageMae(a: ImageData, b: ImageData): number {
+  if (a.width !== b.width || a.height !== b.height) return -1;
+  const da = a.data, db = b.data;
+  const w = a.width, h = a.height;
+  let sum = 0, cnt = 0;
+  for (let y = 0; y < h; y += 2) {
+    const row = y * w;
+    for (let x = 0; x < w; x += 2) {
+      const q = (row + x) << 2;
+      sum += Math.abs(da[q] - db[q]) + Math.abs(da[q + 1] - db[q + 1]) + Math.abs(da[q + 2] - db[q + 2]);
+      cnt += 3;
+    }
+  }
+  return cnt > 0 ? sum / cnt : 0;
+}
+
+function syncPhysCachedBadges(p: PhysicalParams): void {
+  const base = physParamsBaseKey(p);
+  const ready = new Set<ComputeMode>();
+  for (const m of ALL_PHYS_MODES) {
+    if (physModeCache.has(`${base}|${m}`)) ready.add(m);
+  }
+  setPhysicalCachedModes(ready);
+}
+
+function syncComparePrevUi() {
+  const btn = document.getElementById('compare-prev') as HTMLButtonElement | null;
+  if (!btn) return;
+  const inPhys = isPhysicalMode();
+  btn.hidden = !inPhys;
+  btn.disabled = !inPhys || !physPrevOut;
+  btn.title = physPrevOut
+    ? `与上次显影对比（${physPrevLabel}）`
+    : '显影两次后即可与上一次结果分界线对比';
+  const pv = document.getElementById('preview');
+  if (pv && pv.dataset.compare === 'prev' && (!inPhys || !physPrevOut)) {
+    delete pv.dataset.compare;
+    const splitBtn = document.querySelector<HTMLButtonElement>('.view-switch [data-view="split"]');
+    btn.setAttribute('aria-pressed', 'false');
+    if (pv.dataset.view === 'split' && splitBtn) splitBtn.setAttribute('aria-pressed', 'true');
+  }
+}
+
 function schedulePreview() {
   if (previewQueued) return;
   previewQueued = true;
-  requestAnimationFrame(() => {
-    previewQueued = false;
-    if (!srcData || !canvas) return;
-    const cr = cropRect(srcData.width, srcData.height, S.aspect);   // Image Aspect: the part the camera keeps
-    if (canvas.width !== cr.w || canvas.height !== cr.h) { canvas.width = cr.w; canvas.height = cr.h; }
-    sizeFrame(cr.w, cr.h);
-    const key = `${S.aspect}`;
-    if (beforeOf !== srcData || beforeCv.dataset.aspect !== key) {   // the untouched photo, drawn once per photo and crop
-      beforeCv.width = cr.w; beforeCv.height = cr.h; beforeCv.getContext('2d')!.putImageData(srcData, -cr.x, -cr.y, cr.x, cr.y, cr.w, cr.h);
-      beforeOf = srcData; beforeCv.dataset.aspect = key;
+  requestAnimationFrame(renderPendingPreview);
+}
+function renderPendingPreview() {
+  if (!previewQueued) return;
+  previewQueued = false;
+  if (!srcData || !canvas) return;
+  const l = cur();
+  const eligible = canUseGoldDaylight(l);
+  $('#gold-daylight-control').hidden = !eligible;
+  $<HTMLInputElement>('#gold-daylight').checked = eligible && goldDaylight;
+  const cr = cropRect(srcData.width, srcData.height, S.aspect);   // Image Aspect: the part the camera keeps
+  if (canvas.width !== cr.w || canvas.height !== cr.h) { canvas.width = cr.w; canvas.height = cr.h; }
+  sizeFrame(cr.w, cr.h);
+  const pvEl = $('#preview');
+  syncComparePrevUi();
+  const usePrevBefore = isPhysicalMode() && pvEl.dataset.compare === 'prev' && physPrevOut && physCachedForSrc === srcData;
+  const key = `${S.aspect}/${rawExposure}/${usePrevBefore ? `prev:${physPrevLabel}` : 'orig'}`;
+  if (beforeOf !== srcData || beforeCv.dataset.aspect !== key) {
+    const leftImg = usePrevBefore ? physPrevOut! : (rawSource && rawExposure ? rawReference(rawSource, rawExposure) : srcData);
+    beforeCv.width = cr.w; beforeCv.height = cr.h; beforeCv.getContext('2d')!.putImageData(leftImg, -cr.x, -cr.y, cr.x, cr.y, cr.w, cr.h);
+    beforeOf = srcData; beforeCv.dataset.aspect = key;
+  }
+  const badgeL = pvEl.querySelector('.badge:not(.r)');
+  const badgeR = pvEl.querySelector('.badge.r');
+  if (badgeL) badgeL.textContent = usePrevBefore ? `左：${physPrevLabel}` : '原图';
+  if (badgeR) {
+    if (usePrevBefore && physCurLabel) {
+      const mae = physCachedOut && physPrevOut ? computeImageMae(physPrevOut, physCachedOut) : -1;
+      badgeR.textContent = mae >= 0 ? `右：${physCurLabel} · MAE ${mae.toFixed(2)}/255` : `右：${physCurLabel}`;
+    } else {
+      badgeR.textContent = '调色预览';
     }
-    const ctx = canvas.getContext('2d')!;
-    const l = cur();
-    if (!l) { ctx.putImageData(srcData, -cr.x, -cr.y, cr.x, cr.y, cr.w, cr.h); return; }
-    const out = ctx.createImageData(srcData.width, srcData.height);
-    renderLook(srcData, out, splitPv(l), { advice: true, camera: CAM, crop: cr });
-    ctx.putImageData(out, -cr.x, -cr.y, cr.x, cr.y, cr.w, cr.h);
-    afterPreview?.();
-  });
+  }
+  const ctx = canvas.getContext('2d')!;
+  if (isPhysicalMode()) {
+    $('#gold-daylight-control').hidden = true;
+    const isNewPhoto = physCachedForSrc !== srcData;
+    if (isNewPhoto) {
+      physCachedForSrc = srcData;
+      physCachedOut = null;
+      physRenderedKey = '';
+      physCurLabel = '';
+      physPrevOut = null;
+      physPrevLabel = '';
+      physModeCache.clear();
+      setPhysicalCachedModes(new Set());
+      syncComparePrevUi();
+      markPhysicalDirty();
+    }
+    const curPhysParams = getPhysicalParams();
+    syncPhysCachedBadges(curPhysParams);
+
+    const commitPhysResult = (
+      snapSrc: ImageData,
+      snapCrop: { x: number; y: number; w: number; h: number },
+      out: ImageData,
+      ms: number,
+      baseLabel: string,
+    ) => {
+      if (physCachedOut && physCachedForSrc === snapSrc && physCachedOut !== out) {
+        physPrevOut = physCachedOut;
+        physPrevLabel = physCurLabel || '上次显影';
+      }
+      physCachedForSrc = snapSrc;
+      physCachedOut = out;
+      const msTxt = ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms.toFixed(1)}ms`;
+      physCurLabel = `${baseLabel} (${msTxt})`;
+      beforeCv.dataset.aspect = ''; // force refresh if currently viewing compare-prev
+      syncComparePrevUi();
+      ctx.putImageData(out, -snapCrop.x, -snapCrop.y, snapCrop.x, snapCrop.y, snapCrop.w, snapCrop.h);
+      notifyPhysicalRenderMs(ms);
+      if ($('#preview').dataset.compare === 'prev') schedulePreview();
+    };
+
+    const curBaseKey = physParamsBaseKey(curPhysParams);
+    const curCacheKey = `${curBaseKey}|${curPhysParams.computeMode}`;
+    const needRender = consumePhysicalRenderRequest() || isNewPhoto || !physCachedOut || curCacheKey !== physRenderedKey;
+    if (needRender) {
+      physRenderedKey = curCacheKey;
+      const serial = ++physRenderSerial;
+      const snapSrc = srcData;
+      const snapRaw = rawSource ?? undefined;
+      const snapCrop = cr;
+      const snapParams = { ...curPhysParams };
+      const spec = getStockSpec(snapParams.stockId);
+      const cacheKey = curCacheKey;
+      const hit = physModeCache.get(cacheKey);
+      if (hit) {
+        commitPhysResult(snapSrc, snapCrop, hit.out, hit.ms, hit.baseLabel);
+      } else {
+        const nextLabel = `${spec.name}${physModeTag(spec.kind, snapParams.computeMode)}`;
+        const out = ctx.createImageData(snapSrc.width, snapSrc.height);
+        void renderPhysicalFilmAsync(snapSrc, out, snapParams, snapRaw, (prog) => {
+          if (serial === physRenderSerial) showPhysicalProgress(prog);
+        }).then((ms) => {
+          if (serial !== physRenderSerial || !isPhysicalMode() || srcData !== snapSrc) {
+            showPhysicalProgress(null);
+            return;
+          }
+          if (physModeCache.size >= 20) physModeCache.clear();
+          physModeCache.set(cacheKey, { out, ms, baseLabel: nextLabel });
+          syncPhysCachedBadges(snapParams);
+          commitPhysResult(snapSrc, snapCrop, out, ms, nextLabel);
+        }).catch((err) => {
+          showPhysicalProgress(null);
+          toast(`显影失败: ${(err as Error).message}`, 'err');
+        });
+      }
+    } else if (physCachedOut) {
+      ctx.putImageData(physCachedOut, -cr.x, -cr.y, cr.x, cr.y, cr.w, cr.h);
+    } else {
+      ctx.drawImage(beforeCv, 0, 0);
+    }
+    return;
+  }
+  if (!l) {
+    ctx.drawImage(beforeCv, 0, 0); return;
+  }
+  const out = ctx.createImageData(srcData.width, srcData.height);
+  renderLook(srcData, out, splitPv(l), { advice: true, camera: CAM, crop: cr, raw: rawSource ?? undefined,
+    exposure: rawExposure, goldDaylight: eligible && goldDaylight });
+  ctx.putImageData(out, -cr.x, -cr.y, cr.x, cr.y, cr.w, cr.h);
+  afterPreview?.();
 }
 /** The open editor's notes that depend on the preview (Halation: shown or not on this photo). */
 let afterPreview: (() => void) | null = null;
@@ -1448,9 +1876,27 @@ function togglePlacement(look: Look) {
   save(); renderAll();
 }
 
+function compactBank(bank: Bank): Bank {
+  const items = bank.flat().filter((l): l is Look => Boolean(l));
+  const out = emptyBank();
+  items.forEach((l, i) => { out[Math.floor(i / PER)][i % PER] = l; });
+  return out;
+}
+
+function compactCurrentBank() {
+  const selected = cur();
+  const wasLoose = Boolean(looseRoll);
+  O.bank = compactBank(O.bank);
+  if (!wasLoose && selected) {
+    const idx = O.bank.flat().indexOf(selected);
+    if (idx >= 0) selectSlot(Math.floor(idx / PER), idx % PER);
+  }
+}
+
 function takeOutRoll(look: Look, slot: number) {
   O.bank[Math.floor(slot / PER)][slot % PER] = null;
   if (cur() === look && O.k * PER + O.v === slot) looseRoll = look;
+  compactCurrentBank();
   save(); renderAll();
 }
 
@@ -1476,8 +1922,8 @@ function renderShelf() {
   const rows = [...cabinet.rolls].map(([look, id]) => ({look, id, slot: slots.indexOf(look)}));
   const selectedSlot = looseRoll ? -1 : O.k * PER + O.v;
   const signature = JSON.stringify([
-    rows.map(({look, id}) => [id, look.name, look.boxLabel, look === selected]),
-    slots.map(look => look && cabinet.rolls.get(look)), selectedSlot,
+    rows.map(({look, id}) => [id, look.name, look.boxLabel, isPhysicalActive(look), isRollModified(look), look.physical?.stockId, look.physical?.computeMode, look === selected]),
+    slots.map(look => look && [cabinet.rolls.get(look), isPhysicalActive(look), isRollModified(look), look.physical?.computeMode]), selectedSlot,
   ]);
   if (signature === shelfSignature) return;
   shelfSignature = signature;
@@ -1485,19 +1931,44 @@ function renderShelf() {
   ($<HTMLButtonElement>('#delete-roll')).disabled = !selected;
   const used = slots.filter(Boolean).length;
   $('#current-roll-count').textContent = `${used} / ${slots.length}`;
+
   const pick = (look: Look, detail: string, active: boolean, onclick: () => void) => {
     const mark = drawRollLabel(look, 96);
     mark.setAttribute('aria-hidden', 'true');
+    const phys = isPhysicalActive(look);
+    const mod = isRollModified(look);
+    let sub = detail;
+    if (phys) {
+      const spec = getStockSpec(look.physical!.stockId);
+      const modeTag = spec.kind === 'instant'
+        ? '物理 · 一次成像'
+        : look.physical!.computeMode === 'om3_h10_fast'
+          ? '物理 · 快速'
+          : '物理 · 真实';
+      sub = detail ? `${modeTag} · ${detail}` : modeTag;
+    }
     return h('button', {class: 'roll-pick', 'aria-pressed': String(active), onclick}, mark,
-      h('span', {class: 'roll-copy'}, h('b', {}, look.name || '未命名'), detail ? h('small', {}, detail) : null));
+      h('span', {class: 'roll-copy'},
+        h('span', {class: 'roll-title'},
+          h('b', {class: phys ? 'is-physical' : undefined}, look.name || '未命名'),
+          mod ? h('span', {class: 'roll-mod', title: '已修改（偏离默认设置）'}, '*') : null),
+        sub ? h('small', {}, sub) : null));
   };
-  shelf.replaceChildren(...rows.map(({look, slot}) =>
-    h('div', {class: 'roll-row'},
+
+  const makeRow = ({ look, slot }: { look: Look; slot: number }) =>
+    h('div', { class: 'roll-row' },
       pick(look, slot >= 0 ? '已装入当前盒' : look.boxLabel?.caption || '', look === selected, () => selectRoll(look)),
-      h('button', {class: 'roll-place', disabled: slot >= 0 || used === slots.length,
-        'aria-label': '装入 ' + look.name, title: slot >= 0 ? '已装入当前盒' : used === slots.length ? '当前盒已满' : '装入当前盒',
-        onclick: () => togglePlacement(look)}, '＋'))));
+      h('button', {
+        class: 'roll-place',
+        disabled: slot >= 0 || used === slots.length,
+        'aria-label': '装入 ' + look.name,
+        title: slot >= 0 ? '已装入当前盒' : used === slots.length ? '当前盒已满' : '装入当前盒',
+        onclick: () => togglePlacement(look),
+      }, '＋'));
+
+  shelf.replaceChildren(...rows.map(makeRow));
   if (!rows.length) shelf.append(h('p', {class: 'help'}, '胶卷库为空，点击「新增」创建第一卷。'));
+
   $('#current-rolls').replaceChildren(...slots.flatMap((look, slot) => look ?
     [h('div', {class: 'roll-row'},
       pick(look, look.boxLabel?.caption || '', slot === selectedSlot, () => {
@@ -1904,13 +2375,7 @@ function renderOm3Editor(l: Look) {
       h('div', { class: 'ed-btns recipe-actions' },
         h('button', {
           class: 'share-btn', title: film ? `恢复 ${film.name} 的默认参数` : orig ? `恢复 ${orig.name} 的默认参数` : '将所有参数恢复为中性值',
-          onclick: () => {
-            const { boxLabel, notes } = l;
-            const r = film ? Object.assign(filmLook(film), { name: l.name }) : toOm3(resetLook(l, LIBRARY, [])).look ?? blankProfile(l.name);
-            for (const key of Object.keys(l) as (keyof Look)[]) Reflect.deleteProperty(l, key);
-            Object.assign(l, r, { boxLabel, notes }); save(); renderAll();
-            toast(film ? `"${r.name}" 已恢复为 ${film.name} 默认参数` : orig ? `"${r.name}" 已恢复默认参数` : `"${l.name}" 已恢复中性参数`);
-          },
+          onclick: resetCurrentRoll,
         }, '重置此配方'),
         h('button', { class: 'share-btn', onclick: () => om3ShareProfile(l), title: '生成这款胶片的分享链接' }, '分享')),
     h('div', { id: 'problems' }),
@@ -2278,21 +2743,20 @@ async function om3ShareProfile(l: Look) {
 }
 const bankPack = (looks: Look[]): Pack => ({ schema: PACK_SCHEMA, name: O.name, looks, slots: {} });
 
-function workbenchHelp() {
-  modal('使用说明', h('div', { class: 'install' },
-    h('h3', {}, '浏览与编辑'),
-    h('p', {}, '从左侧胶卷库选一卷，用中间样片对照原图和调色效果。右侧可以调整色调、配方和盒签。'),
-    h('h3', {}, '常见问题'),
-    h('p', {}, '胶卷库保存你的配方。只有装进当前胶片盒的胶卷才会随盒导出。若胶片盒有空位，可以从库中装入一卷。'),
-    h('p', {}, '要在另一台电脑继续编辑，请从「导出到…」下载配方备份，再用「配方工具」打开。'),
-    h('a', { href: 'https://github.com/SengokuCola/Nostalgia-OM/blob/main/docs/FAQ.md', target: '_blank', rel: 'noopener' }, '更多常见问题')));
+async function licensesDialog() {
+  const { licences } = await import('./raw-licenses');
+  modal('RAW 解码器开源许可', h('pre', { style: 'white-space:pre-wrap' }, licences));
 }
 
 function om3InstallDialog() {
   const project = 'https://github.com/SengokuCola/Nostalgia-OM';
   modal('固件与安装', h('div', { class: 'install' },
     h('p', {}, 'Nostalgia 适用于运行原厂固件 1.1 的 OM SYSTEM OM-3。首次安装和恢复原厂固件请按安装指南操作。'),
-    h('p', {}, '已安装 Nostalgia 时，可直接用「写入 SD 卡」更新胶片。把卡插回机身，开机后半按一次快门载入。')),
+    h('p', {}, '已安装 Nostalgia 时，可直接用「写入 SD 卡」更新胶片。把卡插回机身，开机后半按一次快门载入。'),
+    h('p', {},
+      h('a', { href: project + '/blob/main/docs/FAQ.md', target: '_blank', rel: 'noopener' }, '常见问题'),
+      ' · ',
+      h('button', { class: 'link', onclick: licensesDialog }, 'RAW 解码器开源许可'))),
     [h('a', { class: 'btn', href: project + '/blob/main/docs/INSTALL.md', target: '_blank', rel: 'noopener' }, '安装与恢复指南'),
      h('a', { class: 'btn primary', href: project + '/releases', target: '_blank', rel: 'noopener' }, '固件下载')]);
 }
@@ -2307,32 +2771,62 @@ async function om3ToCard(status: HTMLElement) {
     if ((e as Error).name !== 'AbortError') status.textContent = '无法打开目录。可下载 SD 卡包后解压。';
     return;
   }
-  const destination = dir.name.toUpperCase() === 'OM3MOD' ? dir.name : dir.name + '/OM3MOD';
+  const rootName = dir.name.replace(/[\\/]+$/, '');
+  const destination = rootName.toUpperCase() === 'OM3MOD' ? 'OM3MOD' : (rootName ? `${rootName}/OM3MOD` : 'OM3MOD');
   if (!confirm(`将「${O.name}」写入 ${destination}，并替换其中同名的配方文件？`)) return;
   try {
-    status.textContent = `正在写入 ${destination}…`;
-    const files = await cardFiles();
+    status.textContent = `正在准备配方文件…`;
+    const files = await cardFiles((msg) => { status.textContent = msg; });
     let om3 = dir;
-    if (dir.name.toUpperCase() !== 'OM3MOD') om3 = await dir.getDirectoryHandle('OM3MOD', { create: true });
-    for (const f of files) {
+    if (rootName.toUpperCase() !== 'OM3MOD') om3 = await dir.getDirectoryHandle('OM3MOD', { create: true });
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      status.textContent = `正在写入 ${destination} (${i + 1}/${files.length})：${f.name}…`;
       const w = await (await om3.getFileHandle(f.name, { create: true })).createWritable();
       await w.write(f.data as BlobPart); await w.close();
     }
-    status.textContent = `已写入 ${destination}。现在可以将卡插回相机。`;
+    status.textContent = `已写入 ${destination}（共 ${files.length} 个文件）。现在可以将卡插回相机。`;
   } catch (e) { status.textContent = `写入失败，${(e as Error).message}`; }
 }
 
 const profileName = () => exportTarget.id === 'profiles' ? 'PROFILES.BIN' : 'LOOKS.BIN';
-const looksBin = () => profilesBin(
-  O.bank.map(row => row.map(look => look && { ...look, filmEffects: supportedEffects(look) })),
-  exportTarget.fw, Boolean(exportTarget.labels));
-async function cardFiles() {
-  const lb = looksBin();
+/** Compact non-empty rolls to contiguous FILM 1..N slots, and neutralize active Physical Darkroom
+ *  slots in LOOKS.BIN / CURVES.BIN so TruePic X never double-applies 快速算法 on top of P{jj}.Y33. */
+const cardBank = (): Bank => compactBank(O.bank).map(row => row.map((look) => {
+  if (!look) return null;
+  if (isPhysicalActive(look)) {
+    const neutral = blankProfile(look.name);
+    if (look.boxLabel) neutral.boxLabel = look.boxLabel;
+    if (look.notes) neutral.notes = look.notes;
+    return neutral;
+  }
+  return { ...look, filmEffects: supportedEffects(look) };
+}));
+const looksBin = () => profilesBin(cardBank(), exportTarget.fw, Boolean(exportTarget.labels));
+async function cardFiles(onStatus?: (msg: string) => void) {
+  const compacted = compactBank(O.bank);
+  const bankForCard = cardBank();
+  const lb = profilesBin(bankForCard, exportTarget.fw, Boolean(exportTarget.labels));
   const profile = { name: profileName(), data: lb };
   if (exportTarget.id === 'profiles') return [profile];
   const files: {name: string; data: Uint8Array}[] = [];
-  if (exportTarget.curves) files.push({name: 'CURVES.BIN', data: curvesBin(lb, O.bank)});
-  files.push({name: 'NAMES.BIN', data: await namesBin(O.bank, view.labelFont)});
+  if (exportTarget.curves) files.push({name: 'CURVES.BIN', data: curvesBin(lb, bankForCard)});
+  if (bankHasPhysical(compacted)) {
+    files.push(...await buildPhysicalCardFilesAsync(lb, compacted, (done, total, name) => {
+      onStatus?.(`正在烘焙物理胶卷 (${done}/${total})：${name}…`);
+    }));
+    try {
+      const resp = await fetch(new URL('./A53BENCH.DAT', document.baseURI));
+      if (resp.ok) {
+        const dat = new Uint8Array(await resp.arrayBuffer());
+        if (dat.length > 1024 && dat.length <= 65536) {
+          files.push({ name: 'A53BENCH.DAT', data: dat });
+        }
+      }
+    } catch { /* offline / test environment without public A53BENCH.DAT */ }
+  }
+  onStatus?.('正在生成盒签图集 NAMES.BIN…');
+  files.push({name: 'NAMES.BIN', data: await namesBin(compacted, view.labelFont)});
   files.push(profile);
   return files;
 }
@@ -2379,15 +2873,25 @@ function om3ExportDialog(cardOnly = false) {
       download(`${fname}-card.zip`, makeZip(files), 'application/zip');
     }),
   }, '下载');
-  const names: HTMLButtonElement = h('button', { disabled: probs.length > 0, onclick: () => busy(names, async () => download('NAMES.BIN', await namesBin(O.bank, view.labelFont) as Uint8Array)) }, 'NAMES.BIN');
+  const names: HTMLButtonElement = h('button', { disabled: probs.length > 0, onclick: () => busy(names, async () => download('NAMES.BIN', await namesBin(compactBank(O.bank), view.labelFont) as Uint8Array)) }, 'NAMES.BIN');
   const profileDownload = h('button', { disabled: probs.length > 0, onclick: () => download(profileName(), looksBin()) });
-  const curveDownload = h('button', { disabled: probs.length > 0, onclick: () => download('CURVES.BIN', curvesBin(looksBin(), O.bank)) }, 'CURVES.BIN');
+  const curveDownload = h('button', { disabled: probs.length > 0, onclick: () => download('CURVES.BIN', curvesBin(looksBin(), cardBank())) }, 'CURVES.BIN');
+  const physCount = O.bank.flat().filter((l) => isPhysicalActive(l)).length;
+  const physDownload = h('button', {
+    disabled: probs.length > 0 || physCount === 0,
+    hidden: physCount === 0,
+    onclick: () => {
+      const pf = buildPhysicalCardFiles(looksBin(), compactBank(O.bank));
+      download('PHYS.BIN', pf[0].data);
+    },
+  }, 'PHYS.BIN');
   const filesNote = h('p', { class: 'help' });
   function updateFiles() {
     profileDownload.textContent = profileName();
     names.hidden = exportTarget.id === 'profiles';
     curveDownload.hidden = !exportTarget.curves;
-    filesNote.textContent = exportTarget.labels ? '包含自定义盒签与机身短句。' : '使用所选固件支持的文件格式。';
+    filesNote.textContent = (exportTarget.labels ? '包含自定义盒签与机身短句。' : '使用所选固件支持的文件格式。')
+      + (physCount > 0 ? ` 本盒含 ${physCount} 卷物理胶卷，将自动附带 PHYS.BIN、多卷 81 波段引擎包（Pxx.PHF / A53BENCH.DAT）与实时预览包（Pxx.Y33）。` : '');
   }
   wbNote(); updateFiles();
   const canWrite = typeof (window as unknown as {showDirectoryPicker?: unknown}).showDirectoryPicker === 'function';
@@ -2396,7 +2900,7 @@ function om3ExportDialog(cardOnly = false) {
   const compatibility = h('details', { class: 'export-options' },
     h('summary', {}, cardOnly ? '目标固件' : '固件兼容与单独文件'),
     h('div', { class: 'ex-row' }, h('div', {}, h('b', {}, '目标固件'), filesNote), fwSel),
-    cardOnly ? null : h('div', { class: 'ex-row' }, h('b', {}, '单独下载'), h('div', { class: 'ex-btns' }, profileDownload, curveDownload, names)));
+    cardOnly ? null : h('div', { class: 'ex-row' }, h('b', {}, '单独下载'), h('div', { class: 'ex-btns' }, profileDownload, curveDownload, physDownload, names)));
   const other = h('details', { class: 'export-options' },
     h('summary', {}, '其他格式'),
     h('div', { class: 'ex-row' },
@@ -2435,6 +2939,120 @@ async function handleHash() {
 export function startLookLab(options: LookLabView, mount: () => void) {
   view = options;
   mount();
+  // Clean up legacy redundant physical-only seeds (Ektar/Gold/Portra/C200/Instax now live inside the unified rolls as defaults)
+  const legacyDupOrigins = new Set([
+    'physical:ektar_ultra', 'physical:gold_ultra', 'physical:gold_portra',
+    'physical:portra400_portra', 'physical:fuji_c200_ca', 'physical:instant_instax',
+  ]);
+  const placedLooks = new Set<Look>();
+  for (const bank of Object.values(LISTS.lists)) {
+    for (const row of bank) for (const l of row) if (l) placedLooks.add(l);
+  }
+  let cabinetChanged = false;
+  for (const l of [...cabinet.rolls.keys()]) {
+    if (l.origin && legacyDupOrigins.has(l.origin) && !placedLooks.has(l)) {
+      cabinet.rolls.delete(l);
+      if (looseRoll === l) looseRoll = undefined;
+      cabinetChanged = true;
+    }
+  }
+  // Ensure standalone Vision3 500T cinema stock is available in the unified library
+  const existingOrigins = new Set([...cabinet.rolls.keys()].map((l) => l.origin));
+  if (!existingOrigins.has('physical:vision3_500t_2383')) {
+    cabinet.register(makePhysicalLook('vision3_500t_2383'));
+    cabinetChanged = true;
+  }
+  // One-time upgrade: enable exact official Datasheet (真实模拟) as default on untouched built-in rolls,
+  // upgrade any previously fallback-assigned stockId, and migrate legacy defaults ('full' -> 'isp_equiv', 'layer_sep' -> 'usgs')
+  try {
+    const PHYS_DFLT_KEY = 'caduceus.om3.physical-defaults.v4';
+    if (!localStorage.getItem(PHYS_DFLT_KEY)) {
+      const seen = new Set<Look>();
+      const upgrade = (l: Look | null | undefined) => {
+        if (!l || seen.has(l)) return;
+        seen.add(l);
+        if (l.physical) {
+          if (l.physical.computeMode === 'full' && getStockSpec(l.physical.stockId).kind === 'datasheet') {
+            l.physical.computeMode = 'isp_equiv';
+            cabinetChanged = true;
+          }
+          if (l.physical.inversion === 'layer_sep') {
+            l.physical.inversion = 'usgs';
+            cabinetChanged = true;
+          }
+        }
+        const film = filmOf(l);
+        const stockId = defaultPhysicalStockForFilm(film?.name);
+        if (!film || !stockId) return;
+        if (!l.physical) {
+          if (om3RecipeKey(l) === om3RecipeKey(filmLook(film))) {
+            l.physical = defaultPhysicalParams(stockId);
+            cabinetChanged = true;
+          }
+        } else if (l.physical.stockId !== stockId && l.physical.enabled !== false) {
+          const prevFallback = defaultPhysicalParams(l.physical.stockId);
+          if (physicalParamsEqual(l.physical, prevFallback)) {
+            l.physical = defaultPhysicalParams(stockId);
+            cabinetChanged = true;
+          }
+        }
+      };
+      for (const l of cabinet.rolls.keys()) upgrade(l);
+      for (const bank of Object.values(LISTS.lists)) {
+        for (const row of bank) for (const l of row) upgrade(l);
+      }
+      localStorage.setItem(PHYS_DFLT_KEY, '1');
+    }
+  } catch { /* localStorage blocked */ }
+  if (cabinetChanged) save();
+
+  document.getElementById('roll-mode-om3')?.addEventListener('click', () => setCurrentRollMode('om3'));
+  document.getElementById('roll-mode-phys')?.addEventListener('click', () => setCurrentRollMode('physical'));
+  document.getElementById('roll-reset-default')?.addEventListener('click', () => resetCurrentRoll());
+
+  initPhysicalMode({
+    onChange: schedulePreview,
+    onLookMutated: () => { save(); renderShelf(); },
+    onCreatePhysicalRoll: (look) => { cabinet.register(look); looseRoll = look; save(); renderAll(); },
+    getCanvas: () => canvas,
+    getPhotoName: () => S.image,
+    toast,
+  });
+  document.getElementById('preview')?.addEventListener('viewchange', () => schedulePreview());
+  // Drag-and-drop reference photo import (.ORF / .JPG / .PNG) directly onto the viewer & thumbnail strip
+  const viewerEl = document.querySelector('.viewer');
+  if (viewerEl) {
+    let dragDepth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    viewerEl.addEventListener('dragenter', (e) => {
+      const de = e as DragEvent;
+      if (!hasFiles(de)) return;
+      de.preventDefault();
+      dragDepth++;
+      viewerEl.classList.add('is-drop-target');
+    });
+    viewerEl.addEventListener('dragover', (e) => {
+      const de = e as DragEvent;
+      if (!hasFiles(de)) return;
+      de.preventDefault();
+      if (de.dataTransfer) de.dataTransfer.dropEffect = 'copy';
+    });
+    viewerEl.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) viewerEl.classList.remove('is-drop-target');
+    });
+    viewerEl.addEventListener('drop', (e) => {
+      const de = e as DragEvent;
+      if (!hasFiles(de)) return;
+      de.preventDefault();
+      dragDepth = 0;
+      viewerEl.classList.remove('is-drop-target');
+      const files = Array.from(de.dataTransfer?.files ?? []).filter((f) =>
+        f.type.startsWith('image/') || /\.orf$/i.test(f.name));
+      if (files.length) void importPhotoFiles(files);
+      else toast('请拖入照片文件（支持 .ORF / .JPG / .PNG）', 'err');
+    });
+  }
   renderAll();
   if (libNotice) toast(libNotice);
   undoUi();
@@ -2469,6 +3087,6 @@ export const workbench = {
   openFile, onFile: om3OnFile, onPhoto, onGrade: om3OnGradeFile,
   newEmpty: () => newBank('empty'), newDefaults: () => newBank('library'),
   films: () => om3FilmPicker(), paste: pasteDialog, share: om3Share,
-  install: om3InstallDialog, help: workbenchHelp,
+  install: om3InstallDialog, licenses: licensesDialog,
   exportBank: () => om3ExportDialog(), quickToCard: () => om3ExportDialog(true),
 };

@@ -15,7 +15,7 @@ await build({
 // The file-openable copy uses the production markup with embedded samples and fonts.
 const template = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const offline = template
-  .replace(/  <meta http-equiv="Content-Security-Policy"[^>]+>\n/, '')
+  .replace(/  <meta http-equiv="Content-Security-Policy"[^>]+>\r?\n/, '')
   .replace('<script type="module" src="./src/start.ts"></script>', '<script defer src="assets/console.js"></script>')
   .replace('</head>', '  <link rel="stylesheet" href="assets/editor.css">\n  <link rel="stylesheet" href="looklab.css">\n</head>')
   .replaceAll('href="../', 'href="../../')

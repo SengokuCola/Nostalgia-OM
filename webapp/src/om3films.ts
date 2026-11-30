@@ -6,6 +6,7 @@ import { localizeDescription } from './descriptions';
 import filmsJson from './data/om3films.json';
 import { blankLook, type Look } from './pack';
 import type { RgbCurves } from './curves';
+import { defaultPhysicalParams, defaultPhysicalStockForFilm } from './physical/types';
 
 export interface Film {
   name: string; group: FilmGroup; film: string; desc: string;
@@ -98,6 +99,8 @@ export function filmLook(f: Film): Look {
   if (f.split) l.split = { ...f.split };
   if (f.rgb) l.rgb = { r: [...f.rgb.r], g: [...f.rgb.g], b: [...f.rgb.b] };
   if (f.mix) l.mix = [...f.mix];
+  const defaultPhysStock = defaultPhysicalStockForFilm(f.name);
+  if (defaultPhysStock) l.physical = defaultPhysicalParams(defaultPhysStock);
   l.notes = f.desc;
   return l;
 }
