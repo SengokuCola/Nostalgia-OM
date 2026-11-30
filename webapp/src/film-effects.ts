@@ -1,5 +1,6 @@
 // Stable bit order in the optional OM3L record, byte 976.
-import sunlitTableUrl from './data/sunlit.lut?url&inline';
+const sunlitModules = import.meta.glob('./data/sunlit.lut', { query: '?url&inline', eager: true, import: 'default' }) as Record<string, string>;
+const sunlitTableUrl = Object.values(sunlitModules)[0];
 
 export const filmEffects = ['trichrome', 'infrared', 'screenprint', 'leader', 'lightLeak', 'sunlit'] as const;
 export type FilmEffect = typeof filmEffects[number];
@@ -62,6 +63,7 @@ export function previewFilmEffects(img: Float32Array, w: number, h: number, effe
 
 let sunlitTable: Uint8Array | undefined;
 function previewSunlit(img: Float32Array, w: number, h: number) {
+  if (!sunlitTableUrl) return;
   sunlitTable ??= Uint8Array.from(atob(sunlitTableUrl.split(',')[1]), c => c.charCodeAt(0));
   const table = sunlitTable;
   const byte = (v: number) => Math.round(Math.max(0, Math.min(255, v)));
