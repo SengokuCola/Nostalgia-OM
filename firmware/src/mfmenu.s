@@ -25,6 +25,16 @@ mf_sync:
  mov d0,(MF_CFG_PREV)
  mov (mf_ram + 32),d0
  mov d0,(MF_CFG_FLMASK)
+ mov (mf_ram + 36),d0
+ mov d0,(MF_CFG_SHIFT)
+ mov (mf_ram + 40),d0
+ mov d0,(MF_CFG_WIND)
+ cmp 0,d0
+ bne 1f
+ clr d0
+ mov d0,(WL_NEED)
+ mov d0,(WL_TICKS)
+1:
  ret [],0
 
 /* mf_ld: `call mf_ld,[d2,d3,a2,a3],20`: load 'OM3M' record from M into mf_ram once
@@ -95,6 +105,17 @@ mf_ld:
  mov 0x000fffff,d0
 6:
  mov d0,(mf_ram + 32)
+ mov (mf_ram + 36),d0
+ cmp 3,d0
+ bcs 70f
+ clr d0
+ mov d0,(mf_ram + 36)
+70:
+ mov (mf_ram + 40),d0
+ cmp 2,d0
+ bcs 7f
+ clr d0
+ mov d0,(mf_ram + 40)
  bra 7f
 8:
  mov mf_ram,a0
@@ -112,6 +133,9 @@ mf_ld:
  mov d0,(mf_ram + 28)             /* prev   = 1 (开) */
  mov 0x000fffff,d0
  mov d0,(mf_ram + 32)             /* flmask = all 20 films ON */
+ clr d0
+ mov d0,(mf_ram + 36)             /* shift  = 0 (关) */
+ mov d0,(mf_ram + 40)             /* wind   = 0 (关) */
 7:
  call mf_sync,[],0
 9:
@@ -257,9 +281,150 @@ mf_put:
  cmp d0,d1
  beq 9f
  mov d1,(a2)
+ mov d0,d2                        /* save old_val */
+ mov d1,d3                        /* save new_val */
  call mf_sync,[],0
  call mf_wr,[d2,d3,a2,a3],20
+ cmp mf_ram + 36,a2
+ bne 9f
+ mov d2,d0
+ mov d3,d1
+ call mf_shift_apply,[d2,d3,a2,a3],20
 9:
+ ret [d2,d3,a2,a3],20
+
+/* mf_shift_apply: d0 = old shift mode (0..2), d1 = new shift mode (0..2).
+ * Auto-sets S-IS=Off (157=0) and Silent Sequential ♥L (1222=1, 3265=32) for
+ * continuous electronic-shutter burst without Live View restart; restores on Off. */
+mf_shift_apply:
+ add -8,sp
+ mov d0,(sp)
+ mov d1,(4,sp)
+ mov (SEC_READY),a0
+ mov a0,d2
+ btst 0x40,d2
+ beq 9f
+ mov (4,sp),d1
+ cmp 0,d1
+ beq .Lmf_sh_off
+ /* Close Filmbox picker if currently open when entering Shift Mode */
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ beq 0f
+ call fb_close,[d2,d3,a2,a3],24
+0:
+ /* Only snapshot user's prior S-IS (157), Drive (3265), Silent (1222) & PicMode (111) if not already saved!
+  * Also guard against snapshotting Shift Mode's own ♥L (32) after a firmware upgrade. */
+ mov (mf_ram + 44),d0
+ cmp 1,d0
+ beq 1f
+ mov 3265,d0
+ call ar_getv,[d2,a2],24
+ cmp 32,d0
+ beq 10f                           /* already in ♥L -> save clean defaults (S-IS 1, Single 0, Silent 0, Natural 2) */
+ mov d0,(mf_ram + 52)
+ mov 157,d0
+ call ar_getv,[d2,a2],24
+ mov d0,(mf_ram + 48)
+ mov 1222,d0
+ call ar_getv,[d2,a2],24
+ mov d0,(mf_ram + 56)
+ mov 111,d0
+ call ar_getv,[d2,a2],24
+ mov d0,(mf_ram + 60)
+ bra 11f
+10:
+ mov 1,d0
+ mov d0,(mf_ram + 48)              /* default S-IS 1 */
+ clr d0
+ mov d0,(mf_ram + 52)              /* default Single Shot (0) */
+ mov d0,(mf_ram + 56)              /* default Silent Off (0) */
+ mov 2,d0
+ mov d0,(mf_ram + 60)              /* default Picture Mode Natural (2) */
+11:
+ mov 1,d0
+ mov d0,(mf_ram + 44)
+ call mf_wr,[d2,d3,a2,a3],20
+1:
+ /* Explicitly switch Picture Mode to Natural (2) so Shift Mode runs clean without film filters */
+ mov 111,d0
+ mov 2,d1
+ call ar_setv,[d2,a2],20
+ mov 157,d0
+ clr d1
+ call ar_setv,[d2,a2],20
+ mov 1222,d0
+ mov 1,d1
+ call ar_setv,[d2,a2],20
+ mov 3265,d0
+ mov 32,d1                         /* V16: ♥L (32) -> per-frame shift */
+ call ar_setv,[d2,a2],20
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov 1,d0
+ mov d0,(s2_drv_synced+0x40000000)
+ /* Log kind=25 m=9: [9, readback_3265, readback_157, saved_drv, new_shift_mode, saved_1222] */
+ mov 3265,d0
+ call ar_getv,[d2,a2],24
+ mov d0,d2
+ mov 157,d0
+ call ar_getv,[d2,a2],24
+ mov s2_dng_log+0x40000000,a0
+ mov 9,d1
+ mov d1,(a0)
+ mov d2,(4,a0)
+ mov d0,(8,a0)
+ mov (mf_ram + 52),d1
+ mov d1,(12,a0)
+ mov (4,sp),d1
+ mov d1,(16,a0)
+ mov (mf_ram + 56),d1
+ mov d1,(20,a0)
+ mov 25,d0
+ mov 9,d1
+ call it_tap,[d2,d3,a2,a3],24
+ .endif
+ bra 9f
+.Lmf_sh_off:
+ .ifdef OM3_IS_CENTER_SHIFT
+ clr d0
+ mov d0,(s2_drv_synced+0x40000000)
+ .endif
+ mov (mf_ram + 44),d0
+ cmp 1,d0
+ bne .Lmf_sh_fallback
+ clr d0
+ mov d0,(mf_ram + 44)
+ call mf_wr,[d2,d3,a2,a3],20
+ /* Restore Silent (1222) FIRST so mechanical Single (3265=0) is accepted by OM-3! */
+ mov 1222,d0
+ mov (mf_ram + 56),d1
+ call ar_setv,[d2,a2],20
+ mov 157,d0
+ mov (mf_ram + 48),d1
+ call ar_setv,[d2,a2],20
+ mov 3265,d0
+ mov (mf_ram + 52),d1
+ call ar_setv,[d2,a2],20
+ /* Restore prior Picture Mode (111) if not physical Creative Dial COLOR (11) */
+ mov (mf_ram + 60),d1
+ cmp 11,d1
+ beq 9f
+ mov 111,d0
+ call ar_setv,[d2,a2],20
+ bra 9f
+.Lmf_sh_fallback:
+ /* Fallback: restore Silent Off (1222=0), S-IS 1 (157=1), Single Shot (3265=0) */
+ mov 1222,d0
+ clr d1
+ call ar_setv,[d2,a2],20
+ mov 157,d0
+ mov 1,d1
+ call ar_setv,[d2,a2],20
+ mov 3265,d0
+ clr d1
+ call ar_setv,[d2,a2],20
+9:
+ add 8,sp
  ret [d2,d3,a2,a3],20
 
 /* MFB+5 (滤镜选择): val=0 resets all 20 films ON; val=1..20 toggles film (val-1) in flmask. */
@@ -506,10 +671,10 @@ mf_fl_done:
  movhu d0,(a1)
  ret [d2,d3,a2,a3],20
 
-mf_max_tab: .byte 2, 11, 6, 3, 2, 21
-mf_def_tab: .byte 1, 5, 0, 2, 1, 0
+mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2
+mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0
 
-/* ---- UTF-16LE strings for st_get (0x7f70 .. 0x7f89) ---- */
+/* ---- UTF-16LE strings for st_get (0x7f70 .. 0x7f8d) ---- */
  .balign 4
 mf_strs:
  .long mf_s_split, mf_s_ofs
@@ -519,6 +684,8 @@ mf_strs:
  .long mf_s_c1, mf_s_c2, mf_s_c3, mf_s_c4, mf_s_c5
  .long mf_s_pl, mf_s_pc, mf_s_pr
  .long mf_s_prev, mf_s_fl, mf_s_flall
+ .long mf_s_shift, mf_s_sx3, mf_s_sx4
+ .long mf_s_wind
 
  .balign 2
 mf_s_split: .hword 0x5206, 0x50cf, 0x5bf9, 0x7126, 0                /* 分像对焦 */
@@ -547,6 +714,10 @@ mf_s_pr:    .hword 0x53f3, 0x4e0b, 0                                /* 右下 */
 mf_s_prev:  .hword 0x56fe, 0x5361, 0x9884, 0x89c8, 0                /* 图卡预览 */
 mf_s_fl:    .hword 0x6ee4, 0x955c, 0x9009, 0x62e9, 0                /* 滤镜选择 */
 mf_s_flall: .hword 0x5168, 0x90e8, 0x5f00, 0                        /* 全部开 */
+mf_s_shift: .hword 0x4f4d, 0x79fb, 0x6269, 0x5e45, 0                /* 位移扩幅 */
+mf_s_sx3:   .hword '3', 0x5f20, 'X', 'P', 'a', 'n', 0               /* 3张XPan */
+mf_s_sx4:   .hword '4', 0x5f20, 'A', 'P', 'S', '-', 'C', 0          /* 4张APS-C */
+mf_s_wind:  .hword 0x624b, 0x52a8, 0x8fc7, 0x7247, 0                /* 手动过片 */
 
 /* Dynamic UTF-16LE string buffers (16 B for "NN/20", 20 x 48 B = 960 B for film toggle rows). */
  .balign 4
@@ -561,6 +732,13 @@ mf_ok:
  .byte 0
 mf_pend:
  .byte 0
+mf_sh_saved:
+ .byte 0
+ .balign 4
+mf_sh_is:
+ .long 0
+mf_sh_drv:
+ .long 0
  .balign 64                       /* isolate uncached MF_CFG_* from cached mf_ram/mf_pend! */
 mf_cfg_split:  .long 1
 mf_cfg_ofs:    .long 5
@@ -568,6 +746,8 @@ mf_cfg_card:   .long 0
 mf_cfg_pos:    .long 2
 mf_cfg_prev:   .long 1
 mf_cfg_flmask: .long 0x000fffff
+mf_cfg_shift:  .long 0
+mf_cfg_wind:   .long 0
  .balign 64
  .set MF_CFG_SPLIT,  mf_cfg_split  + 0x40000000
  .set MF_CFG_OFS,    mf_cfg_ofs    + 0x40000000
@@ -575,6 +755,8 @@ mf_cfg_flmask: .long 0x000fffff
  .set MF_CFG_POS,    mf_cfg_pos    + 0x40000000
  .set MF_CFG_PREV,   mf_cfg_prev   + 0x40000000
  .set MF_CFG_FLMASK, mf_cfg_flmask + 0x40000000
+ .set MF_CFG_SHIFT,  mf_cfg_shift  + 0x40000000
+ .set MF_CFG_WIND,   mf_cfg_wind   + 0x40000000
 
 /* ---- Patched menu tables populated by firmware/build.py ---- */
  .balign 4
@@ -590,21 +772,21 @@ mf_ofs_vals:                      /* 11 x 12 B = 132 B (list-row value list for 
  .space 12 * 11, 0
 mf_ofs_vals_end:
  .balign 4
-/* Cam2 -> 1. Computational Modes (6 stock + 4 ours = 10 rows): */
-cp_ord:                           /* 10 x u16 = 20 B */
- .space 2 * 10, 0
+/* Cam2 -> 1. Computational Modes (6 stock + 6 ours = 12 rows): */
+cp_ord:                           /* 12 x u16 = 24 B */
+ .space 2 * 12, 0
 cp_ord_end:
  .balign 4
-cp_labels:                        /* 10 x 12 B = 120 B */
- .space 12 * 10, 0
+cp_labels:                        /* 12 x 12 B = 144 B */
+ .space 12 * 12, 0
 cp_labels_end:
  .balign 4
-cp_helps:                         /* 10 x 12 B = 120 B */
- .space 12 * 10, 0
+cp_helps:                         /* 12 x 12 B = 144 B */
+ .space 12 * 12, 0
 cp_helps_end:
  .balign 4
-cp_vals:                          /* 10 x 8 B = 80 B */
- .space 8 * 10, 0
+cp_vals:                          /* 12 x 8 B = 96 B */
+ .space 8 * 12, 0
 cp_vals_end:
  .balign 4
 cp_card_vals:                     /* 6 x 12 B = 72 B */
@@ -623,12 +805,16 @@ cp_fl_vals:                       /* 1 x 12 B = 12 B (val 0 -> ST_MF_FLCNT "NN/2
  .space 12 * 1, 0
 cp_fl_vals_end:
  .balign 4
-cp_acts:                          /* 10 x 24 B = 240 B (OK actions for 1. Computational Modes) */
- .space 24 * 10, 0
+cp_shift_vals:                    /* 3 x 12 B = 36 B (0=关, 1=3张XPan, 2=4张APS-C) */
+ .space 12 * 3, 0
+cp_shift_vals_end:
+ .balign 4
+cp_acts:                          /* 12 x 24 B = 288 B (OK actions for 1. Computational Modes) */
+ .space 24 * 12, 0
 cp_acts_end:
  .balign 4
-/* Picker screens (0x42, keys 0x63..0x68): */
-mf_ptitles:                       /* 6 x 8 B = 48 B */
+/* Picker screens (0x42, keys 0x63..0x6a): */
+mf_ptitles:                       /* 8 x 8 B = 64 B */
  .space 8 * MF_N, 0
 mf_ptitles_end:
  .balign 4
@@ -648,8 +834,12 @@ mf_pfl_vals:                      /* 21 x 12 B = 252 B (0=全部开, 1..20=films
  .space 12 * 21, 0
 mf_pfl_vals_end:
  .balign 4
-mf_phelps:                        /* (2 + 11 + 6 + 3 + 2 + 21) x 12 B = 45 x 12 = 540 B */
- .space 12 * 45, 0
+mf_pshift_vals:                   /* 3 x 12 B = 36 B (0=关, 1=3张XPan, 2=4张APS-C) */
+ .space 12 * 3, 0
+mf_pshift_vals_end:
+ .balign 4
+mf_phelps:                        /* (2 + 11 + 6 + 3 + 2 + 21 + 3 + 2) x 12 B = 50 x 12 = 600 B */
+ .space 12 * 50, 0
 mf_phelps_end:
  .balign 4
 mf_pickers:                       /* (96 + 6) x 36 B = 3672 B */

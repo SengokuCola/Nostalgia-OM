@@ -3,8 +3,8 @@
  * the boot. A sequence gap advertises a stalled/removed card. */
 .section .ext13,"ax"
 .balign 4
-.set SW_CAP,512
-.set SW_PAGE,64
+.set SW_CAP,32
+.set SW_PAGE,32
 .set SW_STRIDE,160
 .set SW_ROWS,sw_rows+0x40000000
 .set SW_HEAD,sw_head+0x40000000

@@ -303,7 +303,12 @@ hl_out:
  jmp color_resume
 
 pr_hook:                          /* entered by jmp from 0x60415216; frame = 0x60415111's */
+ .ifdef OM3_IS_CENTER_SHIFT
+ jmp s2_pr_hook
+ .else
  call trig,[d2,d3,a2,a3],36       /* the displaced stock call */
+ .endif
+pr_hook_after:
  movhu (STATE),d0
  cmp 0,d0
  bne pr_ed                        /* already attempted this power-on */
@@ -6370,6 +6375,7 @@ fl_has:
  lsr d0,d1
  btst 1,d1
  beq 2f
+fl_record_present:                /* The active film can be hidden from the picker. */
  mov d0,d1
  asl 4,d1
  mov a0,a1
@@ -10775,6 +10781,24 @@ st_run:
  bne s9
  .ifdef OM3_HIGHLIGHT_TRIAL
 91:
+ .else
+ /* Diagnostic builds run the same film check in hilat_still, recording its result. */
+ movhu (14,a1),d0
+ cmp 0x1000,d0
+ bne 92f
+ call hilat_phys_v4,[d2,d3,a2,a3],20
+ cmp 0,d0
+ beq 915f
+ mov d0,a0
+ call hilat_apply_phys_v4,[d2,d3,a2,a3],20
+ bra 92f
+915:
+ call film_shoulder_active,[d2,d3,a2,a3],20
+ cmp 0,d0
+ beq 92f
+ mov 0,a1
+ call hilat_apply,[d2,d3,a2,a3],20
+92:
  .endif
  PVAL s9                          /* a2 = P (uses d3, a2) */
  clr d1                           /* any strength on COLOR 1-4? (else no getter call) */
@@ -10909,6 +10933,14 @@ st_run:
  mov sp,a0                        /* the table pass (rgbcurves.inc), with this frame's K, c, f1, f2 */
  call st_all,[d2,d3,a2,a3],132
 s9:
+ .ifdef OM3_DEVELOP_TRACE
+ movbu (lg_on),d0
+ cmp 1,d0
+ bne 90f
+ mov (12,sp),a0                   /* original tone context; arrays now include any active profile adjustments */
+ call dt_tone,[d2,d3,a2,a3],20
+90:
+ .endif
  mov (28,sp),d0
  mov d0,mdr
  mov (64,sp),d0
@@ -11693,6 +11725,18 @@ fl_stw:
 lg_pr:                            /* jmp from pr_ed, pr_hook's frame: as `call ed_trig; jmp trig_resume` there */
  mov (USCLK),d0                   /* glow-shots-1: when our code at this shutter event starts (lg_ptm) */
  mov d0,(lg_pt0)
+ .ifdef OM3_IS_TIMING
+ movbu (18,sp),d0
+ inc d0
+ clr d1
+ mov 0,a0
+ call it_tap,[d2,d3,a2,a3],24
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (16,sp),d0
+ mov (20,sp),d1
+ call s2_shutter_trace,[d2,d3,a2,a3],24
+ .endif
+ .endif
  movbu (18,sp),d0                 /* v0.30.3: the shutter handler's event word (16,sp) {0x0100 half-press, 0x0101 its
                                    * release} (om-emu trace at 0x60415216, 2026-11-17): byte 18 is 1 at the release */
  movbu d0,(lg_rel)
@@ -11722,7 +11766,107 @@ lg_pr:                            /* jmp from pr_ed, pr_hook's frame: as `call e
 sb_arm_return:
  call lg_write,[d2,d3,a2,a3],40
  call ex_live,[d2,d3,a2,a3],48    /* v0.28 pc1: the film's settings now, for the next photo's code */
+ call ph_card,[d2,d3,a2,a3],32    /* PHYS.BIN + lazy P{jj}A/B.LUT load for active physical slot */
  call lg_ptm,[d2,d3],12           /* glow-shots-1: how long the shutter waited for our code at this event */
+ mov (MF_CFG_WIND),d0
+ cmp 0,d0
+ beq 98f
+ mov (WL_NEED),d0
+ cmp 0,d0
+ beq 98f
+ mov (16,sp),d0
+ and 0xffff,d0
+ cmp 0x0100,d0                    /* cancel S1 half-press while waiting to wind film */
+ bne 98f
+ clr d0
+ mov d0,(16,sp)
+98:
+ .ifdef OM3_IS_CENTER_SHIFT
+ /* V17.2: Block new shutter presses while previous DNG is still stitching/writing! */
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ beq 94f
+ mov (16,sp),d0
+ cmp 0x02000100,d0
+ beq 93f
+ cmp 0x02000101,d0
+ bne 94f
+93:
+ clr d0
+ mov d0,(16,sp)
+ bra 99f
+94:
+ /* V8 Ultimate Burst: auto-sync ♥L + S-IS Off on first half-press after boot (in case
+  * MF_CFG_SHIFT was restored from saved settings), and hold virtual shutter on 2nd-press! */
+ mov (MF_CFG_SHIFT),d0
+ cmp 0,d0
+ beq 99f
+ mov (16,sp),d0
+ cmp 0x02000100,d0                /* 1st-press: ensure ♥L + S-IS Off synced since boot */
+ bne 95f
+ mov (s2_drv_synced+0x40000000),d1
+ cmp 0,d1
+ bne 99f
+ mov 1,d1
+ mov d1,(s2_drv_synced+0x40000000)
+ clr d0
+ mov (MF_CFG_SHIFT),d1
+ call mf_shift_apply,[d2,d3,a2,a3],20
+ bra 99f
+95:
+ cmp 0x02000101,d0                /* 2nd-press: latch virtual burst hold + 8s watchdog */
+ bne 97f
+ mov (s2_dng_ready+0x40000000),d1
+ cmp 0,d1
+ bne 99f
+ mov (s2_burst_active+0x40000000),d1
+ cmp 0,d1
+ bne 99f
+ mov 1,d1
+ mov d1,(s2_burst_active+0x40000000)
+ clr d1
+ mov d1,(s2_ape_cnt+0x40000000)
+ mov d1,(s2_ape_av+0x40000000)
+ /* V18.7: Cleanly reset ALL IS shift + probe state on every new Shift burst so Burst 2/3/N never lock out! */
+ mov d1,(ir_round+0x40000000)
+ mov d1,(ir_phase+0x40000000)
+ mov d1,(s2_cur_x+0x40000000)
+ mov d1,(s2_cur_y+0x40000000)
+ mov d1,(a5_fault_latched+0x40000000)
+ mov d1,(ie_active+0x40000000)
+ mov d1,(a7_read_busy+0x40000000)
+ mov d1,(a8_probe_owner+0x40000000)
+ mov 80,d1                        /* 80 * 100ms = 8s safety watchdog */
+ mov d1,(s2_burst_wdog+0x40000000)
+ bra 99f
+97:
+ mov (s2_burst_active+0x40000000),d1
+ cmp 1,d1
+ bne 99f
+ cmp 0x02010101,d0                /* swallow physical 2nd-release while burst active */
+ beq 96f
+ cmp 0x02010100,d0                /* swallow physical 1st-release while burst active */
+ bne 99f
+96:
+ clr d0
+ mov d0,(16,sp)
+99:
+ .endif
+ .ifdef OM3_A53_BENCH
+ /* Block duplicate shutter presses while A53 20MP film render is active! */
+ mov (A53_PROG),d0
+ cmp 0,d0
+ beq 92f
+ mov (16,sp),d0
+ cmp 0x02000100,d0
+ beq 91f
+ cmp 0x02000101,d0
+ bne 92f
+91:
+ clr d0
+ mov d0,(16,sp)
+92:
+ .endif
  jmp trig_resume
 lg_pre:                         /* edits waiting before ed_trig (it saves them and clears DIRTY) */
  clr d0
@@ -11745,14 +11889,57 @@ lg_write:                         /* frame 40: (0) call slot, (4) handle */
  beq 2f
  mov 2,d0
  movbu d0,(lg_on)
+ .ifdef OM3_IS_CARD_JOURNAL
+ mov is_series_arm_file,a0
+ mov lg_mr,a1
+ call fopen,[],4
+ cmp 0,a0
+ beq .Lcheck_common_debug
+ call fclose,[d2,a2,a3],16
+ .ifdef OM3_IS_TRAVEL_TEST
+ mov a5_right_file,a0
+ mov lg_mr,a1
+ call fopen,[],4
+ cmp 0,a0
+ beq .Ltravel_marker_done
+ call fclose,[d2,a2,a3],16
+ mov 1,d0
+ mov d0,(a5_right_first+0x40000000)
+.Ltravel_marker_done:
+ .endif
+ mov 1,d0
+ mov d0,(it_armed+0x40000000)
+ bra .Lstart_card_logger
+.Lcheck_common_debug:
+ .endif
  mov lg_pon,a0
  mov lg_mr,a1
  call fopen,[],4
  cmp 0,a0
+ .ifdef OM3_IS_CENTER_SHIFT
+ bne 119f
+ /* V17.7: Shift Mode works without DEBUG.TXT, without writing CADLOG.TXT on normal cards. */
+ mov (MF_CFG_SHIFT),d0
+ cmp 0,d0
  beq lg_out
+ call lg_mkw,[d2,d3,a2,a3],32
+ bra 2f
+119:
+ .else
+ beq lg_out
+ .endif
  call fclose,[d2,a2,a3],16
+ .ifdef OM3_IS_RANGE_OPTION
+ call ir_check_range_marker,[d2,a2,a3],16
+ .endif
+ .Lstart_card_logger:
  mov 1,d0
  movbu d0,(lg_on)
+ .ifdef OM3_IS_TIMING
+ .ifndef OM3_IS_CARD_JOURNAL
+ mov d0,(it_armed+0x40000000)
+ .endif
+ .endif
  call lg_chk,[d2,d3,a2,a3],40     /* dl6: the card files' presence and header checksums, once */
  call lg_mkw,[d2,d3,a2,a3],32     /* #85: the log writer task (lg_wk), once: CADLOG.TXT is written from there */
 2:
@@ -11854,6 +12041,12 @@ lg_write:                         /* frame 40: (0) call slot, (4) handle */
  mov lg_bend,a0
  mov a0,(lg_lim)
  call lg_sum,[d2,d3,a2,a3],24     /* the build, SUMMARY */
+ .ifdef OM3_IS_TIMING
+ call it_text,[d2,d3,a2,a3],24
+ .endif
+ .ifdef OM3_DEVELOP_TRACE
+ call dt_text,[d2,d3,a2,a3],24
+ .endif
  call fs_diag_text,[d2,d3,a2,a3],24
  call fp_text,[d2,d3,a2,a3],24
  call lg_stc,[d2,d3,a2,a3],24     /* START-UP (kept text while its inputs are the same) */
@@ -11994,6 +12187,16 @@ lg_wk:
  call sdl_dly_tsk,[d2,a2,a3],16
  call sw_flush,[d2,d3,a2,a3],32
  call fb_boot_sample,[d2,d3,a2,a3],24
+ .ifdef OM3_IS_CARD_JOURNAL
+ call a4_journal_poll,[d2,d3,a2,a3],32
+ .endif
+ .ifdef OM3_IS_CENTER_SHIFT
+ call s2_auto_trig_poll,[d2,d3,a2,a3],32
+ call s2_dng_flush,[d2,d3,a2,a3],96
+ .endif
+ .ifdef OM3_A53_BENCH
+ call a53_bg_poll,[d2,d3,a2,a3],64
+ .endif
  mov (lg_n),d0
  mov d0,d1
  sub d3,d1
@@ -12003,6 +12206,9 @@ lg_wk:
  movbu (lg_rel),d0
  cmp 0,d0
  beq 1b                           /* the shutter button held (a half-press) */
+ .ifdef OM3_IS_RANGE_OPTION
+ call ir_copy_poll,[d2,d3,a2,a3],24
+ .endif
  movbu (lg_rdy),d0
  cmp 0,d0
  beq 1b
@@ -12068,6 +12274,7 @@ lg_wkw:                           /* the writer's fwrite (tests watch it) */
  call fs_trace_save,[d2,d3,a2,a3],32
  call dr_save,[d2,d3,a2,a3],32
  call pd_save,[d2,d3,a2,a3],32
+ call ph_diag_save,[d2,d3,a2,a3],24
  mov (lg_wt0),d0                  /* glow-shots-1: -> lg_wms (this write), lg_wmx (the longest) */
  mov (USCLK),d1
  sub d1,d0
@@ -15135,6 +15342,9 @@ lg_avs:                           /* f-number in 1/3 steps, f/1.0 (Av 0) .. f/32
  .balign 4
 lg_hdr:
  .space 16
+ .ifdef OM3_IS_RETAIN_STAGE
+ .section .fb_runtime,"ax"
+ .endif
  .balign 16
 lg_ring:                          /* 32 x 48 B {u32 number, u32 picture mode, u8 edits waiting, u8 save result (255 =
                                    * no P), u8 film 1..20 (0 = none), u8 COLOR k (255 = none), u16 the Creative Dial's
@@ -15144,7 +15354,24 @@ lg_ring:                          /* 32 x 48 B {u32 number, u32 picture mode, u8
                                    * WB / 100 K (107), +26 drive (3265), +28 AF mode (289), +30 image quality (861), +32
                                    * the screen (GUI state), +34 photos so far (lg_np)} */
  .space 32 * 48
+ .ifdef OM3_IS_RETAIN_STAGE
+ .section .ext13,"ax"
+ .balign 4
+ .endif
 lg_buf:
+ .ifdef OM3_IS_RETAIN_STAGE
+ .space 256                         /* 16384 total: fits the native 16448-byte malloc pool.
+                                     * Print all 144 IT rows and the three RAW paths first. */
+ .endif
+ .ifdef OM3_IS_COMMAND_TRACE
+ .space 2304                       /* 24 additional lines, total allocation 16128 bytes */
+ .endif
+ .ifdef OM3_IS_TIMING
+ .space 4608                       /* up to 48 lines of ten hexadecimal words and headings */
+ .endif
+ .ifdef OM3_DEVELOP_TRACE
+ .space 4096
+ .endif
  .ifdef OM3_HIGHLIGHT_TRIAL
  .space 4096                       /* room for all 16 HILAT rows and the original report */
  .endif
@@ -16592,6 +16819,13 @@ ex_fill:
  call getter,[d2,d3],12
  extbu d0
 12:
+ .ifdef OM3_DEVELOP_TRACE
+ movbu (lg_on),d1
+ cmp 1,d1
+ bne 13f
+ call dt_exif,[d2,d3,a2,a3],20
+13:
+ .endif
  cmp 11,d0
  bne 80f
  mov 63153,d0
@@ -16911,6 +17145,11 @@ nm_ex:
 ex_live:
  mov -1,d0
  mov d0,(ex_rk)
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (MF_CFG_SHIFT),d0
+ cmp 0,d0
+ bne 9f                            /* V18.1 Plan A: Shift Mode does not mount film post-processing even if physical dial is on COLOR */
+ .endif
  call hl_ok,[a2],16
  cmp HL_FAIL,d0
  beq 9f                           /* with or without a medium */
@@ -19645,14 +19884,12 @@ ub_pfl:                           /* `call ub_pfl,[d2,d3,a2,a3],28` from sd_load
  call ub_chk,[d2,d3,a2,a3],20
  cmp 0,d0
  beq 30f
- movbu (ub_cv),d0                 /* a valid block: the card's films only when the camera never had them */
+ movbu (ub_cv),d0                 /* always take a valid LOOKS.BIN from the SD card (drop stale in-camera protection) */
  cmp 1,d0
  bne 20f
  mov (8,sp),a0
- call ub_kn,[d2,d3],12
- cmp 0,d0
- bne 20f                          /* had them: the camera's films */
- mov 1,d0                         /* new films: taken, with the camera's selection */
+ call ub_kn,[d2,d3],12            /* keep ub_cid updated for ub_put ring bookkeeping */
+ mov 1,d0                         /* card films always take precedence, keeping camera selection */
  movbu d0,(ub_src)
  movbu d0,(ub_new)
  mov (8,sp),a0
@@ -19709,6 +19946,9 @@ ub_pfl:                           /* `call ub_pfl,[d2,d3,a2,a3],28` from sd_load
  mov (8,sp),d0
  mov d0,(LPTR,a2)                 /* published last */
  call fl_mk2,[d2,d3,a2,a3],80     /* film pictures, TONES.BIN, the card's EDITS.BIN */
+ movbu (ub_src),d0                /* only restore camera's saved edits when booting from camera memory (no card LOOKS.BIN) */
+ cmp 0,d0
+ bne 42f
  movbu (ub_ok),d0                 /* a valid block: the camera's edits instead */
  cmp 0,d0
  beq 42f
@@ -22615,6 +22855,41 @@ el_tid:                           /* the GUI task's id, noted by el_go */
 
  .include "rgbcurves.inc"           /* rgb-curves: engine, storage */
  .include "colourmix.inc"           /* colour mix: the per-film 3 x 3 matrix (m1) */
+ .ifdef OM3_DEVELOP_TRACE
+ .section .ext13,"ax"
+ .include "develop_trace.inc"
+ .endif
+ .ifdef OM3_IS_TIMING
+ .include "recorder.inc"
+ .include "exposure.inc"
+ .include "position.inc"
+ .endif
+ .ifdef OM3_IS_COMMAND_TRACE
+ .include "command-trace.inc"
+ .endif
+ .ifdef OM3_IS_ACTIVE_STEP
+ .include "tripod-step.inc"
+ .ifdef OM3_IS_RETAIN_STAGE
+ .include "retain-stage.inc"
+ .ifdef OM3_IS_CARD_JOURNAL
+ .include "mosaic-journal.inc"
+ .endif
+ .ifdef OM3_IS_RANGE_OPTION
+ .include "single-closed.inc"
+ .include "single-copy.inc"
+ .include "single-report.inc"
+ .include "range.inc"
+ .include "range-option.inc"
+ .endif
+ .else
+ .ifdef OM3_IS_ACTIVE_RANGE
+ .include "range.inc"
+ .else
+ .include "bayer-trace.inc"
+ .include "ori-source.inc"
+ .endif
+ .endif
+ .endif
  .include "curvesfile.inc"          /* v0.30 test 9: CURVES.BIN, each film's built-in curves and mix */
 
 .section .ext13,"ax"
@@ -22956,3 +23231,8 @@ bl_v:                             /* the value */
  .include "sunlit.s"
  .endif
  .include "cybercard.s"
+ .include "physfile.inc"
+ .ifdef OM3_A53_BENCH
+ .include "a53_bench.inc"
+ .endif
+ .include "windlock.inc"

@@ -5,7 +5,44 @@ fb_gui_resume = 0x610fd061;
 fb_mm_alloc = 0x60541c42;
 fb_mm_address = 0x60542165;
 fb_mm_free = 0x60541dda;
+ia_target_resume = 0x601760c1;
+ia_feedback_resume = 0x6016864c;
+ia_bayer_set = 0x608ac9a2;
+ia_ori_resume = 0x6055e494;
+ir_prepare_resume = 0x60172462;
+s2_wb_tap_resume = 0x60585a95;
+s2_lens_ape_eq7 = 0x6017c099;
+s2_lens_ape_resume = 0x6017c07f;
+s2_lens_ape_ret = 0x6017c0ba;
+s2_lens_ape_drycb = 0x6017c63b;
+s2_lens_ape_post = 0x6017fd7d;
+s2_lens_bus_resume = 0x607155f8;
+s2_lens_bus_bypass = 0x60715601;
+ir_async_submit = 0x6016d94e;
+a8_native_one_shot = 0x6007662a;
+a8_native_defer = 0x60072c53;
+ir_closed_resume = 0x6054dd65;
+irs_rename = 0x608d5025;
 SECTIONS {
+  .hook_it_cbs 0x60b2aacd : { *(.hook_it_cbs) }
+  .hook_it_pos 0x60168584 : { *(.hook_it_pos) }
+  .hook_it_rx  0x60167a27 : { *(.hook_it_rx) }
+  .hook_id_position_list 0x601679a9 : { *(.hook_id_position_list) }
+  .hook_ic_submit 0x6016d94e : { *(.hook_ic_submit) }
+  .hook_ic_reply  0x6016da71 : { *(.hook_ic_reply) }
+  .hook_ia_target 0x601760bb : { *(.hook_ia_target) }
+  .hook_s2_bayer 0x6055e5bc : { *(.hook_s2_bayer) }
+  .hook_a53_sget 0x60419315 : { *(.hook_a53_sget) }
+  .hook_a53_rv   0x60c04866 : { *(.hook_a53_rv) }
+  .hook_s2_limit 0x60d0735a : { *(.hook_s2_limit) }
+  .hook_s2_wb_tap 0x60585a8e : { *(.hook_s2_wb_tap) }
+  .hook_s2_lens_ape 0x6017c079 : { *(.hook_s2_lens_ape) }
+  .hook_s2_lens_bus 0x607155f2 : { *(.hook_s2_lens_bus) }
+  .hook_ia_feedback 0x60168647 : { *(.hook_ia_feedback) }
+  .hook_ia_bayer 0x608a94eb : { *(.hook_ia_bayer) }
+  .hook_ia_ori 0x6055e48e : { *(.hook_ia_ori) }
+  .hook_ir_prepare 0x6017245d : { *(.hook_ir_prepare) }
+  .hook_ir_closed 0x6054dd60 : { *(.hook_ir_closed) }
   .fb_runtime 0x6031f000 : { *(.fb_runtime) }
   .hook_fb_clock 0x610fd05c : { *(.hook_fb_clock) }
   .hook_cc_recdisp 0x60cbfa42 : { *(.hook_cc_recdisp) }
@@ -114,6 +151,15 @@ SECTIONS {
   .ext13        0x60fac000 : { *(.ext13) }   /* v0.30 test 10: the debug log, after the RGB work area */
 }
 color_builder = 0x60518381;
+it_cbs_back   = 0x60b2aad3;
+it_pos_write  = 0x60156566;
+it_rx_back    = 0x60167a2d;
+it_diag_stock_store = 0x601679af;
+it_diag_store_count = 0x601679db;
+a7_native_read = 0x6016d303;
+ic_submit_back = 0x6016d953;
+ic_reply_call = 0x6016da76;
+ic_reply_exit = 0x6016da7c;
 si_get44      = 0x610fd8ef;   /* screen info: the shooting-screen updater's settings getter (d0 id, a0 out) */
 si_sv0        = 0x60b8781f;   /* screen info: the facade's stock SetValue (vtable +4) */
 si_back       = 0x61230443;   /* screen info: after the hook's replaced mov 0x62ceeb54,a0 */
@@ -294,6 +340,14 @@ fb_dial_delta = 0x61084332;         /* native main/sub dial signed displacement 
 fb_setting    = 0x603f0111;         /* stock setting read, without entering the Picture Mode facade */
 ar_getv       = 0x61085dbb;         /* v0.27: the key dispatcher's plain setting getter (GetValue) */
 ar_setv       = 0x61085d05;         /* v0.27: its setter pair (SetValue through the facade, as the dial handler) */
+s2_cic_set    = 0x6054f8d2;         /* rec_raw_cic_start -> feed uncompressed BAYER12 descriptor to CIC */
+s2_cic_param  = 0x604b3dff;         /* CIC session handle -> cic_param struct (+64) */
+s2_pool_alloc = 0x60559346;         /* image pool allocator (pool 3 = 110..240 MB HiRes/RAW pool) */
+s2_pool_free  = 0x6055943d;         /* image pool free */
+s2_dma_copy   = 0x604b0d0b;         /* 64-bit hardware DMA memcpy (op=13) */
+s2_send_event = 0x600460f2;         /* global UI/shutter event poster (call [d2],8) */
+s2_post_event = 0x60415e53;         /* direct OS event queue poster (d0=ev, d1=param, a0=type; call [d2,d3,a2,a3],36) */
+s2_limit_back = 0x60d07360;         /* getShootLimit resume after displaced mov 65536,d0 */
 ar_vget       = 0x610834b1;         /* v0.27: the dispatcher's value read, assigned value: mov d2,d0; call getter; ret */
 ar_vback      = 0x610833b8;         /* v0.27: the value read after its first 5 bytes (.hook_ag) */
 dl_mexp       = 0x610865c5;         /* #37: non-zero while a Multiple Exposure frame can be deleted */
@@ -337,6 +391,11 @@ fs_native_image = 0x60210fdb;
 fs_native_skip = 0x60211000;
 fs_native_level = 0x6021106c;
 sb_reply_join = 0x6054c315;
+os_fopen_ex = 0x608d60de;
+dcf_regist_file = 0x608b69b9;
+dcffnode_count = 0x608b5299;
+dcffnode_get = 0x608b4b5a;
+dcfnum_exec = 0x608b7dd1;
 sb_sound_route = 0x6041aeae;
 sb_shutter_sound = 0x60449dbb;
 sget = 0x60419315;
@@ -363,3 +422,17 @@ zaf_lut_resume = 0x609525ea;
 
 
 fb_touch_stock = 0x611998f8;
+/* Cortex-A53 & ISC symbols (E147 v1.1 verified from 00_0100 disassembly) */
+a53_pwr_sync   = 0x6004f3bd;
+a53_pwr_qid    = 0x60043552;
+a53_status     = 0x6005db25;
+a53_cpu_rpc    = 0x60057501;
+a53_isc_send   = 0x6004cf61;
+a53_isc_recv   = 0x6004cf6f;
+a53_isc_poll   = 0x60ad8031;
+a53_isc_alloc  = 0x6004cf83;
+a53_isc_free   = 0x6004cf8d;
+a53_isc_attach = 0x6004cf97;
+a53_isc_detach = 0x6004cfa1;
+a53_sget_inner = 0x6041931e;
+a53_sget_ret   = 0x6041931b;

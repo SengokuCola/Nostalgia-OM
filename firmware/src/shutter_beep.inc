@@ -22,6 +22,23 @@ sb_record_done:
  bne 1f
  mov 4,d0
  mov d0,(FS_BLACKOUT)             /* Test 28: clear IMG2 across still capture blackout */
+ movbu (268,a3),d0                /* only arm wind-lock when the recorder wrote a real still photo */
+ cmp 0,d0
+ bne 1f
+ call wl_on_shot,[],0
+ .ifdef OM3_IS_TIMING
+ mov d2,d0
+ exthu d0
+ cmp 0,d0
+ bne 1f
+ movbu (268,a3),d0
+ cmp 0,d0
+ bne 1f
+ mov (20,a3),d1                    /* opaque recorder-owned EXIF parameter pointer */
+ mov 10,d0
+ mov 0,a0
+ call it_tap,[d2,d3,a2,a3],24
+ .endif
 1:
  mov (sb_enabled+0x40000000),d0
  cmp 1,d0
@@ -193,6 +210,4 @@ sb_diag: .space 20
 .set SB_CONSUMED,SB_JOBS+16
 .balign 16
 sb_stack: .space 8192
- .ifdef OM3_HIGHLIGHT_TRIAL
  .include "hilat_trial.inc"
- .endif

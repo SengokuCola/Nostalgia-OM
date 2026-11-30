@@ -123,10 +123,19 @@ index eaedcd4..231b4fb 100644
        const base = Math.floor(address / 128) * 128 + sbytes;
        if ((ld & 7) || (ld >>> 15) || (bn & 7)) throw new Skip('DMA fields');
 diff --git a/emu/src/dev/vsccompose.mjs b/emu/src/dev/vsccompose.mjs
-index 923daf0..80e5244 100644
+index f6defa6..ce2cf56 100644
 --- a/emu/src/dev/vsccompose.mjs
 +++ b/emu/src/dev/vsccompose.mjs
-@@ -198,7 +198,9 @@ class Compose {
+@@ -8,7 +8,7 @@
+ // with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm). histMeasure: the
+ // histogram unit's bins of a frame, counted from the IMG plane the unit's source field names, sampled as drawImg
+ // samples it (imgRows).
+-import { MODEL_INFO } from '../fw/model.mjs';
++import { MODEL, MODEL_INFO } from '../fw/model.mjs';
+ import { BOARD } from '../fw/board.mjs';
+ import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
+ 
+@@ -200,7 +200,9 @@ class Compose {
      const addr = (sadr << 4) >>> 0, sbytes = spos * (osd ? 1 : 2);
      if (pl.fmt === FACE_FMT && (spos || (addr & 0x7F))) { this.cerror(E.SPOS_UNMODELLED, sposOff, spos, addr, p, 0); return E.SPOS_UNMODELLED; }
      if (spos || (addr & 0x7F)) {
@@ -137,7 +146,7 @@ index 923daf0..80e5244 100644
          this.cerror(E.SPOS_UNMODELLED, sposOff, spos, addr, p, 0);
          return E.SPOS_UNMODELLED;
        }
-@@ -242,6 +244,10 @@ class Compose {
+@@ -244,6 +246,10 @@ class Compose {
        this.cerror(E.DMABN_SHORT, bnOff, bn, (bytes + pl.sposBytes) % 4294967296, pl.burst, p);
        return E.DMABN_SHORT;
      }
@@ -148,7 +157,7 @@ index 923daf0..80e5244 100644
      const span = lastRow * pl.stride + bytes;
      if (!this.v.bus.span(pl.base, span)) { this.cerror(E.DMA_RANGE, sadrOff, pl.base, span % 4294967296, p, 0); return E.DMA_RANGE; }
      return 0;
-@@ -343,7 +349,37 @@ export function compose(v, c) {
+@@ -345,7 +351,37 @@ export function compose(v, c) {
      const sync1 = k.need(R.SYNC1);
      if (sync1 === null) { status = E.UNWRITTEN; break run; }
      const sync4 = k.zeroReg(R.SYNC4);
@@ -188,10 +197,10 @@ index 923daf0..80e5244 100644
      if ((va1 = k.need(R.VIDEOAREA1)) === null || (va2 = k.need(R.VIDEOAREA2)) === null || (bg = k.need(R.BG)) === null ||
          (dmaen = k.need(R.DMAEN)) === null) { status = E.UNWRITTEN; break run; }
 diff --git a/emu/src/lab/display.mjs b/emu/src/lab/display.mjs
-index ec0e4c8..bf2d469 100644
+index 0e84f1e..cb5a0e6 100644
 --- a/emu/src/lab/display.mjs
 +++ b/emu/src/lab/display.mjs
-@@ -183,7 +183,7 @@ export const ASSUMPTIONS = {
+@@ -188,7 +188,7 @@ export const ASSUMPTIONS = {
    "A14": "the composite is the mixer output before YGAIN/KNEE/ROT/RGBCNV/CRM/GAM/YCCNV/SETUP/YCCLIP/YCLPF (placed after the mixer by register order only); EVF programs non-identity KNEE/ROT",
    "A16": "VSC and OSD-engine DMA addresses are bus addresses in one flat space (om1.bus): bus 0xa0000000 + n = DRAM offset n (the CPU uncached view), the live-view bank ranges of table 0x602c2d61 are memory, any other bus address is DMA_RANGE",
    "A17": "CPU 0xb8000000..0xbfffffff shows bus segment (byte 3 of 0x98100058) << 27; bytes 0..2 only 14 15 16; reset 0x17161514 (the value 0x50036d95 restores)",
@@ -200,11 +209,28 @@ index ec0e4c8..bf2d469 100644
  };
  export const STAND_INS_M8 = {
    "H-TIMER": "the software-timer boot step 0x50058959 (called at 0x5002cd82) runs natively; the hardware-timer init 0x500642dd (0x5002cd7b) does not, guarded by 0xa32ca47c = 0 and the low-RAM u16 at 6 * ch + 2 = 0 (ch 16..31): 0x50064323/0x50064352/0x5006437d return 0x5201/0x5202/0, returns no caller uses (h_timer: function, channel, return)",
+diff --git a/emu/src/lab/menu.mjs b/emu/src/lab/menu.mjs
+index 8f51b96..98a2823 100644
+--- a/emu/src/lab/menu.mjs
++++ b/emu/src/lab/menu.mjs
+@@ -29,7 +29,11 @@ const SCPU_COMMAND = /^om-emu: scpu command 0x([0-9a-f]+) pc 0x([0-9a-f]+) #([0-
+ 
+ export const GUI_CREATOR = A(0x5108BC37), GUI_TASK = A(0x5115BA0C), GENIFA_TIMER_TASK = A(0x510C1D01), EMPTY_TASK = A(0x50023A0C);
+ export const EYEFI_TASK = A(0x50ABA579), CHANGE_TASK = D.CHANGE_LOOP;
+-export const SEND_EVENT = A(0x5115B286), MENU_EVENT = 0x87, EV_MAP = A(0x614B5A14), SET_EVENT = A(0x510BA2C2), DISPATCH = A(0x510C2A2E);
++export const SEND_EVENT = A(0x5115B286), MENU_EVENT = 0x87, EV_MAP = A(0x614B5A14), SET_EVENT = A(0x510BA2C2);
++// The message and pending-event observers both read sp+396. On E147
++// observe its load at 0x610fd058, before the patchable callback call.
++const dispatchCall = A(0x510C2A2E);
++export const DISPATCH = dispatchCall === 0x510dc03c ? dispatchCall - 4 : dispatchCall;
+ export const STATE_LOG = A(0x5124BA59), GUICALLER = A(0x60368B88), STATE_TABLE = A(0x61596FB8);
+ // the state table's parents, as many as the firmware's name lookup searches (src/fw/facts.mjs stateTableBound: E143's
+ // 12, D; read when the names are first built)
 diff --git a/emu/src/lab/play.mjs b/emu/src/lab/play.mjs
-index 812c62d..73abdb1 100644
+index f8e758d..4284748 100644
 --- a/emu/src/lab/play.mjs
 +++ b/emu/src/lab/play.mjs
-@@ -597,7 +597,12 @@ export class PlayLab extends N.NavLab {
+@@ -789,7 +789,12 @@ export class PlayLab extends N.NavLab {
      this.heap_owner = new Map();                       // block -> [malloc's caller (disassembly), task id]
      this.heap_free = new Map();
      this.heap_stats = new Tally();
@@ -218,19 +244,3 @@ index 812c62d..73abdb1 100644
      this.hook(HLE.FREE, (h, r) => this._s_free(h, r), 'S-HEAP free');
      // the heap's block get and release of one pool, which code calls without malloc (Level Adjust's sampling loop,
      // MODEL_INFO.heap_pool): from S-HEAP as well, since the pool's memory is S-HEAP's (X: natively the get hands out the
-diff --git a/emu/src/lab/menu.mjs b/emu/src/lab/menu.mjs
---- a/emu/src/lab/menu.mjs
-+++ b/emu/src/lab/menu.mjs
-@@ -29,7 +29,11 @@
- 
- export const GUI_CREATOR = A(0x5108BC37), GUI_TASK = A(0x5115BA0C), GENIFA_TIMER_TASK = A(0x510C1D01), EMPTY_TASK = A(0x50023A0C);
- export const EYEFI_TASK = A(0x50ABA579), CHANGE_TASK = D.CHANGE_LOOP;
--export const SEND_EVENT = A(0x5115B286), MENU_EVENT = 0x87, EV_MAP = A(0x614B5A14), SET_EVENT = A(0x510BA2C2), DISPATCH = A(0x510C2A2E);
-+export const SEND_EVENT = A(0x5115B286), MENU_EVENT = 0x87, EV_MAP = A(0x614B5A14), SET_EVENT = A(0x510BA2C2);
-+// The message and pending-event observers both read sp+396. On E147
-+// observe its load at 0x610fd058, before the patchable callback call.
-+const dispatchCall = A(0x510C2A2E);
-+export const DISPATCH = dispatchCall === 0x510dc03c ? dispatchCall - 4 : dispatchCall;
- export const STATE_LOG = A(0x5124BA59), GUICALLER = A(0x60368B88), STATE_TABLE = A(0x61596FB8);
- // the state table's parents, as many as the firmware's name lookup searches (src/fw/facts.mjs stateTableBound: E143's
- // 12, D; read when the names are first built)

@@ -306,7 +306,7 @@ fs_arm: /* first card-ready half press; no DEBUG.TXT dependency */
  mov lg_mr,a1
  call fopen,[],4
  cmp 0,a0
- beq fs_arm_out
+ beq fs_arm_ready                  /* FOCUS.TXT is purely optional: always arm FS_ON for overlays & progress bars */
  mov a0,a2
  clr d0
  movbu d0,(4,sp)
@@ -454,6 +454,16 @@ fs_tick:
  mov (CC_REVIEW),d0
  cmp 0,d0
  bne 1f
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ bne 1f                            /* V17.3: show progress bar immediately without waiting for FS_BLACKOUT */
+ .endif
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ bne 1f                            /* A53 Film: show progress bar immediately without waiting for FS_BLACKOUT */
+ .endif
  mov (FS_BLACKOUT),d0
  cmp 0,d0
  ble 1f
@@ -482,6 +492,16 @@ fs_channel:
  mov 1,d0
  mov d0,(FS_BUSY)
  mov (FB_SLOT),d0
+ mov (WL_NEED),d1
+ or d1,d0
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d1
+ or d1,d0                          /* V18.0: use hardware-proven FS_LV_CARD=2 (FB_PAGES YUV422)! */
+ .endif
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d1
+ or d1,d0
+ .endif
  cmp 0,d0
  beq 99f
  mov 2,d0
@@ -555,6 +575,40 @@ fs_capture_geometry:
  mov (FS_LV_CARD),d0
  cmp 2,d0
  bne 1f
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ beq 10f
+ /* Full-screen darkroom developing canvas: read live panel W x H from 0x9bb80000+(panel<<15)! */
+ mov (4,sp),d0
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a0
+ mov (0x420,a0),d0
+ exthu d0
+ mov d0,(FS_LV_W)
+ mov (0x424,a0),d0
+ exthu d0
+ mov d0,(FS_LV_H)
+ clr d0
+ mov d0,(12,sp)
+ jmp fs_captured_tile
+10:
+ .endif
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ beq 105f
+ /* V18.0: compact 240x36 YUV422 floating bar at lower-left ABOVE bottom OSD (x=24, y=282+140=422..458!) */
+ mov 240,d0
+ mov d0,(FS_LV_W)
+ mov 36,d0
+ mov d0,(FS_LV_H)
+ mov 0x008c0018,d0                 /* (140 << 16) + 24 -> centered_y(282)+140 = 422, well above y=520 OSD! */
+ mov d0,(12,sp)
+ jmp fs_captured_tile
+105:
+ .endif
  /* The sidebar has no sensor-pixel dependency. TFT progressive, 1:1. */
  mov FB_WIDTH,d0
  mov d0,(FS_LV_W)
@@ -637,6 +691,69 @@ fs_captured_tile:
  clr d0
  mov d0,(16,sp)
  mov (FB_SLOT),d2
+ cmp 0,d2
+ bne 640f
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ beq 636f
+ /* A53 Film live progress bar overlay */
+ mov (FB_FRONT_PAGE),d0
+ cmp d3,d0
+ bne 635f
+ mov (FB_PAGE2),d3
+635:
+ mov d3,d0
+ call fs_address_in_use,[],0
+ cmp 0,d0
+ bne fs_wait_picker
+ mov d3,(24,sp)
+ mov d3,a1
+ mov (A53_PROG),d0
+ call a53_prog_draw,[d2,d3,a2,a3],96
+ jmp fs_mapped
+636:
+ .endif
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ beq 637f
+ /* V18.0: Shift Mode DNG stitch/write progress bar on proven double-buffered FB_PAGES */
+ mov (FB_FRONT_PAGE),d0
+ cmp d3,d0
+ bne 638f
+ mov (FB_PAGE2),d3
+638:
+ mov d3,d0
+ call fs_address_in_use,[],0
+ cmp 0,d0
+ bne fs_wait_picker
+ mov d3,(24,sp)
+ mov d3,a1
+ mov (S2_DNG_PROG),d0
+ call s2_prog_draw_yuv,[d2,d3,a2,a3],32
+ jmp fs_mapped
+637:
+ .endif
+ mov (WL_NEED),d0
+ cmp 0,d0
+ beq fs_failed
+ /* Wind-lock full-screen black + "请过片" overlay */
+ mov (FB_FRONT_PAGE),d0
+ cmp d3,d0
+ bne 639f
+ mov (FB_PAGE2),d3
+639:
+ mov d3,d0
+ call fs_address_in_use,[],0
+ cmp 0,d0
+ bne fs_wait_picker
+ mov d3,(24,sp)
+ mov d3,a1
+ mov (WL_TICKS),d0
+ call wl_draw,[d2,d3,a2,a3],32
+ jmp fs_mapped
+640:
  cmp 1,d2
  bcs fs_failed
  cmp NF,d2
@@ -819,11 +936,11 @@ fs_card_tile:
  clr d0
  call fs_tile_in_use,[],0
  cmp 0,d0
- bne fs_failed
+ bne fs_mapped                     /* V17.9: keep showing current bar if DMA busy — NEVER call fs_failed/fs_clear! */
  mov 1,d0
  call fs_tile_in_use,[],0
  cmp 0,d0
- bne fs_failed
+ bne fs_mapped
  call cc_sprite,[d2,d3,a2,a3],84
  mov d2,(CC_PAINTED)
  jmp fs_mapped
@@ -973,6 +1090,11 @@ fs_tile_area:
  mov FB_PITCH/16,d3
  mov d3,(FS_REQ+4)
  mov d3,(FS_REQ+8)
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ bne fs_scale_done                 /* V18.0: 1:1 progressive 240x36 crop from FB_PAGES (zero scaling!) */
+ .endif
  cmp FB_WIDTH,d1
  bne fs_scaled
  mov (FS_LV_H),d0
@@ -1000,6 +1122,12 @@ fs_scaled:
  cmp 2,d3
  bne 1f
  mov FB_WIDTH*4096-4096,d0
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d3
+ cmp 0,d3
+ beq 1f
+ mov 320*4096-4096,d0              /* Full-screen darkroom source width = 320 px! */
+ .endif
 1:
  add -1,d1
  clr d3
@@ -1017,6 +1145,14 @@ fs_vertical_step:
  cmp 2,d3
  bne 1f
  mov FB_ROWS*4096-4096,d0
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d3
+ cmp 0,d3
+ beq 12f
+ mov 240*4096-4096,d0              /* Full-screen darkroom source height = 240 px! */
+ bra 1f
+12:
+ .endif
  cmp 0,d2
  beq 1f
  mov FB_ROWS*2048-4096,d0
@@ -1049,6 +1185,16 @@ fs_scale_done:
  bne fs_cancel
 8:
  mov (FB_SLOT),d0
+ mov (WL_NEED),d1
+ or d1,d0
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d1
+ or d1,d0
+ .endif
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d1
+ or d1,d0
+ .endif
  cmp 0,d0
  beq fs_cancel
 1:

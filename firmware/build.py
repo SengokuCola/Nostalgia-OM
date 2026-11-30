@@ -279,10 +279,92 @@ def arrange_shooting_readouts(main):
     move(0x614743c2, 0x61474912, 162, 160)
 
 
-def build(defaults, testfile, out, *, version=None, without_sunlit=False, highlight_trial=False):
+def build(defaults, testfile, out, *, version=None, without_sunlit=False, highlight_trial=False, develop_trace=False,
+          a53_bench=False,
+          shift_mosaic_lab=False, is_timing=False, is_command_trace=False, is_active_step=False,
+          is_retain_stage=False, is_active_range=False, is_endpoints=False, is_mosaic_test=False,
+          is_travel_test=False, is_travel_diagnostics=False, is_travel_ack_trace=False,
+          is_staged_travel_test=False, is_single_shot_test=False, is_center_shift_test=False):
     assembler_flags = ['--defsym', 'OM3_NO_SUNLIT=1'] if without_sunlit else []
     if highlight_trial:
         assembler_flags += ['--defsym', 'OM3_HIGHLIGHT_TRIAL=1']
+    if develop_trace:
+        assembler_flags += ['--defsym', 'OM3_DEVELOP_TRACE=1']
+    if a53_bench:
+        assembler_flags += ['--defsym', 'OM3_A53_BENCH=1']
+    hooks = HOOKS
+    if sum(map(bool, (is_retain_stage, is_active_range, is_endpoints, is_mosaic_test,
+                      is_travel_test, is_travel_diagnostics, is_travel_ack_trace,
+                      is_staged_travel_test, is_single_shot_test, is_center_shift_test))) > 1:
+        raise ValueError('Select one tripod target sequence')
+    if is_center_shift_test:
+        is_single_shot_test = True
+        assembler_flags += ['--defsym', 'OM3_IS_CENTER_SHIFT=1']
+    if is_single_shot_test:
+        is_staged_travel_test = True
+        assembler_flags += ['--defsym', 'OM3_IS_SINGLE_SHOT=1']
+    if is_staged_travel_test:
+        is_travel_ack_trace = True
+        assembler_flags += ['--defsym', 'OM3_IS_TRAVEL_STAGED=1']
+    if is_travel_ack_trace:
+        is_travel_diagnostics = True
+        assembler_flags += ['--defsym', 'OM3_IS_TRAVEL_ACK_TRACE=1']
+    if is_travel_diagnostics:
+        is_travel_test = True
+        assembler_flags += ['--defsym', 'OM3_IS_TRAVEL_DIAGNOSTICS=1']
+    fixed_series = is_endpoints or is_mosaic_test or is_travel_test
+    if fixed_series:
+        is_retain_stage = True
+        series = 'TRAVEL_TEST' if is_travel_test else 'MOSAIC_TEST' if is_mosaic_test else 'ENDPOINTS'
+        assembler_flags += ['--defsym', f'OM3_IS_{series}=1', '--defsym', 'OM3_IS_POSE_TRACE=1']
+    if is_mosaic_test or is_travel_test:
+        assembler_flags += ['--defsym', 'OM3_IS_CARD_JOURNAL=1', '--defsym', 'OM3_IS_GUARDED_SERIES=1']
+    if is_retain_stage or is_active_range:
+        is_active_step = True
+        assembler_flags += ['--defsym', 'OM3_IS_RETAIN_STAGE=1' if is_retain_stage else 'OM3_IS_ACTIVE_RANGE=1']
+    if is_retain_stage and not fixed_series:
+        assembler_flags += ['--defsym', 'OM3_IS_RANGE_OPTION=1']
+    if is_active_step:
+        is_command_trace = True
+        assembler_flags += ['--defsym', 'OM3_IS_ACTIVE_STEP=1']
+    if is_command_trace:
+        is_timing = True
+        assembler_flags += ['--defsym', 'OM3_IS_COMMAND_TRACE=1', '-I', HERE / 'experimental' / 'is-step']
+    if is_timing:
+        assembler_flags += ['--defsym', 'OM3_IS_TIMING=1', '-I', HERE / 'experimental' / 'is-timing']
+        hooks = {**HOOKS,
+                 '.hook_it_cbs': (0x60b2aacd, bytes.fromhex('420c872ebc00')),
+                 '.hook_it_pos': (0x60168584, bytes.fromhex('dde2dffeff0000')),
+                 '.hook_it_rx': (0x60167a27, bytes.fromhex('f82804f8040c'))}
+    if is_travel_diagnostics:
+        hooks['.hook_id_position_list'] = (0x601679a9, bytes.fromhex('fccc6ee32360'))
+    if is_command_trace:
+        hooks.update({
+            '.hook_ic_submit': (0x6016d94e, bytes.fromhex('939a0cf17e')),
+            '.hook_ic_reply': (0x6016da71, bytes.fromhex('77a500c808')),
+        })
+    if is_active_step:
+        hooks['.hook_ia_target'] = (0x601760bb, bytes.fromhex('fcd1e0f32360'))
+        hooks['.hook_ia_feedback'] = (0x60168647, bytes.fromhex('f1ecf86002'))
+    if is_center_shift_test:
+        hooks['.hook_s2_bayer'] = (0x6055e5bc, bytes.fromhex('dd1613fffff050'))
+        hooks['.hook_s2_limit'] = (0x60d0735a, bytes.fromhex('fccc00000100'))
+        hooks['.hook_s2_wb_tap'] = (0x60585a8e, bytes.fromhex('87fca58c1037a3'))
+        hooks['.hook_s2_lens_ape'] = (0x6017c079, bytes.fromhex('f060a007c81c'))
+        hooks['.hook_s2_lens_bus'] = (0x607155f2, bytes.fromhex('fcdc10567160'))
+        if not (is_retain_stage or is_active_range):
+            hooks['.hook_ia_bayer'] = (0x608a94eb, bytes.fromhex('cdb734e020'))
+            hooks['.hook_ia_ori'] = (0x6055e48e, bytes.fromhex('fa1e8800f003'))
+    if a53_bench:
+        hooks = dict(hooks)
+        if not is_center_shift_test:
+            hooks['.hook_s2_bayer'] = (0x6055e5bc, bytes.fromhex('dd1613fffff050'))
+        hooks['.hook_a53_sget'] = (0x60419315, bytes.fromhex('1ccd0800e014'))
+        hooks['.hook_a53_rv']   = (0x60c04866, bytes.fromhex('fa00a001de0000'))
+    if is_retain_stage:
+        hooks['.hook_ir_prepare'] = (0x6017245d, bytes.fromhex('cfa0f8fefc'))
+    if is_retain_stage and not fixed_series:
+        hooks['.hook_ir_closed'] = (0x6054dd60, bytes.fromhex('5c1082f078'))
     out = Path(out); out.mkdir(parents=True, exist_ok=False)
     if not without_sunlit:
         lookup = ROOT / 'webapp/src/data/sunlit.lut'
@@ -481,9 +563,42 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     (out/'fb_art.inc').write_text(' .section .fb_runtime,"ax"\n' +
         ''.join(asset(k,v) for k,v in assets) + f'.set FB_LOOK_COUNT, {len(looks)}\n')
     subprocess.run([P.AS, *assembler_flags, '-I', out, '-I', HERE / 'src', '-o', out / 'p.o', HERE / 'src' / 'editor.s'], check=True)
-    subprocess.run([P.LD, '-T', HERE / 'src' / 'editor.ld', '-o', out / 'p.elf', out / 'p.o'], check=True)
+    objects = [out / 'p.o']
+    if shift_mosaic_lab:
+        for name in ('capture', 'plan', 'row'):
+            obj = out / f'shift-mosaic-{name}.o'
+            subprocess.run([P.AS, '--defsym', 'OM3_SHIFT_MOSAIC_LAB=1', '-o', obj,
+                            HERE / 'experimental' / 'shift-mosaic' / f'{name}.s'], check=True)
+            objects.append(obj)
+    subprocess.run([P.LD, '-T', HERE / 'src' / 'editor.ld', '-o', out / 'p.elf', *objects], check=True)
+    # Guard 1: Reject bare-numeric `call 0x...` / `jmp 0x...` in assembly sources (GAS encodes them PC-relative!).
+    import re
+    bad_src = []
+    for src_file in list((HERE / 'src').glob('*')) + list((HERE / 'experimental').rglob('*')):
+        if src_file.suffix not in ('.s', '.inc'):
+            continue
+        text = re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group(0).count('\n'),
+                      src_file.read_text(encoding='utf-8', errors='ignore'), flags=re.S)
+        for ln_no, ln in enumerate(text.splitlines(), 1):
+            code = ln.split('#')[0]
+            if re.search(r'\b(?:call|jmp)\s+0x[0-9a-fA-F]+\b', code):
+                bad_src.append(f'{src_file.relative_to(HERE)}:{ln_no}: {ln.strip()}')
+    if bad_src:
+        raise RuntimeError('Bare numeric call/jmp in assembly (declare a symbol in editor.ld instead!):\n  ' + '\n  '.join(bad_src[:10]))
+    # Guard 2: Verify every .hook_* section's call/jmp target lands inside valid OM-3 firmware code.
+    dis = subprocess.run([P.TC / 'binutils/objdump', '-d', *[a for s in hooks for a in ('-j', s)], out / 'p.elf'],
+                         capture_output=True, text=True, check=True).stdout
+    bad = []
+    for line in dis.splitlines():
+        m_br = re.search(r'\t(?:call|jmp)\s+([0-9a-f]+)\b', line)
+        if m_br:
+            tgt = int(m_br.group(1), 16)
+            if not ((0x60021020 <= tgt < 0x62020fe0) or (0x50000000 <= tgt < 0x50040000)):
+                bad.append(line.strip())
+    if bad:
+        raise RuntimeError('Wild branch target(s) in hook sections:\n  ' + '\n  '.join(bad[:10]))
     blobs = {}
-    for s in list(HOOKS) + ['.fb_runtime', '.ext1', '.ext4', '.ext10', '.ext6', '.ext5', '.ext3', '.ext8', '.ext9', '.ext2', '.ext7', '.ext11', '.ext12', '.ext13']:
+    for s in list(hooks) + ['.fb_runtime', '.ext1', '.ext4', '.ext10', '.ext6', '.ext5', '.ext3', '.ext8', '.ext9', '.ext2', '.ext7', '.ext11', '.ext12', '.ext13']:
         subprocess.run([P.OBJCOPY, '-O', 'binary', '-j', s, out / 'p.elf', out / (s[1:] + '.bin')], check=True)
         blobs[s] = (out / (s[1:] + '.bin')).read_bytes()
     raw = Path(P.STOCK).read_bytes()
@@ -493,7 +608,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     m = bytearray(mc['dec']); o = lambda a: a - P.BASE
     a, ctx = SHUTTER_CONTEXT
     assert m[o(a):o(a) + len(ctx) // 2].hex() == ctx
-    for s, (addr, stock) in HOOKS.items():
+    for s, (addr, stock) in hooks.items():
         assert bytes(m[o(addr):o(addr) + len(stock)]) == stock and len(blobs[s]) == len(stock), (s, blobs[s].hex())
     nm0 = subprocess.run([P.TC / 'binutils/nm-new', out / 'p.elf'], capture_output=True, text=True).stdout
     sy = {l.split()[2]: int(l.split()[0], 16) for l in nm0.splitlines() if len(l.split()) == 3}
@@ -509,7 +624,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         assert set(m[o(ff_from):o(end)]) == {0xff} and m[o(ff_from) - 1] != 0xff, s
     for v in (STATE, STATE + 1, STATE + 0x40000000, STATE + 0x40000001):
         assert bytes(m).count(struct.pack('<I', v)) == 0
-    for s, (addr, stock) in HOOKS.items():
+    for s, (addr, stock) in hooks.items():
         m[o(addr):o(addr) + len(stock)] = blobs[s]
     for a, (stock, name) in WORDS.items():
         struct.pack_into('<I', m, o(a), sy[name])
@@ -1026,20 +1141,22 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     put('mf_ord', 'mf_ord_end', struct.pack('<5H', 283, 566, 1892, MFB + 0, MFB + 1))
     struct.pack_into('<2I', m, o(0x61529d24) + 4, sy['mf_ord'], 5)
 
-    # Cam2 -> 1. Computational Modes (6 stock + 4 ours = 10 rows):
+    # Cam2 -> 1. Computational Modes (6 stock + 6 ours = 12 rows):
     CP_OBJ = 0x615806c4
     assert u32(0x61529544, 2) == (6 << 16, 0x615293dc), hex(0x61529544)
     assert u32(0x61587bd0, 7) == (6, 0x615873a0, 0x61586a10, 6, 0x615864c0, 6, 0x615864c0)
     assert u32(0x6150fcb0, 2) == (0x6150d60c, 6)
     cp_ord_stock = bytes(m[o(0x615293dc):o(0x615293dc) + 12])
-    put('cp_ord', 'cp_ord_end', cp_ord_stock + struct.pack('<4H', MFB + 2, MFB + 3, MFB + 4, MFB + 5))
-    struct.pack_into('<2I', m, o(0x61529544), 10 << 16, sy['cp_ord'])
+    put('cp_ord', 'cp_ord_end', cp_ord_stock + struct.pack('<6H', MFB + 2, MFB + 3, MFB + 4, MFB + 5, MFB + 6, MFB + 7))
+    struct.pack_into('<2I', m, o(0x61529544), 12 << 16, sy['cp_ord'])
     cp_lbl_stock = bytes(m[o(0x615873a0):o(0x615873a0) + 12 * 6])
     cp_lbl_new = (
-        struct.pack('<3I', MFB + 2, (sy['ST_MF_CARD'] << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 3, (sy['ST_MF_POS']  << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 4, (sy['ST_MF_PREV'] << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 5, (sy['ST_MF_FL']   << 16) | 4, CP_OBJ))
+        struct.pack('<3I', MFB + 2, (sy['ST_MF_CARD']  << 16) | 4, CP_OBJ) +
+        struct.pack('<3I', MFB + 3, (sy['ST_MF_POS']   << 16) | 4, CP_OBJ) +
+        struct.pack('<3I', MFB + 4, (sy['ST_MF_PREV']  << 16) | 4, CP_OBJ) +
+        struct.pack('<3I', MFB + 5, (sy['ST_MF_FL']    << 16) | 4, CP_OBJ) +
+        struct.pack('<3I', MFB + 6, (sy['ST_MF_SHIFT'] << 16) | 4, CP_OBJ) +
+        struct.pack('<3I', MFB + 7, (sy['ST_MF_WIND']  << 16) | 4, CP_OBJ))
     put('cp_labels', 'cp_labels_end', cp_lbl_stock + cp_lbl_new)
     cp_hlp_stock = bytes(m[o(0x61586a10):o(0x61586a10) + 12 * 6])
     put('cp_helps', 'cp_helps_end', cp_hlp_stock + cp_lbl_new)
@@ -1054,24 +1171,33 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         struct.pack('<3I', 1, 0x00c60004, CP_OBJ))
     put('cp_prev_vals', 'cp_prev_vals_end', cp_prev_vals)
     put('cp_fl_vals', 'cp_fl_vals_end', struct.pack('<3I', 0, (sy['ST_MF_FLCNT'] << 16) | 4, CP_OBJ))
+    cp_shift_vals = (
+        struct.pack('<3I', 0, 0x05b40004, CP_OBJ) +
+        struct.pack('<3I', 1, (sy['ST_MF_SX3'] << 16) | 4, CP_OBJ) +
+        struct.pack('<3I', 2, (sy['ST_MF_SX4'] << 16) | 4, CP_OBJ))
+    put('cp_shift_vals', 'cp_shift_vals_end', cp_shift_vals)
     cp_val_stock = bytes(m[o(0x615864c0):o(0x615864c0) + 8 * 6])
     cp_val_new = (
         struct.pack('<2HI', MFB + 2, 6, sy['cp_card_vals']) +
         struct.pack('<2HI', MFB + 3, 3, sy['cp_pos_vals']) +
         struct.pack('<2HI', MFB + 4, 2, sy['cp_prev_vals']) +
-        struct.pack('<2HI', MFB + 5, 1, sy['cp_fl_vals']))
+        struct.pack('<2HI', MFB + 5, 1, sy['cp_fl_vals']) +
+        struct.pack('<2HI', MFB + 6, 3, sy['cp_shift_vals']) +
+        struct.pack('<2HI', MFB + 7, 2, sy['cp_prev_vals']))
     put('cp_vals', 'cp_vals_end', cp_val_stock + cp_val_new)
-    struct.pack_into('<7I', m, o(0x61587bd0), 10, sy['cp_labels'], sy['cp_helps'], 10, sy['cp_vals'], 10, sy['cp_vals'])
+    struct.pack_into('<7I', m, o(0x61587bd0), 12, sy['cp_labels'], sy['cp_helps'], 12, sy['cp_vals'], 12, sy['cp_vals'])
     cp_act_stock = bytes(m[o(0x6150d60c):o(0x6150d60c) + 24 * 6])
     cp_act_new = (
         struct.pack('<6I', 1, MFB + 2, 0, 8, 0x382, 0) +
         struct.pack('<6I', 1, MFB + 3, 0, 8, 0x383, 0) +
         struct.pack('<6I', 1, MFB + 4, 0, 8, 0x384, 0) +
-        struct.pack('<6I', 1, MFB + 5, 0, 8, 0x385, 0))
+        struct.pack('<6I', 1, MFB + 5, 0, 8, 0x385, 0) +
+        struct.pack('<6I', 1, MFB + 6, 0, 8, 0x386, 0) +
+        struct.pack('<6I', 1, MFB + 7, 0, 8, 0x387, 0))
     put('cp_acts', 'cp_acts_end', cp_act_stock + cp_act_new)
-    struct.pack_into('<2I', m, o(0x6150fcb0), sy['cp_acts'], 10)
+    struct.pack_into('<2I', m, o(0x6150fcb0), sy['cp_acts'], 12)
 
-    # Picker screens (target 0x42, keys 0x63..0x68) + G8 links (0x615cc938) + MF OK action table (0x6150f6a4):
+    # Picker screens (target 0x42, keys 0x63..0x6a) + G8 links (0x615cc938) + MF OK action table (0x6150f6a4):
     MF_POBJ, MF_PLAY, MF_PONOFF = 0x61574870, 0x61576be4, 0x61574d9c
     ptitles = (
         struct.pack('<2I', (sy['ST_MF_SPLIT'] << 16) | 4, MF_POBJ) +
@@ -1079,7 +1205,9 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         struct.pack('<2I', (sy['ST_MF_CARD']  << 16) | 4, MF_POBJ) +
         struct.pack('<2I', (sy['ST_MF_POS']   << 16) | 4, MF_POBJ) +
         struct.pack('<2I', (sy['ST_MF_PREV']  << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_FL']    << 16) | 4, MF_POBJ))
+        struct.pack('<2I', (sy['ST_MF_FL']    << 16) | 4, MF_POBJ) +
+        struct.pack('<2I', (sy['ST_MF_SHIFT'] << 16) | 4, MF_POBJ) +
+        struct.pack('<2I', (sy['ST_MF_WIND']  << 16) | 4, MF_POBJ))
     put('mf_ptitles', 'mf_ptitles_end', ptitles)
     pofs_vals = b''.join(struct.pack('<3I', k, ((sy['ST_MF_V0'] + k) << 16) | 4, MF_POBJ) for k in range(11))
     put('mf_pofs_vals', 'mf_pofs_vals_end', pofs_vals)
@@ -1093,23 +1221,32 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         struct.pack('<3I', 0, (sy['ST_MF_FLALL'] << 16) | 4, MF_POBJ) +
         b''.join(struct.pack('<3I', k + 1, ((sy['ST_MF_FL0'] + k) << 16) | 4, MF_POBJ) for k in range(20)))
     put('mf_pfl_vals', 'mf_pfl_vals_end', pfl_vals)
+    pshift_vals = (
+        struct.pack('<3I', 0, 0x05b40004, MF_POBJ) +
+        struct.pack('<3I', 1, (sy['ST_MF_SX3'] << 16) | 4, MF_POBJ) +
+        struct.pack('<3I', 2, (sy['ST_MF_SX4'] << 16) | 4, MF_POBJ))
+    put('mf_pshift_vals', 'mf_pshift_vals_end', pshift_vals)
     phelps = (
         b''.join(struct.pack('<3I', k, (sy['ST_MF_SPLIT'] << 16) | 4, MF_POBJ) for k in range(2)) +
         b''.join(struct.pack('<3I', k, (sy['ST_MF_OFS']   << 16) | 4, MF_POBJ) for k in range(11)) +
         b''.join(struct.pack('<3I', k, (sy['ST_MF_CARD']  << 16) | 4, MF_POBJ) for k in range(6)) +
         b''.join(struct.pack('<3I', k, (sy['ST_MF_POS']   << 16) | 4, MF_POBJ) for k in range(3)) +
         b''.join(struct.pack('<3I', k, (sy['ST_MF_PREV']  << 16) | 4, MF_POBJ) for k in range(2)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_FL']    << 16) | 4, MF_POBJ) for k in range(21)))
+        b''.join(struct.pack('<3I', k, (sy['ST_MF_FL']    << 16) | 4, MF_POBJ) for k in range(21)) +
+        b''.join(struct.pack('<3I', k, (sy['ST_MF_SHIFT'] << 16) | 4, MF_POBJ) for k in range(3)) +
+        b''.join(struct.pack('<3I', k, (sy['ST_MF_WIND']  << 16) | 4, MF_POBJ) for k in range(2)))
     put('mf_phelps', 'mf_phelps_end', phelps)
     assert struct.unpack_from('<I', m, o(0x611f7f37))[0] == 0x6037bedc and m[o(0x611f7f47):o(0x611f7f4a)] == b'\xaa\x60\xd4'
     pk_stock = bytes(m[o(0x6037bedc):o(0x6037bedc) + 36 * 96])
     pk_new = (
-        struct.pack('<9I', 0x63, sy['mf_ptitles'] + 0,  2,  MF_PONOFF,           sy['mf_phelps'] + 0,   MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x64, sy['mf_ptitles'] + 8,  11, sy['mf_pofs_vals'],  sy['mf_phelps'] + 24,  MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x65, sy['mf_ptitles'] + 16, 6,  sy['mf_pcard_vals'], sy['mf_phelps'] + 156, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x66, sy['mf_ptitles'] + 24, 3,  sy['mf_ppos_vals'],  sy['mf_phelps'] + 228, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x67, sy['mf_ptitles'] + 32, 2,  MF_PONOFF,           sy['mf_phelps'] + 264, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x68, sy['mf_ptitles'] + 40, 21, sy['mf_pfl_vals'],   sy['mf_phelps'] + 288, MF_PLAY, 0, 0, 0))
+        struct.pack('<9I', 0x63, sy['mf_ptitles'] + 0,  2,  MF_PONOFF,            sy['mf_phelps'] + 0,   MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x64, sy['mf_ptitles'] + 8,  11, sy['mf_pofs_vals'],   sy['mf_phelps'] + 24,  MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x65, sy['mf_ptitles'] + 16, 6,  sy['mf_pcard_vals'],  sy['mf_phelps'] + 156, MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x66, sy['mf_ptitles'] + 24, 3,  sy['mf_ppos_vals'],   sy['mf_phelps'] + 228, MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x67, sy['mf_ptitles'] + 32, 2,  MF_PONOFF,            sy['mf_phelps'] + 264, MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x68, sy['mf_ptitles'] + 40, 21, sy['mf_pfl_vals'],    sy['mf_phelps'] + 288, MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x69, sy['mf_ptitles'] + 48, 3,  sy['mf_pshift_vals'], sy['mf_phelps'] + 540, MF_PLAY, 0, 0, 0) +
+        struct.pack('<9I', 0x6a, sy['mf_ptitles'] + 56, 2,  MF_PONOFF,            sy['mf_phelps'] + 576, MF_PLAY, 0, 0, 0))
     put('mf_pickers', 'mf_pickers_end', pk_stock + pk_new)
     struct.pack_into('<I', m, o(0x611f7f37), sy['mf_pickers'])
     m[o(0x611f7f48)] = 96 + MFN
@@ -1121,7 +1258,9 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         struct.pack('<6I', 0x382, 0x3b, MFB + 2, 0x42, 0x65, 0) +
         struct.pack('<6I', 0x383, 0x3b, MFB + 3, 0x42, 0x66, 0) +
         struct.pack('<6I', 0x384, 0x3b, MFB + 4, 0x42, 0x67, 0) +
-        struct.pack('<6I', 0x385, 0x3b, MFB + 5, 0x42, 0x68, 0))
+        struct.pack('<6I', 0x385, 0x3b, MFB + 5, 0x42, 0x68, 0) +
+        struct.pack('<6I', 0x386, 0x3b, MFB + 6, 0x42, 0x69, 0) +
+        struct.pack('<6I', 0x387, 0x3b, MFB + 7, 0x42, 0x6a, 0))
     put('mf_g8', 'mf_g8_end', g8_stock + g8_new)
     struct.pack_into('<2I', m, o(0x615cc938), sy['mf_g8'], 416 + MFN)
     assert u32(0x6150f6a4, 2) == (0x6150c5bc, 3)
@@ -1218,6 +1357,42 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
                ext1=dict(addr=hex(EXT1[0]), bytes=len(blobs['.ext1'])), ext4=dict(addr=hex(EXT4[0]), bytes=len(blobs['.ext4'])), ext10=dict(addr=hex(EXT10[0]), bytes=len(blobs['.ext10'])), ext6=dict(addr=hex(EXT6[0]), bytes=len(blobs['.ext6'])), ext5=dict(addr=hex(EXT5[0]), bytes=len(blobs['.ext5'])), ext3=dict(addr=hex(EXT3[0]), bytes=len(blobs['.ext3'])), ext8=dict(addr=hex(EXT8[0]), bytes=len(blobs['.ext8'])), ext9=dict(addr=hex(EXT9[0]), bytes=len(blobs['.ext9'])),
                bundles_bin_sha256=hashlib.sha256(test).hexdigest(), defaults_sha256=hashlib.sha256(dflt).hexdigest(),
                symbols={k: hex(v) for k, v in syms.items() if k.startswith(('hl_', 'pr_', 'sd_', 'ext', 'ed_', 'k_', 't_', 'gd_', 'wb_', 'lk_', 'rd_'))})
+    if develop_trace:
+        rep['develop_trace'] = 1
+    if is_timing:
+        rep['is_timing'] = 1
+    if is_command_trace:
+        rep['is_command_trace'] = 1
+    if is_active_step:
+        rep['is_active_step'] = 1
+    if is_retain_stage:
+        rep['is_retain_stage'] = 1
+    if is_endpoints:
+        rep['is_endpoints'] = 1
+    if is_mosaic_test:
+        rep['is_mosaic_test'] = 1
+    if is_travel_test:
+        rep['is_travel_test'] = 1
+    if is_travel_diagnostics:
+        rep['is_travel_diagnostics'] = 1
+    if is_travel_ack_trace:
+        rep['is_travel_ack_trace'] = 1
+    if is_staged_travel_test:
+        rep['is_staged_travel_test'] = 1
+    if is_single_shot_test:
+        rep['is_single_shot_test'] = 1
+    if is_center_shift_test:
+        rep['is_center_shift_test'] = 1
+    if is_retain_stage and not fixed_series:
+        rep['is_range_option'] = 1
+        rep['is_single_orf_copy'] = 1
+    if is_active_range:
+        rep['is_active_range'] = 1
+    if shift_mosaic_lab:
+        rep['shift_mosaic_lab'] = {
+            'camera_capture_backend': False,
+            'entries': {k: hex(syms[k]) for k in ('mosaic_step', 'mosaic_plan_row', 'mosaic_compose_row')},
+        }
     (out / 'build.json').write_text(json.dumps(rep, indent=1))
     print(json.dumps({k: v for k, v in rep.items() if k != 'symbols'}, indent=1))
     return syms
@@ -1296,8 +1471,43 @@ if __name__ == '__main__':
     ap.add_argument('--out', required=True, help='new output directory')
     ap.add_argument('--version', help='override the firmware version string for the build')
     ap.add_argument('--highlight-trial', action='store_true', help='enable the opt-in HILAT.TXT still highlight trial')
+    ap.add_argument('--develop-trace', action='store_true', help='sample still development tables and EXIF mode while DEBUG.TXT is enabled')
+    ap.add_argument('--is-timing', action='store_true', help='log passive IBIS metadata and normal still exposure notifications with DEBUG.TXT')
+    ap.add_argument('--is-command-trace', action='store_true', help='observe stock IBIS drive requests and replies, including --is-timing')
+    ap.add_argument('--is-active-step', action='store_true', help='test centre / X+5 / centre targets inside native tripod pixel shift, with command tracing')
+    modes = ap.add_mutually_exclusive_group()
+    modes.add_argument('--is-retain-stage', action='store_true', help='request three fixed-pose tripod captures with a native single RAW per press')
+    modes.add_argument('--is-active-range', action='store_true', help='step up through the stock positive X envelope as position feedback permits')
+    modes.add_argument('--is-endpoints', action='store_true', help='capture the negative and positive tripod targets as separate native single RAWs')
+    modes.add_argument('--is-mosaic-test', action='store_true', help='repeat six small horizontal biases with native eight-frame high-resolution sampling')
+    modes.add_argument('--is-travel-test', action='store_true', help='measure independently captured left and right sensor travel in stages')
+    modes.add_argument('--is-travel-diagnostics', action='store_true',
+                       help='measure the drive fault bracket and log the first native GET2 start/current position fields')
+    modes.add_argument('--is-travel-ack-trace', action='store_true',
+                       help='read live drive tracking errors asynchronously after each verified movement reply')
+    modes.add_argument('--is-staged-travel-test', action='store_true',
+                       help='compare staged and direct native drive moves at the same absolute target')
+    modes.add_argument('--is-single-shot-test', action='store_true',
+                       help='test standalone staged X/Y sensor shift in normal single-shot mode (S-IS Off)')
+    modes.add_argument('--is-center-shift-test', action='store_true',
+                       help='test factory center-register shift (SET0) in normal single-shot mode up to -4000')
+    ap.add_argument('--shift-mosaic-lab', action='store_true',
+                    help='link the shifted still capture and stitching modules for emulator tests')
     ap.add_argument('--without-sunlit', action='store_true', help='build without the experimental Sunlit Foliage lookup')
+    ap.add_argument('--without-center-shift', action='store_true', help='build without the integrated CMOS center-shift mosaic feature')
+    ap.add_argument('--a53-bench', action='store_true', help='include opt-in Cortex-A53 + MN10300 compute benchmark probe (C:\\OM3MOD\\A53TEST.TXT)')
     a = ap.parse_args()
+    other_tripod = any((a.is_retain_stage, a.is_active_range, a.is_endpoints, a.is_mosaic_test,
+                        a.is_travel_test, a.is_travel_diagnostics, a.is_travel_ack_trace,
+                        a.is_staged_travel_test, a.is_single_shot_test))
+    center_shift = a.is_center_shift_test or (not other_tripod and not a.without_center_shift)
     P.TC = Path(a.toolchain); P.AS, P.LD, P.OBJCOPY = P.TC / 'gas/as-new', P.TC / 'ld/ld-new', P.TC / 'binutils/objcopy'
     P.STOCK = a.stock
-    build({}, {}, a.out, version=a.version, without_sunlit=a.without_sunlit, highlight_trial=a.highlight_trial)
+    build({}, {}, a.out, version=a.version, without_sunlit=a.without_sunlit, highlight_trial=a.highlight_trial,
+          develop_trace=a.develop_trace, a53_bench=a.a53_bench, shift_mosaic_lab=a.shift_mosaic_lab, is_timing=a.is_timing,
+          is_command_trace=a.is_command_trace, is_active_step=a.is_active_step,
+          is_retain_stage=a.is_retain_stage, is_active_range=a.is_active_range, is_endpoints=a.is_endpoints,
+          is_mosaic_test=a.is_mosaic_test, is_travel_test=a.is_travel_test,
+          is_travel_diagnostics=a.is_travel_diagnostics, is_travel_ack_trace=a.is_travel_ack_trace,
+          is_staged_travel_test=a.is_staged_travel_test, is_single_shot_test=a.is_single_shot_test,
+          is_center_shift_test=center_shift)

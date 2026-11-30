@@ -2352,12 +2352,29 @@ def run_engine(emu, build, out, card0):
     sym = elf_symbols(build / 'p.elf')
     job, tables, live0, calls = engine_job(sym)
     spec = [c for name, look in ENGINE_CASES.items() for c in calls(name, look)]
+    neutral = (bytes([12, 0, 12, 0]), 0, [[0] * 6] * 3)
     if 'hilat_enabled' in sym:
-        neutral = (bytes([12, 0, 12, 0]), 0, [[0] * 6] * 3)
         flag = hex(sym['hilat_enabled'] + 0x40000000)
         spec.insert(0, {'name': 'boot-switch', 'pc': 'B', 'stop': ['B'], 'max': 1, 'read': [[flag, 4]]})
         for name, enabled, request in [('control', 0, '0010'), ('trial', 1, '0010'), ('live', 1, '0000')]:
             spec.extend(calls(name, neutral, [[flag, f'{enabled:02x}000000'], ['B+0x40e', request]]))
+    if 'film_shoulder_active' in sym:
+        # A one-record bank and an effective COLOR 1. The marker is absent.
+        selection = f'P+{sym["LIDX"]}'
+        bank = f'P+{sym["LPTR"]}'
+        film = [[selection, '01000000'], [bank, '=B+0x2800'], ['B+0x2800', '00' * 1632],
+                ['B+0x2800+1312', '46']]
+        if 'hilat_enabled' in sym:
+            film.append([flag, '00000000'])
+        film_cases = {
+            'film': [], 'own': [[selection, '00000000']], 'other-slot': [[selection, '00010000']],
+            'empty-film': [['B+0x2800+1312', '00']], 'no-bank': [[bank, '00000000']],
+            'film-live': [['B+0x40e', '3001']], 'film-secondary': [['B+0x40a', '0200']],
+            'film-mono': [['B+0x40a', '0c00'], ['B+0x400+1731', 'a0']],
+        }
+        for name, extra in film_cases.items():
+            spec.extend(calls(name, neutral, film + extra))
+        spec.extend(calls('film-with-rgb-curves', ENGINE_CASES['curves'], film))
     spec.append({'name': 'reset', 'pc': 'B', 'stop': ['B'], 'max': 1,
                  'mem': [['P+87', '00000000'], ['P+65', '00'], [live0, bytes(CV_SLOTS).hex()]]})
     crc_data = bytes((i * 151 + 7) & 255 for i in range(CRC_BYTES))
@@ -2369,10 +2386,25 @@ def run_engine(emu, build, out, card0):
     if isinstance(res, str):
         return ENGINE, [res]
     errors = []
-    if 'hilat_enabled' in sym:
+    if 'hilat_enabled' in sym or 'film_shoulder_active' in sym:
         sys.path.insert(0, str(REPO / 'research/rgbcurves'))
         from indexed_shoulder import compare
         stock, _, trial = compare((build / 'main.bin').read_bytes())
+    if 'film_shoulder_active' in sym:
+        for name in film_cases:
+            expected = u16s(res[name + ':stage']['mem'][0])
+            if name == 'film':
+                for start in range(0, len(expected), TABLE_ENTRIES):
+                    if expected[start:start + 256] != stock:
+                        errors.append('film: fixture failed to select the native still curve')
+                    expected[start:start + 256] = trial
+            if u16s(res[name]['mem'][0]) != expected:
+                errors.append(f'{name}: unexpected still film shoulder')
+        before = u16s(res['film-with-rgb-curves:stage']['mem'][0])
+        expected = look_model(trial + before[256:TABLE_ENTRIES], [0] * 3, [0] * 3, 0, ENGINE_CASES['curves'][2])
+        if u16s(res['film-with-rgb-curves']['mem'][0]) != expected:
+            errors.append('film: RGB recipe did not follow the early highlight shoulder')
+    if 'hilat_enabled' in sym:
         marked_card = d / 'marked.omsd'
         shutil.copyfile(card0, marked_card)
         marker = d / 'HILAT.TXT'
@@ -2436,8 +2468,11 @@ def run_video(emu, build, out, card0):
     look = ENGINE_CASES[VIDEO_CASE]
     # the mode block in the free gap between context C (B+0x200, 0x100 B) and request R (B+0x400)
     mode = lambda code: [[f'{sym["rc_in"]:#x}', '=B+0x300'], ['B+0x300', '00' * 32], ['B+0x300+24', f'{code:02x}']]
+    # Leave a film selected when switching to video: its early shoulder and RGB
+    # recipe are both confined to the still development.
+    selected = [[f'P+{sym["LIDX"]}', '01000000']] if 'film_shoulder_active' in sym else []
     res = run_ncall(emu, build, d, card0, 's1 ncall',
-                    calls('photo', look, mode(PHOTO_MODE)) + calls('video', look, mode(VIDEO_MODE)))
+                    calls('photo', look, mode(PHOTO_MODE) + selected) + calls('video', look, mode(VIDEO_MODE) + selected))
     if isinstance(res, str):
         return VIDEO, [res]
     errors = []

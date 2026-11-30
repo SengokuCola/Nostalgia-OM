@@ -1,6 +1,6 @@
 {
-  "base": "0819080133f6ca7edd455dfdfa209bd9eed291cc",
-  "patch_sha256": "8314e4484f354631fbb633cc495a4081c43edc5384f66df0ff657a70dd966179",
+  "base": "9d0c5c682f0d4d918551f17aa957f4c6a2c5f52b",
+  "patch_sha256": "05ec5e6b8344f8c383fe5db7734f86448d810e4cacbf24326f5c84a6d9f46bd9",
   "files": {
     "emu/checks/check_camera_layout.mjs": {
       "before": null,
@@ -15,20 +15,20 @@
       "after": "ce2cb613e716dd0693564568e30346efad76727092ed9f4e1879805fb5bd1fec"
     },
     "emu/src/dev/vsccompose.mjs": {
-      "before": "d669d4ae3ac2a4fe476a1a79884b7e3df35b58d61c00e588152455c0799f9b9d",
-      "after": "2c597c8734d00104ec0183ccb2dd6cbc498a3dd3c4e55d0690d51076e80b0917"
+      "before": "b6ed996f1091f5d9b71cb65d033494992cf09962f09535b64f8bbb612a1c017a",
+      "after": "7fc7e5b022ab00bd52bcb293caed60df7539511ed488bde7bb0e7f064fcf8430"
     },
     "emu/src/lab/display.mjs": {
-      "before": "931e1505a12adc247f41b93e5e8f47405cb7ae2d58d8d95d192bae0deb878ef2",
-      "after": "a0cd0e6b88493b6d7d0c779a71e980e620da326ef44e4a17de9d0cdb91a98af9"
+      "before": "1f379930da7f478d2f861e1d98974935b1d6b66e7d7b1608a3056843877245f0",
+      "after": "daf5177ba1fe765a9c7bfa88426a43335d979a63f961880e996b82ab350b0cc4"
     },
     "emu/src/lab/play.mjs": {
-      "before": "0c9f5b128b2b6141203368fe27bece1bbf7ed8b3d4ac3fa0f808f76e3aaadf74",
-      "after": "2f005840c960681dcc2669385d5781de721984e534430af8b39d98a38a0e0218"
+      "before": "13a317dd9b3dfc3f6f2d78860cc9e10d8926c868513165e404c5a36d77f02af4",
+      "after": "b1019cbf6b63d64df4239ae26d80d2dbe56178c6c567de547d2aae424f4d650f"
     },
     "emu/src/lab/menu.mjs": {
-      "before": "3e563828ba9e6eb8b6d5ba7cbe68a324ee2ae63c64c6c323a0190799f3ab0029",
-      "after": "cf90827f42dbe62f2411a86cae30f2787a6501b0bddd122e8164b65ffa12489b"
+      "before": "a723b32cbf03776cfaaf7bf4c0a6e4a8eaade4bc312abd34f73080858030f2bd",
+      "after": "d4f5104dc5d2bccd501fcd8cc76d410a33c2c3cf69ac2b985206ab454f86f266"
     }
   }
 }
