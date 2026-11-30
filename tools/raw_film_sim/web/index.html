@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAW 物理胶片暗房体验站</title>
+  <style>
+    :root {
+      --bg: #0f1012;
+      --panel: #16181c;
+      --card: #1e2127;
+      --border: #2c303a;
+      --text: #eceef2;
+      --muted: #8f96a3;
+      --accent: #e5a93c;
+      --accent-dim: rgba(229, 169, 60, 0.16);
+      --green: #4ade80;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      overflow: hidden;
+    }
+    /* Sidebar */
+    .sidebar {
+      width: 330px;
+      min-width: 330px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 18px 16px;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+    .brand .badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    /* Upload dropzone */
+    .dropzone {
+      border: 1.5px dashed #3e4452;
+      border-radius: 10px;
+      padding: 16px 12px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.18s;
+      background: var(--card);
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(229, 169, 60, 0.08);
+    }
+    .dropzone .title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .dropzone .sub { font-size: 11px; color: var(--muted); line-height: 1.4; }
+    .file-meta {
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--green);
+      font-family: ui-monospace, monospace;
+      word-break: break-all;
+    }
+    /* Section blocks */
+    .sec {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sec-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--card);
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .seg button.active {
+      background: var(--accent);
+      color: #121316;
+    }
+    .method-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .method-card {
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      cursor: pointer;
+      transition: all 0.15s;
+      text-align: left;
+      color: var(--text);
+    }
+    .method-card:hover { border-color: #525969; }
+    .method-card.active {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+    .method-card .m-name { font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; }
+    .method-card .m-desc { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.08);
+      color: var(--text);
+    }
+    .tag.star { background: rgba(74, 222, 128, 0.18); color: var(--green); }
+    select, input[type="range"] { width: 100%; }
+    select {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 12px;
+      outline: none;
+    }
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+    .ctrl-row label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+    .ctrl-row input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+    .ev-val { font-family: ui-monospace, monospace; color: var(--accent); font-weight: 600; }
+    input[type="range"] { accent-color: var(--accent); cursor: pointer; }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .btn {
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #121316;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text);
+    }
+    .btn-secondary:hover { border-color: #525969; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Main Canvas Stage */
+    .stage {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #181a1f 0%, #0d0e10 100%);
+    }
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      max-width: 420px;
+      line-height: 1.7;
+    }
+    .empty-state h2 { color: var(--text); font-size: 18px; margin-bottom: 8px; }
+    .empty-state p { font-size: 13px; }
+
+    /* Single Split Slider View */
+    .split-wrap {
+      position: relative;
+      max-width: 100%;
+      max-height: 100%;
+      display: none;
+      user-select: none;
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+    }
+    .split-wrap img {
+      display: block;
+      max-width: calc(100vw - 380px);
+      max-height: calc(100vh - 80px);
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .split-overlay {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      clip-path: inset(0 50% 0 0);
+    }
+    .split-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.9);
+      box-shadow: 0 0 8px rgba(0, 0, 0, 0.8);
+      cursor: ew-resize;
+      z-index: 10;
+    }
+    .split-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: rgba(18, 19, 22, 0.85);
+      border: 2px solid #fff;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+    .corner-tag {
+      position: absolute;
+      top: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(15, 16, 18, 0.78);
+      backdrop-filter: blur(6px);
+      z-index: 8;
+      pointer-events: none;
+    }
+    .corner-left { left: 12px; color: #d1d5db; }
+    .corner-right { right: 12px; color: var(--accent); }
+
+    /* 2x2 Compare All Grid */
+    .grid-wrap {
+      display: none;
+      width: 100%;
+      height: 100%;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 10px;
+    }
+    .grid-cell {
+      position: relative;
+      background: #121316;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .grid-cell:hover { border-color: var(--accent); }
+    .grid-cell img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    .grid-label {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      padding: 3px 9px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(15, 16, 18, 0.82);
+      color: var(--text);
+    }
+    .grid-label.star { color: var(--green); border: 1px solid rgba(74, 222, 128, 0.35); }
+
+    /* Status & Loading Overlay */
+    .status-pill {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(20, 22, 27, 0.9);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      backdrop-filter: blur(8px);
+      z-index: 20;
+      display: none;
+      gap: 10px;
+      align-items: center;
+    }
+    .status-pill strong { color: var(--text); }
+    .spinner {
+      position: absolute;
+      inset: 0;
+      background: rgba(12, 13, 15, 0.65);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 30;
+      font-size: 13px;
+    }
+    .ring {
+      width: 34px;
+      height: 34px;
+      border: 3px solid rgba(229, 169, 60, 0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>RAW 胶片暗房</h1>
+      <span class="badge">3 阶段物理 · 一次成像</span>
+    </div>
+
+    <div id="dropzone" class="dropzone">
+      <div class="title">点击或拖拽照片到这里</div>
+      <div class="sub">支持 ORF / ARW / DNG / CR3 / NEF / JPG / PNG</div>
+      <div id="fileMeta" class="file-meta"></div>
+      <input id="fileInput" type="file" accept=".orf,.arw,.dng,.cr2,.cr3,.nef,.raf,.rw2,.jpg,.jpeg,.png" hidden />
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">视图模式</div>
+      <div class="seg" id="viewModeSeg">
+        <button data-mode="single" class="active">单图分界线对比</button>
+        <button data-mode="compare_all">2×2 全方案同屏</button>
+      </div>
+    </div>
+
+    <div class="sec" id="methodSec">
+      <div class="sec-title">选择胶片引擎</div>
+      <div class="method-list" id="methodList">
+        <button class="method-card active" data-method="datasheet">
+          <div class="m-name"><span>3 阶段物理引擎 · 官方 Datasheet</span><span class="tag star">主力</span></div>
+          <div class="m-desc">曝光(猜色+MTF+光晕) → 显影(H&amp;D+DIR+邻接+颗粒) → 印相</div>
+        </button>
+        <button class="method-card" data-method="instant">
+          <div class="m-name"><span>一次成像 / 拍立得 (独立方案)</span><span class="tag">Instax</span></div>
+          <div class="m-desc">37 波段无色罩宽染料扩散，奶油粉彩与轻雾暗部</div>
+        </button>
+        <button class="method-card" data-method="rgb">
+          <div class="m-name"><span>RGB 物理管线 v2 (轻量对照)</span><span class="tag">4款胶卷</span></div>
+          <div class="m-desc">跳过光谱猜色，直接 RGB 矩阵 + 曲线（Gold/Portra/800T/Velvia）</div>
+        </button>
+      </div>
+    </div>
+
+    <!-- Contextual sub-options -->
+    <div class="sec" id="stockSec" style="display:none;">
+      <div class="sec-title">RGB 物理胶卷型号</div>
+      <select id="stockSelect">
+        <option value="gold_200">Kodak Gold 200（暖金怀旧）</option>
+        <option value="portra_400">Kodak Portra 400（柔润人像）</option>
+        <option value="cinestill_800t">CineStill 800T（夜景红光晕）</option>
+        <option value="velvia_50">Fujichrome Velvia 50（高饱和反转片）</option>
+      </select>
+    </div>
+
+    <div class="sec" id="paperSec">
+      <div class="sec-title">色彩计算后端</div>
+      <div class="seg" id="computeModeSeg">
+        <button data-compute="full" class="active">精算 81 波段</button>
+        <button data-compute="lut_fast">极速 3D LUT (0.3s)</button>
+      </div>
+
+      <div class="sec-title" style="margin-top:6px;">官方胶卷 + 相纸 Datasheet</div>
+      <select id="comboSelect">
+        <option value="ektar_ultra" selected>Kodak Ektar 100 + Ultra Endura（超鲜艳风光 ★）</option>
+        <option value="gold_ultra">Kodak Gold 200 + Ultra Endura（浓郁暖金）</option>
+        <option value="gold_portra">Kodak Gold 200 + Portra Endura（柔和日常）</option>
+        <option value="portra400_portra">Kodak Portra 400 + Portra Endura（柔润人像）</option>
+        <option value="vision3_500t_2383">Kodak Vision3 500T + 2383（好莱坞电影卷+红光晕）</option>
+        <option value="fuji_c200_ca">Fujifilm C200 + Crystal Archive（日系富士）</option>
+      </select>
+
+      <div class="sec-title" style="margin-top:6px;">阶段一 · 频谱猜色方案</div>
+      <select id="inversionSelect">
+        <option value="layer_sep" selected>物理层分离 (Smits 81段等价极速)</option>
+        <option value="hanatos">Hanatos 精密表 (14³ Sigmoid 多项式)</option>
+        <option value="usgs">USGS 自然光谱库 (自然材质先验)</option>
+      </select>
+    </div>
+
+    <div class="sec" id="semanticSec" style="display:none;">
+      <div class="ctrl-row">
+        <label><input id="chkSemantic" type="checkbox" /> <span>一次成像 · 植物/紫花光谱补光</span></label>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">阶段一 &amp; 二 · 暗房物理控制</div>
+      <div class="ctrl-row">
+        <span>色彩浓度 (DIR 层间抑制)</span>
+        <span id="dirVal" class="ev-val">1.00×</span>
+      </div>
+      <input id="dirSlider" type="range" min="0.0" max="3.0" step="0.1" value="1.0" />
+
+      <div class="ctrl-row" style="margin-top:4px;">
+        <span>曝光补偿 (EV)</span>
+        <span id="evVal" class="ev-val">0.0 EV</span>
+      </div>
+      <input id="evSlider" type="range" min="-2.0" max="2.0" step="0.1" value="0.0" />
+
+      <div class="ctrl-row"><label><input id="chkAutoExp" type="checkbox" checked /> <span>冲扫机自动测光</span></label></div>
+      <div class="ctrl-row"><label><input id="chkMtf" type="checkbox" checked /> <span>阶段一 · 乳剂光学散射 (MTF)</span></label></div>
+      <div class="ctrl-row"><label><input id="chkHalation" type="checkbox" checked /> <span>阶段一 · 物理光晕 (Halation)</span></label></div>
+      <div class="ctrl-row" id="adjRow"><label><input id="chkAdj" type="checkbox" checked /> <span id="adjLabel">阶段二 · 显影邻接效应 (Eberhard)</span></label></div>
+      <div class="ctrl-row"><label><input id="chkGrain" type="checkbox" checked /> <span>阶段二 · 物理染色颗粒 (Grain)</span></label></div>
+
+      <div class="ctrl-row" style="margin-top:4px;">
+        <span style="color:var(--muted);">上传解码长边</span>
+        <select id="resSelect" style="width:130px;">
+          <option value="1200" selected>1200px (快速)</option>
+          <option value="1800">1800px (高清)</option>
+          <option value="0">原图全尺寸</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btnRender" class="btn btn-primary" disabled>立即显影</button>
+      <button id="btnDownload" class="btn btn-secondary" disabled>下载成片</button>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div id="emptyState" class="empty-state">
+      <h2>上传你的相机 RAW 或照片</h2>
+      <p>左侧拖入任意 <code>.ORF / .ARW / .DNG / .JPG</code> 文件，实时体验 <strong>3 阶段物理胶片引擎</strong>（支持 <strong>物理层分离 / Hanatos / USGS</strong> 三种频谱猜色 + <strong>FFT 全反射光晕</strong>）与独立的 <strong>一次成像 / 拍立得</strong> 方案。</p>
+    </div>
+
+    <!-- Single Split View -->
+    <div id="splitWrap" class="split-wrap">
+      <img id="imgAfter" alt="Film Result" />
+      <div id="splitOverlay" class="split-overlay">
+        <img id="imgBefore" alt="Digital Reference" />
+      </div>
+      <div id="splitLine" class="split-line"><div class="split-handle">⇄</div></div>
+      <div class="corner-tag corner-left">相机直出 JPG</div>
+      <div id="rightTag" class="corner-tag corner-right">3 阶段物理引擎</div>
+    </div>
+
+    <!-- 2x2 Compare All View -->
+    <div id="gridWrap" class="grid-wrap">
+      <div class="grid-cell" data-jump="ref"><img id="gRef" /><span class="grid-label">相机直出 JPG</span></div>
+      <div class="grid-cell" data-jump="rgb"><img id="gRgb" /><span class="grid-label">RGB 物理 v2</span></div>
+      <div class="grid-cell" data-jump="instant"><img id="gInstant" /><span class="grid-label">一次成像 / 拍立得</span></div>
+      <div class="grid-cell" data-jump="datasheet"><img id="gDs" /><span class="grid-label star">3 阶段 81 波段 Datasheet ★</span></div>
+    </div>
+
+    <div id="statusPill" class="status-pill"></div>
+
+    <div id="spinner" class="spinner">
+      <div class="ring"></div>
+      <div id="spinnerText">正在解码 RAW...</div>
+    </div>
+  </main>
+
+  <script>
+    const state = {
+      imageId: null,
+      filename: '',
+      mode: 'single',
+      method: 'datasheet',
+      computeMode: 'full',
+      lastSingleUrl: null,
+      splitPct: 50,
+    };
+
+    const $ = id => document.getElementById(id);
+    const dropzone = $('dropzone');
+    const fileInput = $('fileInput');
+    const fileMeta = $('fileMeta');
+    const emptyState = $('emptyState');
+    const splitWrap = $('splitWrap');
+    const gridWrap = $('gridWrap');
+    const imgBefore = $('imgBefore');
+    const imgAfter = $('imgAfter');
+    const splitOverlay = $('splitOverlay');
+    const splitLine = $('splitLine');
+    const rightTag = $('rightTag');
+    const statusPill = $('statusPill');
+    const spinner = $('spinner');
+    const spinnerText = $('spinnerText');
+    const btnRender = $('btnRender');
+    const btnDownload = $('btnDownload');
+
+    const methodLabels = {
+      datasheet: '3 阶段物理引擎 · 官方 Datasheet',
+      datasheet_fast: '官方 Datasheet · 极速三明治 LUT',
+      instant: '一次成像 / 拍立得 (独立方案)',
+      rgb: 'RGB 物理 v2',
+    };
+
+    function showLoading(msg) {
+      spinnerText.textContent = msg;
+      spinner.style.display = 'flex';
+    }
+    function hideLoading() {
+      spinner.style.display = 'none';
+    }
+
+    function updateSubPanels() {
+      const isSingle = state.mode === 'single';
+      const isLutFast = state.computeMode === 'lut_fast';
+      $('methodSec').style.display = isSingle ? 'flex' : 'none';
+      $('stockSec').style.display = (isSingle && state.method === 'rgb') || !isSingle ? 'flex' : 'none';
+      $('paperSec').style.display = (!isSingle || state.method === 'datasheet') ? 'flex' : 'none';
+      $('semanticSec').style.display = (isSingle && state.method === 'instant') ? 'flex' : 'none';
+      $('adjRow').style.opacity = isLutFast ? '0.45' : '1';
+      $('adjLabel').textContent = isLutFast
+        ? '阶段二 · 显影邻接效应 (仅精算生效)'
+        : '阶段二 · 显影邻接效应 (Eberhard)';
+    }
+
+    function setSplit(pct) {
+      state.splitPct = Math.max(0, Math.min(100, pct));
+      splitOverlay.style.clipPath = `inset(0 ${100 - state.splitPct}% 0 0)`;
+      splitLine.style.left = `${state.splitPct}%`;
+    }
+
+    // Dragging split slider
+    let dragging = false;
+    function updateSplitFromClientX(clientX) {
+      const rect = splitWrap.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      setSplit(((clientX - rect.left) / rect.width) * 100);
+    }
+    splitWrap.addEventListener('pointerdown', e => {
+      dragging = true;
+      splitWrap.setPointerCapture(e.pointerId);
+      updateSplitFromClientX(e.clientX);
+    });
+    splitWrap.addEventListener('pointermove', e => {
+      if (dragging) updateSplitFromClientX(e.clientX);
+    });
+    splitWrap.addEventListener('pointerup', () => { dragging = false; });
+
+    // Upload handling
+    async function handleFile(file) {
+      if (!file) return;
+      showLoading(`正在解码 ${file.name} ...`);
+      try {
+        const maxEdge = $('resSelect').value;
+        const url = `/api/upload?filename=${encodeURIComponent(file.name)}&max_edge=${maxEdge}`;
+        const buf = await file.arrayBuffer();
+        const resp = await fetch(url, { method: 'POST', body: buf });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || '上传失败');
+
+        state.imageId = data.image_id;
+        state.filename = data.filename;
+        fileMeta.textContent = `${data.filename} · ${data.width}×${data.height} (${data.decode_ms}ms)`;
+        btnRender.disabled = false;
+        await renderNow();
+      } catch (err) {
+        alert(err.message);
+        hideLoading();
+      }
+    }
+
+    async function renderNow() {
+      if (!state.imageId) return;
+      const msg = state.mode === 'compare_all'
+        ? '正在同时显影 RGB 物理 / 一次成像 / 3 阶段 Datasheet ...'
+        : `正在显影 ${methodLabels[state.method]} ...`;
+      showLoading(msg);
+
+      try {
+        const payload = {
+          image_id: state.imageId,
+          mode: state.mode,
+          method: state.method,
+          compute_mode: state.computeMode,
+          stock: $('stockSelect').value,
+          combo: $('comboSelect').value,
+          inversion: $('inversionSelect').value,
+          dir_scale: parseFloat($('dirSlider').value),
+          ev: parseFloat($('evSlider').value),
+          auto_exposure: $('chkAutoExp').checked,
+          halation: $('chkHalation').checked,
+          grain: $('chkGrain').checked,
+          mtf: $('chkMtf').checked,
+          adjacency: $('chkAdj').checked,
+          semantic: $('chkSemantic').checked,
+        };
+        const resp = await fetch('/api/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || '渲染失败');
+
+        emptyState.style.display = 'none';
+        if (data.mode === 'compare_all') {
+          splitWrap.style.display = 'none';
+          gridWrap.style.display = 'grid';
+          $('gRef').src = data.images.ref;
+          $('gRgb').src = data.images.rgb;
+          $('gInstant').src = data.images.instant;
+          $('gDs').src = data.images.datasheet;
+          state.lastSingleUrl = data.images.datasheet;
+          statusPill.innerHTML = `<strong>2×2 全方案对比</strong> · 总耗时 ${data.elapsed_ms} ms · 点击任意格可切回大图`;
+        } else {
+          gridWrap.style.display = 'none';
+          splitWrap.style.display = 'block';
+          imgBefore.src = data.ref_url;
+          imgAfter.src = data.url;
+          rightTag.textContent = methodLabels[state.method];
+          state.lastSingleUrl = data.url;
+          setSplit(state.splitPct);
+          statusPill.innerHTML = `<strong>${methodLabels[state.method]}</strong> · 显影耗时 ${data.elapsed_ms} ms · 左右拖动对比`;
+        }
+        statusPill.style.display = 'flex';
+        btnDownload.disabled = false;
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    // Event wiring
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+    dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    document.querySelectorAll('#viewModeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#viewModeSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.mode = btn.dataset.mode;
+        updateSubPanels();
+        if (state.imageId) renderNow();
+      });
+    });
+
+    document.querySelectorAll('#computeModeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#computeModeSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.computeMode = btn.dataset.compute;
+        updateSubPanels();
+        if (state.imageId) renderNow();
+      });
+    });
+
+    document.querySelectorAll('#methodList .method-card').forEach(card => {
+      card.addEventListener('click', () => {
+        document.querySelectorAll('#methodList .method-card').forEach(c => c.classList.remove('active'));
+        card.classList.add('active');
+        state.method = card.dataset.method;
+        updateSubPanels();
+        if (state.imageId) renderNow();
+      });
+    });
+
+    // Click any 2x2 tile to jump into single split view of that method
+    document.querySelectorAll('.grid-cell').forEach(cell => {
+      cell.addEventListener('click', () => {
+        const j = cell.dataset.jump;
+        if (j === 'ref') return;
+        state.mode = 'single';
+        state.method = j;
+        document.querySelectorAll('#viewModeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === 'single'));
+        document.querySelectorAll('#methodList .method-card').forEach(c => c.classList.toggle('active', c.dataset.method === state.method));
+        updateSubPanels();
+        renderNow();
+      });
+    });
+
+    $('dirSlider').addEventListener('input', e => {
+      $('dirVal').textContent = `${parseFloat(e.target.value).toFixed(2)}×`;
+    });
+    $('evSlider').addEventListener('input', e => {
+      const v = parseFloat(e.target.value);
+      $('evVal').textContent = `${v >= 0 ? '+' : ''}${v.toFixed(1)} EV`;
+    });
+
+    ['stockSelect', 'comboSelect', 'inversionSelect', 'chkAutoExp', 'chkHalation', 'chkGrain', 'chkMtf', 'chkAdj', 'chkSemantic'].forEach(id => {
+      $(id).addEventListener('change', () => { if (state.imageId) renderNow(); });
+    });
+    $('dirSlider').addEventListener('change', () => { if (state.imageId) renderNow(); });
+    $('evSlider').addEventListener('change', () => { if (state.imageId) renderNow(); });
+    btnRender.addEventListener('click', renderNow);
+
+    btnDownload.addEventListener('click', () => {
+      if (!state.lastSingleUrl) return;
+      const baseName = state.filename.replace(/\.[^.]+$/, '') || 'film';
+      const dlName = `${baseName}_${state.method}.jpg`;
+      const a = document.createElement('a');
+      a.href = `${state.lastSingleUrl}?download=${encodeURIComponent(dlName)}`;
+      a.download = dlName;
+      a.click();
+    });
+
+    updateSubPanels();
+  </script>
+</body>
+</html>

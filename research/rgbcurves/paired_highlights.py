@@ -12,8 +12,19 @@ from scipy.ndimage import distance_transform_cdt, maximum_filter
 from scipy.stats import spearmanr
 
 
-def inspect(path):
-    with Image.open(path.with_suffix(".JPG")) as image:
+def paired_jpeg(path):
+    usual = path.with_suffix(".JPG")
+    if usual.is_file():
+        return usual
+    matches = [p for p in path.parent.iterdir()
+               if p.stem.casefold() == path.stem.casefold() and p.suffix.lower() in (".jpeg", ".jpg")]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one camera JPEG alongside {path.name}.")
+    return matches[0]
+
+
+def inspect(path, jpeg_path=None):
+    with Image.open(jpeg_path if jpeg_path is not None else paired_jpeg(path)) as image:
         ex = image.getexif()
         if str(ex.get(272)).strip() != "OM-3" or not str(ex.get(305)).startswith("Version"):
             return
