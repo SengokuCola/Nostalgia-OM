@@ -879,8 +879,8 @@ static void s2s_patch_dng_crop_hdr(uint8_t *hdr4k, uint16_t cx0, uint16_t cy0,
         }
         wp += 12;
     }
-    /* Link IFD0 next_ifd -> 0x300 (where MN10300 writes IFD1 preview JPEG!) */
-    wp[0] = 0x00; wp[1] = 0x03; wp[2] = 0x00; wp[3] = 0x00;
+    /* No duplicate IFD1 embed for full-res A53 JPEG -> next_ifd = 0 (clean standalone P*.JPG!) */
+    wp[0] = 0x00; wp[1] = 0x00; wp[2] = 0x00; wp[3] = 0x00;
     /* Point TIFF header IFD0 offset (bytes 4..7) -> 0x400 */
     hdr4k[4] = 0x00; hdr4k[5] = 0x04; hdr4k[6] = 0x00; hdr4k[7] = 0x00;
 }

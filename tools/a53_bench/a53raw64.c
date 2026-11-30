@@ -64,6 +64,13 @@ _Static_assert(sizeof(struct a53_stock_pack) == A53_PACK_LEN, "a53_stock_pack mu
 
 static struct a53_stock_pack g_pack __attribute__((aligned(64)));
 static int g_pack_from_card = 0;
+static uint16_t g_ori = 1u; /* Live camera EXIF Orientation (1/3/6/8, unified with Shift Mode!) */
+static uint32_t g_exp_n = 0, g_exp_d = 0;
+static uint32_t g_fn_n  = 0, g_fn_d  = 0;
+static uint32_t g_fl_n  = 0, g_fl_d  = 0;
+static uint16_t g_iso   = 0;
+static char     g_dt[20]   = "2026:11:30 12:00:00";
+static char     g_lens[32] = "";
 
 static uint32_t a53_crc32(const uint8_t *buf, size_t len) {
     uint32_t crc = 0xffffffffu;
@@ -88,14 +95,14 @@ static void init_default_stock_pack(void) {
     const char *nm = LL_STOCK_NAME;
     for (int i = 0; i < 15 && nm[i]; i++) g_pack.stock_name[i] = nm[i];
     g_pack.exposure_gain = 1.0f;
-    g_pack.dir_scale = g_pack.dir_scale;
-    g_pack.grain_amt = g_pack.grain_amt;
+    g_pack.dir_scale = LL_DIR_SCALE;
+    g_pack.grain_amt = LL_GRAIN_AMT;
     g_pack.hal_str = LL_HAL_STR;
     g_pack.hal_thev = LL_HAL_THEV;
     g_pack.hal_rad = LL_HAL_RAD;
     g_pack.hal_tint[0] = LL_HAL_TR; g_pack.hal_tint[1] = LL_HAL_TG; g_pack.hal_tint[2] = LL_HAL_TB;
-    for (int i = 0; i < 3; i++) g_pack.neg_mid_dens[i] = g_pack.neg_mid_dens[i];
-    for (int i = 0; i < 9; i++) g_pack.layer_mat[i] = g_pack.layer_mat[i];
+    for (int i = 0; i < 3; i++) g_pack.neg_mid_dens[i] = LL_NEG_MID_DENS[i];
+    for (int i = 0; i < 9; i++) g_pack.layer_mat[i] = LL_LAYER_MAT[i];
     g_pack.stage3_max_d = 3.2f;
     memcpy(g_pack.neg_lx, LL_NEG_LX, sizeof(LL_NEG_LX));
     memcpy(g_pack.neg_dc, LL_NEG_DC, sizeof(LL_NEG_DC));
@@ -602,10 +609,37 @@ static float interp_hd_curve(const float *xs, const float *ys, int m, float logE
     return ys[lo * 3 + ch] + t * (ys[hi * 3 + ch] - ys[lo * 3 + ch]);
 }
 
+/* Exact IEC 61966-2-1 standard sRGB LUT in Q15 (0..32768) for c = i/256 */
+static const uint16_t srgb_q15_lut[257] = {
+        0, 1628, 2776, 3619, 4309, 4904, 5434, 5914, 6355, 6766, 7150, 7513, 7857, 8184, 8497, 8798,
+     9087, 9365, 9634, 9895,10148,10393,10632,10864,11091,11312,11528,11739,11946,12149,12347,12542,
+    12733,12920,13105,13286,13464,13639,13812,13982,14149,14314,14477,14637,14795,14951,15105,15258,
+    15408,15556,15703,15848,15992,16133,16274,16412,16550,16685,16820,16953,17085,17215,17345,17473,
+    17600,17725,17850,17974,18096,18217,18338,18457,18576,18693,18810,18925,19040,19154,19267,19379,
+    19490,19601,19710,19819,19927,20035,20141,20247,20353,20457,20561,20664,20767,20869,20970,21071,
+    21171,21270,21369,21467,21565,21662,21758,21854,21950,22045,22139,22233,22326,22419,22511,22603,
+    22695,22785,22876,22966,23055,23144,23233,23321,23409,23496,23583,23670,23756,23842,23927,24012,
+    24096,24180,24264,24347,24430,24513,24595,24677,24759,24840,24921,25001,25081,25161,25241,25320,
+    25399,25477,25556,25634,25711,25789,25866,25942,26019,26095,26171,26246,26321,26396,26471,26545,
+    26620,26693,26767,26840,26914,26986,27059,27131,27203,27275,27347,27418,27489,27560,27631,27701,
+    27771,27841,27911,27980,28049,28118,28187,28256,28324,28392,28460,28528,28595,28662,28729,28796,
+    28863,28929,28996,29062,29127,29193,29259,29324,29389,29454,29519,29583,29647,29711,29775,29839,
+    29903,29966,30030,30093,30155,30218,30281,30343,30405,30467,30529,30591,30653,30714,30775,30836,
+    30897,30958,31018,31079,31139,31199,31259,31319,31379,31438,31498,31557,31616,31675,31734,31792,
+    31851,31909,31967,32025,32083,32141,32199,32256,32314,32371,32428,32485,32542,32599,32655,32712,
+    32768
+};
+
 static inline float linear_to_srgb_ll(float c) {
     if (c <= 0.0f) return 0.0f;
     if (c >= 1.0f) return 1.0f;
-    return (c <= 0.0031308f) ? (12.92f * c) : (1.055f * ll_powf(c, 1.0f / 2.4f) - 0.055f);
+    if (c <= 0.0031308f) return 12.92f * c;
+    float f = c * 256.0f;
+    int idx = (int)f;
+    if (idx > 255) idx = 255;
+    float frac = f - (float)idx;
+    float q15 = (float)srgb_q15_lut[idx] + frac * (float)(srgb_q15_lut[idx + 1] - srgb_q15_lut[idx]);
+    return q15 * (1.0f / 32768.0f);
 }
 
 static HOT_O3 void print_density_pixel_81(float d0, float d1, float d2, uint16_t out[4]) {
@@ -3355,11 +3389,16 @@ static inline void put_ifd(uint8_t *p, uint16_t tag, uint16_t typ, uint32_t cnt,
 
 /* Build 100% Olympus DCF 2.0 APP1 Exif (IFD0 + ExifIFD + IFD1 160x120 JPEG thumbnail)! */
 static size_t write_exif_app1(uint8_t *out, int w, int h, const uint8_t *th, size_t th_len) {
-    static const char s_desc[20] = "FILM Kodak Gold 200";
+    char s_desc[20];
     static const char s_make[21] = "OM Digital Solutions";
     static const char s_mod[5]   = "OM-3";
-    static const char s_sw[16]   = "OM3 A53 Gold200";
-    static const char s_dt[20]   = "2026:11:29 00:30:00";
+    char s_sw[16];
+    memset(s_desc, 0, sizeof(s_desc));
+    memset(s_sw, 0, sizeof(s_sw));
+    memcpy(s_desc, "FILM ", 5);
+    memcpy(s_sw, "OM3 ", 4);
+    for (int i = 0; i < 14 && g_pack.stock_name[i]; i++) s_desc[5 + i] = g_pack.stock_name[i];
+    for (int i = 0; i < 11 && g_pack.stock_name[i]; i++) s_sw[4 + i] = g_pack.stock_name[i];
 
     uint8_t *t = out + 10; /* TIFF header starts after FF E1 <len:2> "Exif\0\0" */
     /* TIFF header: II, 0x002A, IFD0 @ 8 */
@@ -3380,8 +3419,12 @@ static size_t write_exif_app1(uint8_t *out, int w, int h, const uint8_t *th, siz
     const uint32_t off_sw   = 210;
     const uint32_t off_dt   = 226;
     const uint32_t off_exif = 246;
-    const uint32_t off_ifd1 = 300;
-    const uint32_t off_th   = 378;
+    const uint32_t off_exp  = 372;
+    const uint32_t off_fn   = 380;
+    const uint32_t off_fl   = 388;
+    const uint32_t off_lens = 396;
+    const uint32_t off_ifd1 = 428;
+    const uint32_t off_th   = 506;
 
     memset(t + 8, 0, off_th - 8);
     /* IFD0 (11 entries, ascending tags) */
@@ -3390,7 +3433,7 @@ static size_t write_exif_app1(uint8_t *out, int w, int h, const uint8_t *th, siz
     put_ifd(e, 0x010e, 2, 20, off_desc); e += 12;
     put_ifd(e, 0x010f, 2, 21, off_make); e += 12;
     put_ifd(e, 0x0110, 2,  5, off_mod);  e += 12;
-    put_ifd(e, 0x0112, 3,  1, 1);        e += 12; /* Orientation = 1 */
+    put_ifd(e, 0x0112, 3,  1, (uint32_t)g_ori); e += 12; /* Live EXIF Orientation (1/3/6/8) */
     put_ifd(e, 0x011a, 5,  1, off_xres); e += 12;
     put_ifd(e, 0x011b, 5,  1, off_yres); e += 12;
     put_ifd(e, 0x0128, 3,  1, 2);        e += 12; /* inches */
@@ -3407,16 +3450,27 @@ static size_t write_exif_app1(uint8_t *out, int w, int h, const uint8_t *th, siz
     put_le32(t + off_xres, 72); put_le32(t + off_xres + 4, 1);
     put_le32(t + off_yres, 72); put_le32(t + off_yres + 4, 1);
     memcpy(t + off_sw,   s_sw,   16);
-    memcpy(t + off_dt,   s_dt,   20);
+    memcpy(t + off_dt,   g_dt,   20);
 
-    /* ExifIFD (4 entries) */
-    put_le16(t + off_exif, 4);
+    /* ExifIFD (10 entries, ascending tags: Shutter, Aperture, ISO, DateTimeOriginal, FocalLength, LensModel!) */
+    put_le16(t + off_exif, 10);
     e = t + off_exif + 2;
-    put_ifd(e, 0x9000, 7, 4, 0x32333230u); e += 12; /* "0232" LE */
-    put_ifd(e, 0xa001, 3, 1, 1);           e += 12; /* sRGB */
-    put_ifd(e, 0xa002, 4, 1, (uint32_t)w); e += 12;
-    put_ifd(e, 0xa003, 4, 1, (uint32_t)h); e += 12;
+    put_ifd(e, 0x829a, 5,  1, off_exp);    e += 12; /* ExposureTime */
+    put_ifd(e, 0x829d, 5,  1, off_fn);     e += 12; /* FNumber */
+    put_ifd(e, 0x8827, 3,  1, (uint32_t)(g_iso ? g_iso : 200u)); e += 12; /* ISOSpeedRatings */
+    put_ifd(e, 0x9000, 7,  4, 0x32333230u); e += 12; /* "0232" LE */
+    put_ifd(e, 0x9003, 2, 20, off_dt);     e += 12; /* DateTimeOriginal */
+    put_ifd(e, 0x920a, 5,  1, off_fl);     e += 12; /* FocalLength */
+    put_ifd(e, 0xa001, 3,  1, 1);          e += 12; /* sRGB */
+    put_ifd(e, 0xa002, 4,  1, (uint32_t)w); e += 12;
+    put_ifd(e, 0xa003, 4,  1, (uint32_t)h); e += 12;
+    put_ifd(e, 0xa434, 2, 32, off_lens);   e += 12; /* LensModel */
     put_le32(e, 0);
+
+    put_le32(t + off_exp, g_exp_d ? g_exp_n : 1u);   put_le32(t + off_exp + 4, g_exp_d ? g_exp_d : 60u);
+    put_le32(t + off_fn,  g_fn_d  ? g_fn_n  : 28u);  put_le32(t + off_fn  + 4, g_fn_d  ? g_fn_d  : 10u);
+    put_le32(t + off_fl,  g_fl_d  ? g_fl_n  : 25u);  put_le32(t + off_fl  + 4, g_fl_d  ? g_fl_d  : 1u);
+    memcpy(t + off_lens, g_lens, 32);
 
     size_t tiff_len = off_ifd1;
     if (th && th_len > 0) {
@@ -4103,22 +4157,41 @@ static void run_worker(void *arg) {
             }
         }
 
-        /* Subsample 320x240 YC422 Kodak Gold 200 developed darkroom preview row (lock-free!) */
+        /* Anti-aliased 4x4 box-averaged 320x240 YC422 darkroom preview row (lock-free, 0 impact on 20MP JPG!) */
         int py = (y * PRV_H + OUT_H - 1) / OUT_H;
         if (py < PRV_H) {
             int psy = (py * OUT_H) / PRV_H;
             if (psy >= y && psy < y + STRIP_H) {
-                const uint8_t *yr  = ws->pY  + (psy - y) * OUT_W;
-                int pcy = (psy - y) >> 1;
-                const uint8_t *cbr = ws->pCb + pcy * HALF_W;
-                const uint8_t *crr = ws->pCr + pcy * HALF_W;
+                int r0 = psy - y;
+                int r_cnt = (r0 + 4 <= STRIP_H) ? 4 : (STRIP_H - r0);
+                int c0 = r0 >> 1;
+                int c_cnt = (c0 + 2 <= (STRIP_H >> 1)) ? 2 : ((STRIP_H >> 1) - c0);
                 uint32_t *dp = g_prv_yc422 + py * (PRV_W / 2);
                 for (int px = 0; px < PRV_W / 2; px++) {
                     int x0 = (px * 2 * OUT_W) / PRV_W;
                     int x1 = ((px * 2 + 1) * OUT_W) / PRV_W;
+                    if (x0 + 4 > OUT_W) x0 = OUT_W - 4;
+                    if (x1 + 4 > OUT_W) x1 = OUT_W - 4;
+                    uint32_t sy0 = 0, sy1 = 0;
+                    for (int dy = 0; dy < r_cnt; dy++) {
+                        const uint8_t *yr = ws->pY + (r0 + dy) * OUT_W;
+                        sy0 += (uint32_t)yr[x0] + yr[x0+1] + yr[x0+2] + yr[x0+3];
+                        sy1 += (uint32_t)yr[x1] + yr[x1+1] + yr[x1+2] + yr[x1+3];
+                    }
+                    uint32_t y0v = (sy0 + (uint32_t)(r_cnt * 2)) / (uint32_t)(r_cnt * 4);
+                    uint32_t y1v = (sy1 + (uint32_t)(r_cnt * 2)) / (uint32_t)(r_cnt * 4);
                     int cx = x0 >> 1;
-                    dp[px] = (uint32_t)yr[x0] | ((uint32_t)cbr[cx] << 8) |
-                             ((uint32_t)yr[x1] << 16) | ((uint32_t)crr[cx] << 24);
+                    if (cx + 4 > HALF_W) cx = HALF_W - 4;
+                    uint32_t scb = 0, scr = 0;
+                    for (int dy = 0; dy < c_cnt; dy++) {
+                        const uint8_t *cbr = ws->pCb + (c0 + dy) * HALF_W;
+                        const uint8_t *crr = ws->pCr + (c0 + dy) * HALF_W;
+                        scb += (uint32_t)cbr[cx] + cbr[cx+1] + cbr[cx+2] + cbr[cx+3];
+                        scr += (uint32_t)crr[cx] + crr[cx+1] + crr[cx+2] + crr[cx+3];
+                    }
+                    uint32_t cbv = (scb + (uint32_t)(c_cnt * 2)) / (uint32_t)(c_cnt * 4);
+                    uint32_t crv = (scr + (uint32_t)(c_cnt * 2)) / (uint32_t)(c_cnt * 4);
+                    dp[px] = y0v | (cbv << 8) | (y1v << 16) | (crv << 24);
                 }
             }
         }
@@ -4255,16 +4328,46 @@ int c_main(int argc, char **argv) {
                                 g_inv_rng[k] = 1.0f / (4095.0f - (float)blv[k]);
                             }
                         }
-                        /* Load active roll's P{jj}.PHF stock pack staged by MN at Pool-3 +0x02bb0000! */
+                        /* Load active roll's P{jj}.PHF stock pack staged by MN at Pool-3 +0x02bb0000!
+                         * Use uncached fd_sync (O_SYNC) so warm A53 L2 cache can NEVER return a stale
+                         * previous-roll P{jj}.PHF when Pool-3 reuses the exact same physical address! */
                         if (ddr_zero_copy_ok && u0[14] == A53_PACK_MAGIC) {
                             static struct a53_stock_pack card_pack __attribute__((aligned(64)));
-                            ddr_read_aligned(&card_pack, ddr_cached + A53_PACK_OFF, sizeof(card_pack));
+                            uint64_t pk_phys = phys_used + A53_PACK_OFF;
+                            uint64_t pk_base = pk_phys & ~0xfffULL, pk_off = pk_phys & 0xfffULL;
+                            size_t pk_mlen = (size_t)((sizeof(card_pack) + pk_off + 4095ULL) & ~4095ULL);
+                            void *mpk = sys_mmap(NULL, pk_mlen, PROT_READ, MAP_SHARED, fd_sync, (int64_t)pk_base);
+                            if (!((int64_t)mpk < 0 && (int64_t)mpk > -4096)) {
+                                ddr_read_aligned(&card_pack, (const uint8_t *)mpk + pk_off, sizeof(card_pack));
+                                sys_munmap(mpk, pk_mlen);
+                            } else {
+                                ddr_read_aligned(&card_pack, ddr_cached + A53_PACK_OFF, sizeof(card_pack));
+                            }
                             validate_and_accept_pack(&card_pack);
                             slot_idx = u0[15];
                         }
+                        uint32_t ori_v = u0[16] & 0xffffu;
+                        if (ori_v == 1u || ori_v == 3u || ori_v == 6u || ori_v == 8u) {
+                            g_ori = (uint16_t)ori_v;
+                        }
+                        if (u0[18] > 0 && u0[18] <= 1000000u) { g_exp_n = u0[17]; g_exp_d = u0[18]; }
+                        if (u0[20] > 0 && u0[20] <= 10000u)   { g_fn_n  = u0[19]; g_fn_d  = u0[20]; }
+                        if (u0[22] > 0 && u0[22] <= 10000u)   { g_fl_n  = u0[21]; g_fl_d  = u0[22]; }
+                        uint32_t iso_v = u0[23] & 0xffffu;
+                        if (iso_v >= 50u && iso_v <= 65535u) g_iso = (uint16_t)iso_v;
+                        const volatile uint8_t *cb = (const volatile uint8_t *)u0;
+                        if (cb[96] >= '2' && cb[96] <= '9' && cb[100] == ':') {
+                            for (int k = 0; k < 19; k++) g_dt[k] = (char)cb[96 + k];
+                            g_dt[19] = '\0';
+                        }
+                        if (cb[116] >= 0x20 && cb[116] <= 0x7e) {
+                            for (int k = 0; k < 31; k++) g_lens[k] = (char)cb[116 + k];
+                            g_lens[31] = '\0';
+                        }
                         r_str("POOL3_ZC_OK: phys=0x"); r_hex(phys_used, 9);
                         r_str(" fmt=0x"); r_hex(u0[2], 8); r_str(" wh=0x"); r_hex(u0[3], 8);
-                        r_str(" bl="); r_u64((uint64_t)g_bl[0]); r_ch('\n');
+                        r_str(" bl="); r_u64((uint64_t)g_bl[0]);
+                        r_str(" ori="); r_u64((uint64_t)g_ori); r_ch('\n');
                         break;
                     }
                     sys_munmap(m0, 4096);

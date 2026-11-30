@@ -23,6 +23,12 @@ struct s2_orf_info {
     uint16_t orientation;
     uint16_t wb_r_q8;    /* Olympus MakerNote WB_RBLevels[0] (base 256, 0 if absent) */
     uint16_t wb_b_q8;    /* Olympus MakerNote WB_RBLevels[1] (base 256, 0 if absent) */
+    uint16_t iso;        /* ExifIFD 0x8827 ISOSpeedRatings */
+    uint32_t exp_n, exp_d; /* ExifIFD 0x829a ExposureTime */
+    uint32_t fn_n,  fn_d;  /* ExifIFD 0x829d FNumber */
+    uint32_t fl_n,  fl_d;  /* ExifIFD 0x920a FocalLength */
+    char     dt[20];     /* ExifIFD 0x9003 DateTimeOriginal */
+    char     lens[32];   /* ExifIFD 0xa434 LensModel */
 };
 
 static inline uint16_t s2_rd16le(const uint8_t *p) {
@@ -59,6 +65,8 @@ static inline int s2_orf_parse_hdr(const uint8_t *buf, size_t len, struct s2_orf
     if (ifd0 + 2 + (size_t)nent * 12 > len) return -4;
     out->width = 0; out->height = 0; out->strip_off = 0; out->strip_len = 0;
     out->orientation = 1; out->wb_r_q8 = 0; out->wb_b_q8 = 0;
+    out->iso = 0; out->exp_n = 0; out->exp_d = 0; out->fn_n = 0; out->fn_d = 0; out->fl_n = 0; out->fl_d = 0;
+    out->dt[0] = '\0'; out->lens[0] = '\0';
     uint32_t exif_off = 0;
     for (uint16_t i = 0; i < nent; i++) {
         const uint8_t *e = buf + ifd0 + 2 + (size_t)i * 12;
@@ -72,8 +80,29 @@ static inline int s2_orf_parse_hdr(const uint8_t *buf, size_t len, struct s2_orf
         else if (tag == 0x8769) exif_off = val;
     }
     if (!out->width || !out->height || !out->strip_off || !out->strip_len) return -5;
-    /* Optional: extract exact camera WB_RBLevels from OM SYSTEM / OLYMPUS MakerNote */
+    /* Extract live shooting EXIF (Shutter, Aperture, ISO, FocalLength, DateTime, LensModel) + MakerNote WB */
     if (exif_off > 0 && (size_t)exif_off + 16u < len) {
+        uint32_t v = 0;
+        if (s2_tiff_find_tag(buf, len, exif_off, 0x829A, &v) && (size_t)v + 8u <= len) {
+            out->exp_n = s2_rd32le(buf + v); out->exp_d = s2_rd32le(buf + v + 4);
+        }
+        if (s2_tiff_find_tag(buf, len, exif_off, 0x829D, &v) && (size_t)v + 8u <= len) {
+            out->fn_n = s2_rd32le(buf + v); out->fn_d = s2_rd32le(buf + v + 4);
+        }
+        if (s2_tiff_find_tag(buf, len, exif_off, 0x920A, &v) && (size_t)v + 8u <= len) {
+            out->fl_n = s2_rd32le(buf + v); out->fl_d = s2_rd32le(buf + v + 4);
+        }
+        if (s2_tiff_find_tag(buf, len, exif_off, 0x8827, &v)) {
+            out->iso = (uint16_t)(v & 0xffffu);
+        }
+        if (s2_tiff_find_tag(buf, len, exif_off, 0x9003, &v) && (size_t)v + 20u <= len) {
+            for (int k = 0; k < 19; k++) out->dt[k] = (char)buf[v + (uint32_t)k];
+            out->dt[19] = '\0';
+        }
+        if (s2_tiff_find_tag(buf, len, exif_off, 0xA434, &v) && (size_t)v + 32u <= len) {
+            for (int k = 0; k < 31; k++) out->lens[k] = (char)buf[v + (uint32_t)k];
+            out->lens[31] = '\0';
+        }
         uint32_t mn_off = 0;
         if (s2_tiff_find_tag(buf, len, exif_off, 0x927C, &mn_off) && (size_t)mn_off + 20u < len) {
             uint32_t mn_hdr = 0;

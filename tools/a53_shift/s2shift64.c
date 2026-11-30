@@ -371,6 +371,8 @@ int c_main(int argc, char **argv) {
         g_thr_stack = work + 9 * 1024 * 1024;
 
         struct s2_stream_ctx st;
+        struct s2_orf_info exif0;
+        memset(&exif0, 0, sizeof(exif0));
         int st_inited = 0;
         int k_err = -1;
         uint16_t ori = 1;
@@ -409,6 +411,7 @@ int c_main(int argc, char **argv) {
                 rc = -13; break;
             }
             if (!st_inited) {
+                exif0 = oi;
                 ori = oi.orientation;
                 orf_wb_r_q8 = oi.wb_r_q8;
                 orf_wb_b_q8 = oi.wb_b_q8;
@@ -457,17 +460,17 @@ int c_main(int argc, char **argv) {
         s2s_finalize(&st);
         uint32_t ms_fin = (uint32_t)((now_us() - t_fin0) / 1000ULL);
 
-        /* Step A: Encode upright 7.1 MP (3024x2336/1104) stock-color preview JPEG
-         * BEFORE in-place LJPEG! Reuses top_ram (25.4 MiB free!) for YCbCr + work for JPEG. */
+        /* Step A: Encode FULL-RES (up to 28.3 MP!) 2-core streaming stock-color JPEG
+         * BEFORE in-place LJPEG! Uses work (~330 KB scratch) + recycled top_ram (16 MiB out)! */
         uint64_t t_jpg0 = now_us();
-        uint8_t *jpg_ram = work + 1 * 1024 * 1024; /* work[1..5 MiB] = 4 MiB free for JPEG */
+        uint8_t *jpg_ram = (uint8_t *)top_ram;
         int jpg_w = 0, jpg_h = 0;
         size_t jlen = s2_encode_preview_jpg(
             (const uint16_t *)(canvas + S2_DNG_HDR), st.out_w, st.out_h,
             st.crop_x0, st.crop_y0, st.crop_w, st.crop_h,
             mode, ori, bl, orf_wb_r_q8, orf_wb_b_q8, ctrl->wb_rg_q7, ctrl->wb_bg_q7,
-            (uint8_t *)top_ram, jpg_ram, S2_A53_JPG_MAX, &jpg_w, &jpg_h,
-            ddr_read_aligned, s2_spawn_c1, s2_join_c1);
+            work, jpg_ram, S2_A53_JPG_MAX, &jpg_w, &jpg_h,
+            ddr_read_aligned, s2_spawn_c1, s2_join_c1, &exif0);
         uint32_t ms_jpg = (uint32_t)((now_us() - t_jpg0) / 1000ULL);
 
         /* Step B: Patch 4 KB DNG header with DefaultCrop + Orientation, then compress 12-bit LJPEG! */
@@ -489,10 +492,12 @@ int c_main(int argc, char **argv) {
         dcache_clean_range_el0(canvas, dng_bytes);
         uint32_t ms_lj = (uint32_t)((now_us() - t_lj0) / 1000ULL);
 
-        /* Step C: Now that LJPEG freed canvas[50..54.1 MiB], stage 7.1 MP preview JPEG there! */
+        /* Step C: Dynamically stage full-res JPEG right below S2_CTRL_OFF (56,756,224, 4 KB aligned)! */
+        const size_t ctrl_top = 56756224u;
+        size_t j_aligned = (jlen + 4095u) & ~4095u;
         uint32_t jpg_off = S2_STRIP_OFF;
-        if (jlen > 0 && dng_bytes <= S2_A53_JPG_OFF && jlen <= S2_A53_JPG_MAX) {
-            jpg_off = S2_A53_JPG_OFF;
+        if (jlen > 0 && j_aligned < ctrl_top && dng_bytes <= (ctrl_top - j_aligned)) {
+            jpg_off = (uint32_t)(ctrl_top - j_aligned);
             ddr_write_aligned(canvas + jpg_off, jpg_ram, jlen);
             dcache_clean_range_el0(canvas + jpg_off, jlen);
         } else if (jlen > 0 && jlen <= 139264u) {

@@ -1,16 +1,18 @@
 /* ============================================================================
- * OM-3 Cortex-A53 Ultimate 7.1 MP Color-Matched Preview JPEG Encoder (s2_jpg_a53.h)
+ * OM-3 Cortex-A53 Full-Resolution 28.3 MP 2-Core Streaming JPEG Encoder (s2_jpg_a53.h)
  *
- * - Ultimate 1:1 RGGB-quad resolution: 3024x2336 (4c, 7.06 MP, portrait 2336x3024)
- *   and 3024x1104 (XPan, 3.34 MP), Q88 Baseline YCbCr 4:2:0.
- * - Matches stock OM-3 single-frame color & contrast:
+ * - Full black-edge-free DefaultCrop resolution: up to 6048x4672 (28.3 MP) /
+ *   6048x2224 (13.45 MP XPan), Q82 Baseline YCbCr 4:2:0.
+ * - Matches stock OM-3 single-frame color & exposure:
+ *     * 3x3 Bilinear RGGB demosaic (full 1:1 native pixel resolution)
  *     * Exact ORF MakerNote WB_RBLevels (base 256)
  *     * Exact OM-3 stock CamRGB -> Linear sRGB 3x3 matrix
- *     * Fixed sensor-calibrated exposure scale (no scene-dependent grey lift)
- *     * Exact IEC 61966-2-1 standard sRGB 257-entry Q8 LUT (pure zero blacks!)
- * - Speed:
- *     * 2-core parallel demosaic + upright rotation into recycled top_ram
- *     * IJG AAN 8x8 Fast Float DCT (5 muls per 1D pass -> ~10x fewer muls!)
+ *     * Exact 257-entry sqrt-indexed OM-3 stock tone curve LUT (zero grey lift!)
+ *     * Standard EXIF APP1 Orientation tag (1/3/6/8) matching stock OM-3 JPGs!
+ * - Speed & RAM:
+ *     * 2-core 16-row ping-pong strip pipeline (~330 KB scratch RAM!):
+ *       Core 0: DDR read + 3x3 bilinear demosaic + color/tone LUT -> 16-row YCbCr
+ *       Core 1: IJG AAN 8x8 Fast Float DCT + Huffman -> out_buf (recycled top_ram!)
  * ============================================================================ */
 #ifndef S2_JPG_A53_H
 #define S2_JPG_A53_H
@@ -18,11 +20,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define S2_A53_JPG_W   3024
-#define S2_A53_JPG_H4  2336
-#define S2_A53_JPG_HX  1104
-#define S2_A53_JPG_OFF 52428800u /* 50.0 MiB offset in canvas (4.12 MiB free before S2_CTRL_OFF) */
-#define S2_A53_JPG_MAX 4194304u  /* 4.0 MiB safe limit */
+#define S2_A53_JPG_MAX 16777216u /* 16 MiB max in recycled top_ram (typical 3-5 MB!) */
 
 static const uint8_t s2j_zz[64] = {
      0, 1, 8,16, 9, 2, 3,10, 17,24,32,25,18,11, 4, 5,
@@ -31,18 +29,18 @@ static const uint8_t s2j_zz[64] = {
     58,59,52,45,38,31,39,46, 53,60,61,54,47,55,62,63
 };
 
-/* Q88 Quantization tables (natural order) */
+/* Q86 Quantization tables (natural order — crisp stock-SuperFine detail @ 28.3 MP!) */
 static const uint8_t s2j_qy_base[64] = {
-     4, 3, 2, 4, 6,10,12,15,  3, 3, 3, 5, 6,14,14,13,
-     3, 3, 4, 6,10,14,17,13,  3, 4, 5, 7,12,21,19,15,
-     4, 5, 9,13,16,26,25,18,  6, 8,13,15,19,25,27,22,
-    12,15,19,21,25,29,29,24, 17,22,23,24,27,24,25,24
+     4, 3, 3, 4, 7,11,14,17,  3, 3, 4, 5, 7,16,17,15,
+     4, 4, 4, 7,11,16,19,16,  4, 5, 6, 8,14,24,22,17,
+     5, 6,10,16,19,31,29,22,  7,10,15,18,23,29,32,26,
+    14,18,22,24,29,34,34,28, 20,26,27,27,31,28,29,28
 };
 static const uint8_t s2j_qc_base[64] = {
-     4, 4, 6,11,24,24,24,24,  4, 5, 6,16,24,24,24,24,
-     6, 6,13,24,24,24,24,24, 11,16,24,24,24,24,24,24,
-    24,24,24,24,24,24,24,24, 24,24,24,24,24,24,24,24,
-    24,24,24,24,24,24,24,24, 24,24,24,24,24,24,24,24
+     5, 5, 7,13,28,28,28,28,  5, 6, 7,18,28,28,28,28,
+     7, 7,16,28,28,28,28,28, 13,18,28,28,28,28,28,28,
+    28,28,28,28,28,28,28,28, 28,28,28,28,28,28,28,28,
+    28,28,28,28,28,28,28,28, 28,28,28,28,28,28,28,28
 };
 
 /* Standard Annex K Huffman specs */
@@ -80,8 +78,7 @@ static const uint8_t s2j_ac_c_vals[162] = {
 };
 
 /* Exact OM-3 Stock Single-Frame Tone Curve LUT in Q8 (0..65280), sqrt-indexed
- * by u = sqrt(x) * 256 (x = linear_sRGB normalized to 12-bit full-scale 3840).
- * 64 entries cover deep shadows [0..0.06] for zero banding & exact stock blacks! */
+ * by u = sqrt(x) * 256 (x = linear_sRGB normalized to 12-bit full-scale 3840). */
 static const uint16_t s2j_srgb_q8[257] = {
         0,    9,   35,   78,  139,  217,  312,  425,  556,  703,  868, 1050, 1250, 1467, 1701, 1953,
      2224, 2514, 2822, 3147, 3490, 3850, 4228, 4580, 4926, 5286, 5661, 6052, 6456, 6876, 7310, 7763,
@@ -168,10 +165,8 @@ static inline int s2j_cat(int v) {
     return (a == 0) ? 0 : (32 - __builtin_clz((uint32_t)a));
 }
 
-/* IJG AAN 8x8 Fast Float DCT (only 5 muls per 1D 8-pt pass -> 80 muls/block!)
- * Output equals 8 * aan_scale[u] * aan_scale[v] * orthonormal_DCT[u,v]. */
+/* IJG AAN 8x8 Fast Float DCT (only 5 muls per 1D 8-pt pass -> 80 muls/block!) */
 static void s2j_fdct_aan(float d[64]) {
-    /* Pass 1: rows */
     for (int r = 0; r < 64; r += 8) {
         float t0 = d[r+0] + d[r+7], t7 = d[r+0] - d[r+7];
         float t1 = d[r+1] + d[r+6], t6 = d[r+1] - d[r+6];
@@ -198,7 +193,6 @@ static void s2j_fdct_aan(float d[64]) {
         d[r+1] = z11 + z4;
         d[r+7] = z11 - z4;
     }
-    /* Pass 2: columns */
     for (int c = 0; c < 8; c++) {
         float t0 = d[c+ 0] + d[c+56], t7 = d[c+ 0] - d[c+56];
         float t1 = d[c+ 8] + d[c+48], t6 = d[c+ 8] - d[c+48];
@@ -261,49 +255,132 @@ static void s2j_encode_block(struct s2j_bw *w, float blk[64], const float inv_q_
     if (zero_run > 0) s2j_putbits(w, hac->code[0x00], hac->len[0x00]);
 }
 
-/* Worker for 2-core parallel demosaic + color matrix + sRGB LUT + upright rotation */
-struct s2j_dem_job {
-    const uint16_t *ddr_canvas;
-    int      canv_w, cx0, cy0, cw, ch;
-    int      jw, jh, out_w, y_start, y_end;
-    uint16_t ori;
-    float    bl, wbR, wbB, exp_scale;
-    uint16_t *r0, *r1;
-    uint8_t  *pY, *pCb, *pCr;
-    void   (*ddr_read)(void *dst, const void *src, size_t len);
+/* Encode one 16-row YCbCr 4:2:0 strip into JPEG bitstream */
+static void s2j_encode_strip(struct s2j_bw *bw, int out_w,
+                             const uint8_t *sY, const uint8_t *sCb, const uint8_t *sCr,
+                             const float inv_qy_zz[64], const float inv_qc_zz[64],
+                             int *dcY, int *dcCb, int *dcCr,
+                             const struct s2j_huff *hdc_y, const struct s2j_huff *hac_y,
+                             const struct s2j_huff *hdc_c, const struct s2j_huff *hac_c)
+{
+    int ow2 = out_w >> 1;
+    float blk[64];
+    for (int mx = 0; mx < out_w; mx += 16) {
+        for (int by = 0; by < 2; by++) {
+            for (int bx = 0; bx < 2; bx++) {
+                for (int r = 0; r < 8; r++) {
+                    const uint8_t *sr = sY + (size_t)(by * 8 + r) * out_w + (mx + bx * 8);
+                    for (int c = 0; c < 8; c++) blk[r * 8 + c] = (float)sr[c] - 128.0f;
+                }
+                s2j_encode_block(bw, blk, inv_qy_zz, dcY, hdc_y, hac_y);
+            }
+        }
+        for (int r = 0; r < 8; r++) {
+            const uint8_t *sr = sCb + (size_t)r * ow2 + (mx >> 1);
+            for (int c = 0; c < 8; c++) blk[r * 8 + c] = (float)sr[c] - 128.0f;
+        }
+        s2j_encode_block(bw, blk, inv_qc_zz, dcCb, hdc_c, hac_c);
+        for (int r = 0; r < 8; r++) {
+            const uint8_t *sr = sCr + (size_t)r * ow2 + (mx >> 1);
+            for (int c = 0; c < 8; c++) blk[r * 8 + c] = (float)sr[c] - 128.0f;
+        }
+        s2j_encode_block(bw, blk, inv_qc_zz, dcCr, hdc_c, hac_c);
+    }
+}
+
+/* 2-Core Consumer Worker: encodes 16-row YCbCr strips while Core 0 demosaics! */
+struct s2j_pipe_job {
+    struct s2j_bw *bw;
+    int      out_w;
+    uint8_t *sY[2], *sCb[2], *sCr[2];
+    const float *inv_qy_zz, *inv_qc_zz;
+    const struct s2j_huff *hdc_y, *hac_y, *hdc_c, *hac_c;
+    volatile int32_t slot_ready[2]; /* 0=empty, 1=ready, -1=exit */
 };
 
-static void s2j_dem_worker(void *arg) {
-    struct s2j_dem_job *j = (struct s2j_dem_job *)arg;
-    /* Exact OM-3 Stock Single-Frame CamRGB -> Linear sRGB 3x3 matrix (row sum = 1.0) */
+static void s2j_enc_worker(void *arg) {
+    struct s2j_pipe_job *j = (struct s2j_pipe_job *)arg;
+    int dcY = 0, dcCb = 0, dcCr = 0;
+    int cur = 0;
+    for (;;) {
+        int32_t st;
+        while ((st = j->slot_ready[cur]) == 0) {
+#ifdef __aarch64__
+            __asm__ volatile("yield" ::: "memory");
+#endif
+        }
+        if (st < 0) break;
+        s2j_encode_strip(j->bw, j->out_w, j->sY[cur], j->sCb[cur], j->sCr[cur],
+                         j->inv_qy_zz, j->inv_qc_zz, &dcY, &dcCb, &dcCr,
+                         j->hdc_y, j->hac_y, j->hdc_c, j->hac_c);
+        __sync_synchronize();
+        j->slot_ready[cur] = 0;
+        cur ^= 1;
+    }
+}
+
+/* 3x3 Bilinear RGGB Demosaic + OM-3 Stock Matrix & Tone LUT + Noise-Gated 3x3 USM Sharpening */
+static void s2j_demosaic_strip(
+    const uint16_t *ddr_canvas, int canv_w, int canv_h,
+    int x0, int y0_strip, int out_w,
+    float bl, float sR_mul, float sG_mul, float sB_mul,
+    uint16_t *rbuf[3], uint8_t *y_raw, uint8_t *sY, uint8_t *sCb, uint8_t *sCr,
+    void (*ddr_read)(void *dst, const void *src, size_t len))
+{
+    /* Exact OM-3 Stock Single-Frame CamRGB -> Linear sRGB 3x3 matrix */
     const float m00 =  1.68f, m01 = -0.52f, m02 = -0.16f;
     const float m10 = -0.09f, m11 =  1.25f, m12 = -0.16f;
     const float m20 = -0.08f, m21 = -0.22f, m22 =  1.30f;
 
-    int canv_w = j->canv_w, cx0 = j->cx0, cy0 = j->cy0, cw = j->cw, ch = j->ch;
-    int jw = j->jw, jh = j->jh, out_w = j->out_w;
-    int ow2 = out_w >> 1, jw2 = jw >> 1, jh2 = jh >> 1;
-    uint16_t ori = j->ori;
-    float bl = j->bl;
-    float sR_mul = j->wbR * j->exp_scale;
-    float sG_mul = j->exp_scale;
-    float sB_mul = j->wbB * j->exp_scale;
-    uint16_t *r0 = j->r0, *r1 = j->r1;
-    uint8_t *pY = j->pY, *pCb = j->pCb, *pCr = j->pCr;
+    int ow2 = out_w >> 1;
+    /* Preload row y0_strip - 1 and y0_strip into sliding 3-row ring */
+    int ym1 = (y0_strip > 0) ? (y0_strip - 1) : 0;
+    ddr_read(rbuf[0], ddr_canvas + (size_t)ym1 * canv_w, (size_t)canv_w * 2u);
+    ddr_read(rbuf[1], ddr_canvas + (size_t)y0_strip * canv_w, (size_t)canv_w * 2u);
 
-    for (int y = j->y_start; y < j->y_end; y++) {
-        int sy = (cy0 + (int)(((int64_t)y * ch) / jh)) & ~1;
-        if (sy + 1 >= cy0 + ch) sy = (cy0 + ch - 2) & ~1;
-        j->ddr_read(r0, j->ddr_canvas + (size_t)sy * canv_w, (size_t)canv_w * 2u);
-        j->ddr_read(r1, j->ddr_canvas + (size_t)(sy + 1) * canv_w, (size_t)canv_w * 2u);
+    for (int r = 0; r < 16; r++) {
+        int sy = y0_strip + r;
+        int yp1 = (sy + 1 < canv_h) ? (sy + 1) : (canv_h - 1);
+        const uint16_t *rm1 = rbuf[r % 3];
+        const uint16_t *r0  = rbuf[(r + 1) % 3];
+        uint16_t       *rp1 = rbuf[(r + 2) % 3];
+        ddr_read(rp1, ddr_canvas + (size_t)yp1 * canv_w, (size_t)canv_w * 2u);
 
-        for (int x = 0; x < jw; x++) {
-            int sx = (cx0 + (int)(((int64_t)x * cw) / jw)) & ~1;
-            if (sx + 1 >= cx0 + cw) sx = (cx0 + cw - 2) & ~1;
-            /* 1:1 RGGB quad demosaic (at 3024x2336, 1 preview px = 1 exact 2x2 quad!) */
-            float cR = (float)r0[sx] - bl;
-            float cG = 0.5f * ((float)r0[sx + 1] + (float)r1[sx]) - bl;
-            float cB = (float)r1[sx + 1] - bl;
+        uint8_t *dy  = y_raw + (size_t)r * out_w;
+        uint8_t *dcb = sCb + (size_t)(r >> 1) * ow2;
+        uint8_t *dcr = sCr + (size_t)(r >> 1) * ow2;
+        int is_odd_y = (r & 1); /* y0_strip is always even -> r&1 == RGGB row parity */
+
+        for (int x = 0; x < out_w; x++) {
+            int sx = x0 + x;
+            int xm1 = (sx > 0) ? (sx - 1) : 0;
+            int xp1 = (sx + 1 < canv_w) ? (sx + 1) : (canv_w - 1);
+            float cR, cG, cB;
+            if (!is_odd_y) {
+                if ((x & 1) == 0) {
+                    /* R pixel */
+                    cR = (float)r0[sx] - bl;
+                    cG = 0.25f * ((float)r0[xm1] + (float)r0[xp1] + (float)rm1[sx] + (float)rp1[sx]) - bl;
+                    cB = 0.25f * ((float)rm1[xm1] + (float)rm1[xp1] + (float)rp1[xm1] + (float)rp1[xp1]) - bl;
+                } else {
+                    /* Gr pixel */
+                    cG = (float)r0[sx] - bl;
+                    cR = 0.5f * ((float)r0[xm1] + (float)r0[xp1]) - bl;
+                    cB = 0.5f * ((float)rm1[sx] + (float)rp1[sx]) - bl;
+                }
+            } else {
+                if ((x & 1) == 0) {
+                    /* Gb pixel */
+                    cG = (float)r0[sx] - bl;
+                    cR = 0.5f * ((float)rm1[sx] + (float)rp1[sx]) - bl;
+                    cB = 0.5f * ((float)r0[xm1] + (float)r0[xp1]) - bl;
+                } else {
+                    /* B pixel */
+                    cB = (float)r0[sx] - bl;
+                    cG = 0.25f * ((float)r0[xm1] + (float)r0[xp1] + (float)rm1[sx] + (float)rp1[sx]) - bl;
+                    cR = 0.25f * ((float)rm1[xm1] + (float)rm1[xp1] + (float)rp1[xm1] + (float)rp1[xp1]) - bl;
+                }
+            }
             if (cR < 0.0f) cR = 0.0f;
             if (cG < 0.0f) cG = 0.0f;
             if (cB < 0.0f) cB = 0.0f;
@@ -319,49 +396,66 @@ static void s2j_dem_worker(void *arg) {
             uint8_t G8 = s2j_lin_to_srgb8(sG);
             uint8_t B8 = s2j_lin_to_srgb8(sB);
 
-            int Y = (77 * R8 + 150 * G8 + 29 * B8) >> 8;
-            int dx = x, dy = y;
-            if (ori == 8)      { dx = y;          dy = jw - 1 - x; }
-            else if (ori == 6) { dx = jh - 1 - y; dy = x; }
-            else if (ori == 3) { dx = jw - 1 - x; dy = jh - 1 - y; }
-            pY[(size_t)dy * out_w + dx] = (uint8_t)Y;
-
-            if ((y & 1) == 0 && (x & 1) == 0) {
+            dy[x] = (uint8_t)((77 * R8 + 150 * G8 + 29 * B8) >> 8);
+            if (!is_odd_y && (x & 1) == 0) {
                 int Cb = ((-43 * R8 - 85 * G8 + 128 * B8) >> 8) + 128;
                 int Cr = ((128 * R8 - 107 * G8 - 21 * B8) >> 8) + 128;
-                int cx = x >> 1, cy = y >> 1;
-                int cdx = cx, cdy = cy;
-                if (ori == 8)      { cdx = cy;           cdy = jw2 - 1 - cx; }
-                else if (ori == 6) { cdx = jh2 - 1 - cy; cdy = cx; }
-                else if (ori == 3) { cdx = jw2 - 1 - cx; cdy = jh2 - 1 - cy; }
-                size_t cidx = (size_t)cdy * ow2 + cdx;
-                pCb[cidx] = (uint8_t)(Cb < 0 ? 0 : (Cb > 255 ? 255 : Cb));
-                pCr[cidx] = (uint8_t)(Cr < 0 ? 0 : (Cr > 255 ? 255 : Cr));
+                dcb[x >> 1] = (uint8_t)(Cb < 0 ? 0 : (Cb > 255 ? 255 : Cb));
+                dcr[x >> 1] = (uint8_t)(Cr < 0 ? 0 : (Cr > 255 ? 255 : Cr));
             }
+        }
+    }
+
+    /* Fast integer 3x3 luminance Unsharp Mask (noise-gated |d|>3 -> crisp edges, clean bokeh!) */
+    for (int r = 0; r < 16; r++) {
+        const uint8_t *p0 = y_raw + (size_t)(r > 0 ? r - 1 : 0) * out_w;
+        const uint8_t *p1 = y_raw + (size_t)r * out_w;
+        const uint8_t *p2 = y_raw + (size_t)(r < 15 ? r + 1 : 15) * out_w;
+        uint8_t *dst = sY + (size_t)r * out_w;
+        dst[0] = p1[0];
+        dst[out_w - 1] = p1[out_w - 1];
+        for (int x = 1; x < out_w - 1; x++) {
+            int c = (int)p1[x];
+            int blur = ((int)p0[x-1] + 2*(int)p0[x] + (int)p0[x+1] +
+                      2*(int)p1[x-1] + 4*c          + 2*(int)p1[x+1] +
+                        (int)p2[x-1] + 2*(int)p2[x] + (int)p2[x+1] + 8) >> 4;
+            int d = c - blur;
+            if (d > 3)       d = ((d - 3) * 14) >> 4; /* +0.875 crisp stock edge bite */
+            else if (d < -3) d = ((d + 3) * 14) >> 4;
+            else             d = 0;
+            int v = c + d;
+            dst[x] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
         }
     }
 }
 
-/* Encode upright 7.1 MP (3024x2336 / 3024x1104) stock-color preview JPEG.
- * ycbcr_buf must be >= 11 MiB (pass recycled top_ram!). out_buf >= S2_A53_JPG_MAX. */
+/* Encode FULL-RESOLUTION (up to 28.3 MP!) stock-color JPEG from DefaultCrop box.
+ * scratch_buf needs only ~512 KB (pass work!). out_buf needs up to 16 MiB (pass recycled top_ram!). */
 static size_t s2_encode_preview_jpg(
     const uint16_t *ddr_canvas, int canv_w, int canv_h,
     int cx0, int cy0, int cw, int ch,
     int mode, uint16_t ori, float bl,
     uint16_t orf_wb_r_q8, uint16_t orf_wb_b_q8,
     uint32_t wb_rg_q7, uint32_t wb_bg_q7,
-    uint8_t *ycbcr_buf, uint8_t *out_buf, size_t out_cap,
+    uint8_t *scratch_buf, uint8_t *out_buf, size_t out_cap,
     int *out_w_p, int *out_h_p,
     void (*ddr_read)(void *dst, const void *src, size_t len),
     int64_t (*spawn_c1)(void (*fn)(void *), void *arg, volatile int32_t *done_flag),
-    void (*join_c1)(volatile int32_t *done_flag))
+    void (*join_c1)(volatile int32_t *done_flag),
+    const struct s2_orf_info *exif_meta)
 {
-    (void)canv_h;
-    int jw = S2_A53_JPG_W;
-    int jh = (mode == 1) ? S2_A53_JPG_HX : S2_A53_JPG_H4;
+    (void)mode;
     if (ori != 1 && ori != 3 && ori != 6 && ori != 8) ori = 1;
-    int out_w = (ori == 6 || ori == 8) ? jh : jw;
-    int out_h = (ori == 6 || ori == 8) ? jw : jh;
+    int out_w = cw & ~15;
+    int out_h = ch & ~15;
+    if (out_w < 256) out_w = canv_w & ~15;
+    if (out_h < 256) out_h = canv_h & ~15;
+    int x0 = (cx0 + ((cw - out_w) >> 1)) & ~1;
+    int y0 = (cy0 + ((ch - out_h) >> 1)) & ~1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x0 + out_w > canv_w) x0 = (canv_w - out_w) & ~1;
+    if (y0 + out_h > canv_h) y0 = (canv_h - out_h) & ~1;
     if (out_w_p) *out_w_p = out_w;
     if (out_h_p) *out_h_p = out_h;
 
@@ -374,40 +468,24 @@ static size_t s2_encode_preview_jpg(
         wbR = (wb_rg_q7 >= 64 && wb_rg_q7 <= 512) ? ((float)wb_rg_q7 * (1.0f / 128.0f)) : 1.95f;
         wbB = (wb_bg_q7 >= 64 && wb_bg_q7 <= 512) ? ((float)wb_bg_q7 * (1.0f / 128.0f)) : 2.10f;
     }
-
-    /* Exact 12-bit sensor full-scale normalization (OM-3 stock tone LUT handles S-curve & rolloff!) */
     const float exp_scale = 1.0f / 3840.0f;
+    float sR_mul = wbR * exp_scale;
+    float sG_mul = exp_scale;
+    float sB_mul = wbB * exp_scale;
 
-    /* Carve row buffers + YCbCr planes inside ycbcr_buf (recycled top_ram: 25.4 MiB!) */
-    uint8_t *p = ycbcr_buf;
+    /* Carve 3 Bayer row buffers + y_raw + 2x 16-row ping-pong YCbCr strip buffers (~430 KB total!) */
+    uint8_t *p = scratch_buf;
     size_t rbytes = ((size_t)canv_w * 2u + 63u) & ~63u;
-    uint16_t *r0a = (uint16_t *)p; p += rbytes;
-    uint16_t *r1a = (uint16_t *)p; p += rbytes;
-    uint16_t *r0b = (uint16_t *)p; p += rbytes;
-    uint16_t *r1b = (uint16_t *)p; p += rbytes;
-    uint8_t *pY  = p; p += ((size_t)out_w * out_h + 63u) & ~63u;
-    uint8_t *pCb = p; p += ((size_t)(out_w / 2) * (out_h / 2) + 63u) & ~63u;
-    uint8_t *pCr = p; p += ((size_t)(out_w / 2) * (out_h / 2) + 63u) & ~63u;
-
-    /* 2-core parallel demosaic + color matrix + exact sRGB LUT + upright rotation */
-    int mid_y = (jh / 2) & ~1;
-    struct s2j_dem_job j0 = {
-        ddr_canvas, canv_w, cx0, cy0, cw, ch, jw, jh, out_w, 0, mid_y,
-        ori, bl, wbR, wbB, exp_scale, r0a, r1a, pY, pCb, pCr, ddr_read
-    };
-    struct s2j_dem_job j1 = {
-        ddr_canvas, canv_w, cx0, cy0, cw, ch, jw, jh, out_w, mid_y, jh,
-        ori, bl, wbR, wbB, exp_scale, r0b, r1b, pY, pCb, pCr, ddr_read
-    };
-    if (spawn_c1 && join_c1) {
-        volatile int32_t done1 = 0;
-        int64_t tid = spawn_c1(s2j_dem_worker, &j1, &done1);
-        s2j_dem_worker(&j0);
-        if (tid > 0) join_c1(&done1);
-        else s2j_dem_worker(&j1);
-    } else {
-        s2j_dem_worker(&j0);
-        s2j_dem_worker(&j1);
+    uint16_t *rbuf[3];
+    for (int k = 0; k < 3; k++) { rbuf[k] = (uint16_t *)p; p += rbytes; }
+    size_t sy_sz = ((size_t)out_w * 16u + 63u) & ~63u;
+    size_t sc_sz = ((size_t)(out_w >> 1) * 8u + 63u) & ~63u;
+    uint8_t *y_raw = p; p += sy_sz;
+    uint8_t *sY[2], *sCb[2], *sCr[2];
+    for (int s = 0; s < 2; s++) {
+        sY[s]  = p; p += sy_sz;
+        sCb[s] = p; p += sc_sz;
+        sCr[s] = p; p += sc_sz;
     }
 
     /* Build Huffman & AAN-prescaled zigzag inverse Quant tables */
@@ -433,16 +511,66 @@ static size_t s2_encode_preview_jpg(
     struct s2j_bw bw = { out_buf, 0, out_cap, 0, 0 };
     /* SOI */
     s2j_byte(&bw, 0xff); s2j_byte(&bw, 0xd8);
-    /* APP1 Exif (Orientation=1, pixels already physically upright) */
-    static const uint8_t app1_exif[36] = {
-        0xff,0xe1, 0x00,0x22,
-        'E','x','i','f',0,0,
-        'I','I', 0x2a,0x00, 0x08,0x00,0x00,0x00,
-        0x01,0x00,
-        0x12,0x01, 0x03,0x00, 0x01,0x00,0x00,0x00, 0x01,0x00,0x00,0x00,
-        0x00,0x00,0x00,0x00
-    };
-    for (int i = 0; i < 36; i++) s2j_byte(&bw, app1_exif[i]);
+    /* APP1 Exif with live Orientation + ExposureTime + FNumber + ISO + FocalLength + DateTime + LensModel! */
+    {
+        uint8_t ex[384];
+        for (int i = 0; i < 384; i++) ex[i] = 0;
+        const uint32_t o_make = 86, o_mod = 108, o_dt = 114, o_exif = 134;
+        const uint32_t o_exp = 260, o_fn = 268, o_fl = 276, o_lens = 284, tiff_len = 316;
+        uint8_t *t = ex + 10;
+        ex[0]=0xff; ex[1]=0xe1;
+        uint32_t app1_sz = 2 + 6 + tiff_len;
+        ex[2]=(uint8_t)(app1_sz >> 8); ex[3]=(uint8_t)(app1_sz & 0xff);
+        ex[4]='E'; ex[5]='x'; ex[6]='i'; ex[7]='f'; ex[8]=0; ex[9]=0;
+        t[0]='I'; t[1]='I'; t[2]=0x2a; t[3]=0; t[4]=8;
+        /* IFD0: 5 entries (Make, Model, Orientation, DateTime, ExifIFD) */
+        t[8]=5;
+        uint8_t *e = t + 10;
+        #define S2_PE(tag,typ,cnt,val) do { \
+            e[0]=(uint8_t)((tag)&0xff); e[1]=(uint8_t)((tag)>>8); \
+            e[2]=(uint8_t)((typ)&0xff); e[3]=(uint8_t)((typ)>>8); \
+            e[4]=(uint8_t)((cnt)&0xff); e[5]=(uint8_t)(((cnt)>>8)&0xff); e[6]=(uint8_t)(((cnt)>>16)&0xff); e[7]=(uint8_t)((cnt)>>24); \
+            e[8]=(uint8_t)((val)&0xff); e[9]=(uint8_t)(((val)>>8)&0xff); e[10]=(uint8_t)(((val)>>16)&0xff); e[11]=(uint8_t)((val)>>24); \
+            e += 12; } while(0)
+        #define S2_W32(p,v) do { (p)[0]=(uint8_t)((v)&0xff); (p)[1]=(uint8_t)(((v)>>8)&0xff); (p)[2]=(uint8_t)(((v)>>16)&0xff); (p)[3]=(uint8_t)((v)>>24); } while(0)
+        S2_PE(0x010f, 2, 21, o_make);
+        S2_PE(0x0110, 2,  5, o_mod);
+        S2_PE(0x0112, 3,  1, (uint32_t)(ori & 0xffu));
+        S2_PE(0x0132, 2, 20, o_dt);
+        S2_PE(0x8769, 4,  1, o_exif);
+        const char *mk = "OM Digital Solutions";
+        const char *md = "OM-3";
+        const char *dt = (exif_meta && exif_meta->dt[0]) ? exif_meta->dt : "2026:11:30 12:00:00";
+        for (int i = 0; i < 20; i++) t[o_make + i] = (uint8_t)mk[i];
+        for (int i = 0; i < 4;  i++) t[o_mod  + i] = (uint8_t)md[i];
+        for (int i = 0; i < 19; i++) t[o_dt   + i] = (uint8_t)dt[i];
+        /* ExifIFD: 10 entries */
+        t[o_exif] = 10;
+        e = t + o_exif + 2;
+        uint32_t iso = (exif_meta && exif_meta->iso) ? exif_meta->iso : 200u;
+        S2_PE(0x829a, 5,  1, o_exp);
+        S2_PE(0x829d, 5,  1, o_fn);
+        S2_PE(0x8827, 3,  1, iso);
+        S2_PE(0x9000, 7,  4, 0x32333230u);
+        S2_PE(0x9003, 2, 20, o_dt);
+        S2_PE(0x920a, 5,  1, o_fl);
+        S2_PE(0xa001, 3,  1, 1u);
+        S2_PE(0xa002, 4,  1, (uint32_t)out_w);
+        S2_PE(0xa003, 4,  1, (uint32_t)out_h);
+        S2_PE(0xa434, 2, 32, o_lens);
+        S2_W32(t + o_exp, (exif_meta && exif_meta->exp_d) ? exif_meta->exp_n : 1u);
+        S2_W32(t + o_exp + 4, (exif_meta && exif_meta->exp_d) ? exif_meta->exp_d : 60u);
+        S2_W32(t + o_fn,  (exif_meta && exif_meta->fn_d)  ? exif_meta->fn_n  : 28u);
+        S2_W32(t + o_fn + 4,  (exif_meta && exif_meta->fn_d)  ? exif_meta->fn_d  : 10u);
+        S2_W32(t + o_fl,  (exif_meta && exif_meta->fl_d)  ? exif_meta->fl_n  : 25u);
+        S2_W32(t + o_fl + 4,  (exif_meta && exif_meta->fl_d)  ? exif_meta->fl_d  : 1u);
+        if (exif_meta && exif_meta->lens[0]) {
+            for (int i = 0; i < 31; i++) t[o_lens + i] = (uint8_t)exif_meta->lens[i];
+        }
+        #undef S2_PE
+        #undef S2_W32
+        for (uint32_t i = 0; i < 10u + tiff_len; i++) s2j_byte(&bw, ex[i]);
+    }
     /* DQT Y & C */
     s2j_byte(&bw, 0xff); s2j_byte(&bw, 0xdb); s2j_byte(&bw, 0x00); s2j_byte(&bw, 67); s2j_byte(&bw, 0);
     for (int i = 0; i < 64; i++) s2j_byte(&bw, s2j_qy_base[s2j_zz[i]]);
@@ -475,32 +603,52 @@ static size_t s2_encode_preview_jpg(
     };
     for (int i = 0; i < 14; i++) s2j_byte(&bw, sos[i]);
 
-    /* Encode 16x16 MCUs */
-    int ow2 = out_w >> 1;
-    int dcY = 0, dcCb = 0, dcCr = 0;
-    float blk[64];
-    for (int my = 0; my < out_h; my += 16) {
-        for (int mx = 0; mx < out_w; mx += 16) {
-            for (int by = 0; by < 2; by++) {
-                for (int bx = 0; bx < 2; bx++) {
-                    for (int r = 0; r < 8; r++) {
-                        const uint8_t *sr = pY + (size_t)(my + by * 8 + r) * out_w + (mx + bx * 8);
-                        for (int c = 0; c < 8; c++) blk[r * 8 + c] = (float)sr[c] - 128.0f;
-                    }
-                    s2j_encode_block(&bw, blk, inv_qy_zz, &dcY, &hdc_y, &hac_y);
+    /* 2-Core Ping-Pong Strip Pipeline: Core 0 demosaics while Core 1 DCT+Huffman encodes! */
+    if (spawn_c1 && join_c1) {
+        struct s2j_pipe_job job = {
+            &bw, out_w, { sY[0], sY[1] }, { sCb[0], sCb[1] }, { sCr[0], sCr[1] },
+            inv_qy_zz, inv_qc_zz, &hdc_y, &hac_y, &hdc_c, &hac_c, { 0, 0 }
+        };
+        volatile int32_t thr_done = 0;
+        int64_t tid = spawn_c1(s2j_enc_worker, &job, &thr_done);
+        if (tid > 0) {
+            int cur = 0;
+            for (int my = 0; my < out_h; my += 16) {
+                while (job.slot_ready[cur] != 0) {
+#ifdef __aarch64__
+                    __asm__ volatile("yield" ::: "memory");
+#endif
                 }
+                s2j_demosaic_strip(ddr_canvas, canv_w, canv_h, x0, y0 + my, out_w,
+                                   bl, sR_mul, sG_mul, sB_mul,
+                                   rbuf, y_raw, sY[cur], sCb[cur], sCr[cur], ddr_read);
+                __sync_synchronize();
+                job.slot_ready[cur] = 1;
+                cur ^= 1;
             }
-            for (int r = 0; r < 8; r++) {
-                const uint8_t *sr = pCb + (size_t)((my >> 1) + r) * ow2 + (mx >> 1);
-                for (int c = 0; c < 8; c++) blk[r * 8 + c] = (float)sr[c] - 128.0f;
+            while (job.slot_ready[cur] != 0) {
+#ifdef __aarch64__
+                __asm__ volatile("yield" ::: "memory");
+#endif
             }
-            s2j_encode_block(&bw, blk, inv_qc_zz, &dcCb, &hdc_c, &hac_c);
-            for (int r = 0; r < 8; r++) {
-                const uint8_t *sr = pCr + (size_t)((my >> 1) + r) * ow2 + (mx >> 1);
-                for (int c = 0; c < 8; c++) blk[r * 8 + c] = (float)sr[c] - 128.0f;
-            }
-            s2j_encode_block(&bw, blk, inv_qc_zz, &dcCr, &hdc_c, &hac_c);
+            job.slot_ready[cur] = -1;
+            __sync_synchronize();
+            join_c1(&thr_done);
+            s2j_flush(&bw);
+            s2j_byte(&bw, 0xff); s2j_byte(&bw, 0xd9); /* EOI */
+            return (bw.pos < out_cap) ? bw.pos : 0;
         }
+    }
+
+    /* Single-core fallback (PC or if clone failed) */
+    int dcY = 0, dcCb = 0, dcCr = 0;
+    for (int my = 0; my < out_h; my += 16) {
+        s2j_demosaic_strip(ddr_canvas, canv_w, canv_h, x0, y0 + my, out_w,
+                           bl, sR_mul, sG_mul, sB_mul,
+                           rbuf, y_raw, sY[0], sCb[0], sCr[0], ddr_read);
+        s2j_encode_strip(&bw, out_w, sY[0], sCb[0], sCr[0],
+                         inv_qy_zz, inv_qc_zz, &dcY, &dcCb, &dcCr,
+                         &hdc_y, &hac_y, &hdc_c, &hac_c);
     }
     s2j_flush(&bw);
     s2j_byte(&bw, 0xff); s2j_byte(&bw, 0xd9); /* EOI */
