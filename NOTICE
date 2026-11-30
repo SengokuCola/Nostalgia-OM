@@ -50,3 +50,13 @@ looklab/samples/CREDITS.md for the source, attribution and licence link.
 Fork releases distribute a patch and project-generated card files. The complete firmware is reconstructed
 locally from a user-supplied or OM-hosted original. The fork's Apache licence covers the project's code and
 modifications and does not grant redistribution rights for OM Digital Solutions firmware.
+
+LookLab's ORF decoder includes LibRaw 0.22.1 (CDDL 1.0), @colorhythm/libraw-wasm 1.1.1
+and typed-cstruct (MIT). The original copyright notices, licences and source links are
+available in LookLab under 使用说明 → RAW 解码器开源许可.
+
+Gold 200 daylight trial: the negative-density calibration in webapp/src/gold-daylight-profile.json
+was fitted to RGB light scans of three negatives photographed and scanned by DhaliwalX
+(https://github.com/DhaliwalX/gold200-dataset). This derived numeric calibration is provided
+under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). The print response uses
+fixed neutral viewing anchors.

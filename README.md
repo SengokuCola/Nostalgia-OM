@@ -8,6 +8,8 @@
 
 本仓库的 LookLab 默认打开暗房工作台。可在 Releases 下载 Windows 版，或按[本地运行说明](webapp/README.md)启动。
 
+在工作台点击「导入图片 / ORF」可直接显影 OM-3 的标准单张 RAW。选中胶卷后可调整 RAW 曝光、拖动分界线查看差异，并保存预览 PNG。需要原始分辨率或 16 位 TIFF 时，使用[本地 ORF 显影工具](tools/raw_film/README.md)。
+
 ![LookLab 暗房工作台中，左侧列出胶卷，中间预览 Portra 400 配方下的黄色出租车，右侧显示色调调整面板](docs/images/looklab-darkroom.png)
 
 ## 安装

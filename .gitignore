@@ -22,3 +22,5 @@ __pycache__/
 # web app (build output is published as looklab/)
 webapp/node_modules/
 webapp/dist/
+
+webapp/public/samples/raw/
