@@ -39,6 +39,8 @@ style_rolls: .space 20*8
 .endm
 
 film_style_run:
+ btst 0x40,d0
+ bne phys_run
  mov d0,(4,sp)
  movhu (16,a0),d0
  cmp 0x0c02,d0

@@ -30,6 +30,8 @@ mx_go:
  movm [d2,d3,a2,a3],(sp)
  add -32,sp
  mov a2,(24,sp)
+ clr d0
+ movhu d0,(22,sp)                 /* clear physical-film -2.0 EV headroom flag */
  movbu (cv_ok),d0                 /* nothing before the films are read (first half-press) */
  cmp 0,d0
  beq 80f
@@ -52,6 +54,30 @@ mx_go:
  add -12,a0
  mov (96 + MXF,sp),a1             /* its request R */
  call lv_ref,[d2,d3,a2,a3],16
+ /* Physical Film v4 Hardware Stage 1 (still 0x1000 ONLY): if active slot has a loaded v4 bundle ("OM4H"),
+  * copy its 9 x i16 (row-sum 256) emulsion layerMat directly into (4,sp) and multiply into TruePic X hardware 3x3! */
+ mov (96 + MXF,sp),a0
+ movhu (14,a0),d0
+ cmp 0x1000,d0
+ bne 71f
+ call hilat_phys_v4,[d2,d3,a2,a3],20
+ cmp 0,d0
+ beq 71f
+ mov d0,a0                        /* a0 = ph_y33_ptr (v4 header +0..17 = 9 x i16 layerMat) */
+ mov 0x5048,d0
+ movhu d0,(22,sp)                 /* mark physical-film -2.0 EV (0.25x) post-mx_row attenuation */
+ mov sp,a1
+ add 4,a1
+ mov 9,d1
+70:
+ movhu (a0),d0
+ movhu d0,(a1)
+ add 2,a0
+ add 2,a1
+ add -1,d1
+ bne 70b
+ bra mx_apply_mat
+71:
  call mx_any,[d2],8               /* no mix on any COLOR: no getter call */
  cmp 0,d0
  beq 80f
@@ -140,6 +166,7 @@ mx_go:
  mov 256,d2
  sub d0,d2
  movhu d2,(4 + 16,sp)
+mx_apply_mat:
  mov sp,a0                        /* the free work matrix of the function: F + 8, or F + 28 when the matrix so far */
  mov a0,d0                        /* is there */
  add MXF + 8,d0
@@ -160,10 +187,67 @@ mx_go:
  inc d0
  mov d0,(mx_n)
 80:
+ .ifdef OM3_DEVELOP_TRACE
+ movbu (lg_on),d0
+ cmp 1,d0
+ bne 81f
+ mov (84 + MXF,sp),d0
+ cmp MX_RET,d0
+ bne 81f
+ mov (96 + MXF,sp),a0             /* existing still-development caller's request */
+ mov (24,sp),a1                    /* same nine halfwords consumed by mx_row below */
+ call dt_matrix,[d2,d3,a2,a3],20
+81:
+ .endif
  mov sp,a0                        /* the stock call: a0 = F + 48, a1 = the matrix */
  add MXF + 48,a0
  mov (24,sp),a1
  call mx_row,[d2,d3,a2,a3],20
+ /* Physical Film v8 (-2.0 EV linear highlight headroom): divide all 3 rows of F+48 by 4 (>>2 = 0.25x)
+  * with exact diagonal remainder adjustment so each row sums to EXACTLY (row_sum >> 2) (zero grey cast!). */
+ movhu (22,sp),d0
+ cmp 0x5048,d0
+ bne 82f
+ mov sp,a0
+ add MXF + 48,a0
+ clr d3                           /* row index r = 0, 1, 2 (diag byte offset = r * 2) */
+83:
+ movhu (0,a0),d0
+ exth d0
+ movhu (2,a0),d1
+ exth d1
+ movhu (4,a0),d2
+ exth d2
+ mov d0,a1                        /* save m0 */
+ add d1,d0
+ add d2,d0
+ asr 2,d0                         /* target = (m0 + m1 + m2) >> 2 */
+ mov d0,a2                        /* save target */
+ mov a1,d0
+ add 2,d0
+ asr 2,d0                         /* n0 = (m0 + 2) >> 2 */
+ add 2,d1
+ asr 2,d1                         /* n1 = (m1 + 2) >> 2 */
+ add 2,d2
+ asr 2,d2                         /* n2 = (m2 + 2) >> 2 */
+ movhu d0,(0,a0)
+ movhu d1,(2,a0)
+ movhu d2,(4,a0)
+ add d1,d0
+ add d2,d0                        /* n0 + n1 + n2 */
+ mov a2,d1                        /* target */
+ sub d0,d1                        /* rem = target - (n0 + n1 + n2) */
+ mov d3,d0
+ add d0,d0                        /* diag byte offset = r * 2 */
+ movhu (d0,a0),d2
+ exth d2
+ add d1,d2
+ movhu d2,(d0,a0)
+ add 6,a0
+ inc d3
+ cmp 3,d3
+ bne 83b
+82:
  add 32,sp
  movm (sp),[d2,d3,a2,a3]
  jmp MX_BACK

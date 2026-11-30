@@ -869,7 +869,7 @@ xb_gs:                           /* `calls` (0,sp) = return, a0 = job */
  .endif
 19:
  mov (32,sp),d0
- btst 30,d0
+ btst 94,d0
  beq 192f
  mov (4,sp),a0
  call xb_rec,[d2,d3],12

@@ -59,6 +59,18 @@ fb_event:
  movbu (UI_PSW),d1
  cmp 2,d1
  bne fb_pass
+ mov (MF_CFG_WIND),d1
+ cmp 0,d1
+ beq 101f
+ mov (WL_NEED),d1
+ cmp 0,d1
+ beq 101f
+ mov d2,d0
+ call wl_event,[d2,d3,a2,a3],24
+ cmp 0,d0
+ bne fb_take
+ bra fb_pass
+101:
  mov (FB_RELEASE),d1
  cmp 0,d1
  beq 1f
@@ -160,6 +172,30 @@ fb_steps:
 fb_gui_clock:
  cmp 1,d0
  bne 2f
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ mov (a53_armed+0x40000000),d1
+ or d1,d0
+ cmp 0,d0
+ bne 101f                          /* A53 Film: pre-allocate FB_PAGES so 0ms RecView takeover works on Shot #1! */
+ .endif
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ bne 101f                          /* V18.1: auto-allocate FB_PAGES for Shift Mode progress bar even without opening Filmbox! */
+ .endif
+ mov (MF_CFG_WIND),d0
+ cmp 0,d0
+ beq 102f
+ mov (WL_NEED),d0
+ cmp 0,d0
+ beq 102f
+101:
+ mov (FB_PAGES),d0
+ cmp 0,d0
+ bne 102f
+ call fb_pages_init,[d2,d3,a2,a3],24
+102:
  mov (FB_OK_START),d0
  cmp 0,d0
  beq 1f
@@ -262,6 +298,23 @@ fb_apply:
  jmp fb_take
 1:
  mov (FB_OFF),d3
+ .ifdef OM3_IS_CENTER_SHIFT
+ /* V18.1: Explicit mutual-exclusion mode switch! Selecting an active film in Filmbox
+  * cleanly exits Shift Mode and restores normal Single/S-IS/Silent settings. */
+ cmp 0,d3
+ bne 15f
+ mov (MF_CFG_SHIFT),d0
+ cmp 0,d0
+ beq 15f
+ clr d1
+ mov d1,(MF_CFG_SHIFT)
+ mov d1,(mf_ram + 36)
+ call mf_shift_apply,[d2,d3,a2,a3],20
+ call mf_wr,[d2,d3,a2,a3],20
+ mov (FB_SLOT),d2
+ mov (FB_OFF),d3
+15:
+ .endif
  mov (rc_in),a0
  cmp 0,a0
  beq fb_take

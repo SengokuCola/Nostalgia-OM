@@ -135,8 +135,18 @@ film_style_slot:
  asl2 d0
  add d2,d0
  add d1,d0
+ mov d0,d3
  mov 1,d1
  call fb_record_snapshot,[d2,d3,a2,a3],32
+ mov d0,d2
+ mov d3,d0
+ call ph_slot_flag,[],0
+ cmp 0,d0
+ beq 7f
+ asl 8,d3
+ or d3,d0
+7:
+ or d2,d0
  bra 9f
 8:
  clr d0

@@ -858,9 +858,15 @@ cc_recdisp:
  call cc_stock_recdisp,[a2,a3],24
  ret [a2,a3],24
 9:
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ bne 6f
+ .endif
  mov (CC_BUF_UC),d0
  cmp 0,d0
  beq cc_recdisp_native
+6:
  cmp 0,a1
  beq cc_recdisp_native
  mov a0,(4,sp)
@@ -897,12 +903,18 @@ cc_recdisp:
 3:
  cmp 0,a3
  beq 8f
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ bne 35f                          /* A53 Film active -> cover stock 1s RecView immediately with TV snow! */
+ .endif
  mov (MF_CFG_PREV),d0
  cmp 0,d0
  beq 8f
  mov (MF_CFG_CARD),d0
  cmp 0,d0
  beq 8f
+35:
  movbu (UI_PSW),d0
  cmp 2,d0
  bne 8f
