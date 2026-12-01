@@ -760,7 +760,7 @@ a53_bench_check:
  movbu d0,(a53_done)
 
  /* Multi-roll mode: PHYS.BIN loaded AND C:\OM3MOD\A53BENCH.DAT present on card */
- movbu (ph_have),d0
+ movbu (ph_have+0x40000000),d0
  cmp 1,d0
  bne 5f
  mov a53_uu_path,a0
@@ -799,7 +799,7 @@ a53_bench_check:
  mov (a53_multi_mode+0x40000000),d0
  cmp 1,d0
  beq 51f
- movbu (ph_have),d0
+ movbu (ph_have+0x40000000),d0
  cmp 1,d0
  bne 51f
  mov a53_uu_path,a0

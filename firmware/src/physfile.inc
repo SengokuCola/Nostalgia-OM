@@ -99,7 +99,7 @@ ph_load_y33:
  * Zero-malloc, <1ms read of C:\OM3MOD\PHYS.BIN (1,312 B) so rainbow bars appear on the VERY FIRST
  * Film Box open after boot (even before any half-press!). */
 ph_quick_scan:
- movbu (ph_scanned),d0
+ movbu (ph_scanned+0x40000000),d0
  cmp 0,d0
  bne 9f
  mov (SECBITS),d0
@@ -136,10 +136,7 @@ ph_quick_scan:
  call ph_valid,[d2,d3,a2,a3],20
  cmp 0,d0
  beq 9f
- /* ONLY mark ph_scanned=1 AFTER PHYS.BIN actually opened, read, and passed CRC! */
- mov 1,d0
- movbu d0,(ph_scanned)
- movbu d0,(ph_have)
+ /* Populate ALL 20 slots via uncached addresses FIRST, then publish ph_have/ph_scanned! */
  clr d2
 2:
  mov d2,d0
@@ -153,7 +150,7 @@ ph_quick_scan:
  mov (40,a3),d1
  cmp 0,d1
  beq 3f
- mov ph_active,a0
+ mov ph_active+0x40000000,a0
  mov 1,d0
  movbu d0,(d2,a0)
 3:
@@ -167,6 +164,9 @@ ph_quick_scan:
  inc d2
  cmp 20,d2
  bcs 2b
+ mov 1,d0
+ movbu d0,(ph_have+0x40000000)
+ movbu d0,(ph_scanned+0x40000000)
  clr d0
  mov d0,(FB_CACHE)
  mov d0,(FB_CACHE+12)
@@ -187,7 +187,7 @@ ph_card:
 
  call ph_diag_save,[d2,d3,a2,a3],24
  call ph_quick_scan,[d2,d3,a2,a3],24
- movbu (ph_have),d0
+ movbu (ph_have+0x40000000),d0
  cmp 0,d0
  beq 20f
  mov (ph_grid_base),d0
@@ -200,7 +200,7 @@ ph_card:
 20:
  mov -1,d0
  mov d0,(ph_cur_slot)
- movbu (ph_have),d0
+ movbu (ph_have+0x40000000),d0
  cmp 0,d0
  beq 28f
  mov (FB_OFF),d0
@@ -224,7 +224,7 @@ ph_card:
  add d2,d0
  add d1,d0
  add -1,d0                          /* j = 5*k + v - 1 */
- mov ph_active,a0
+ mov ph_active+0x40000000,a0
  movbu (d0,a0),d1
  cmp 1,d1
  bne 28f
@@ -284,7 +284,7 @@ ph_card:
 ph_slot_flag:
  cmp 20,d0
  bcc 8f
- mov ph_active,a0
+ mov ph_active+0x40000000,a0
  movbu (d0,a0),d1
  cmp 1,d1
  bne 8f
@@ -1217,6 +1217,8 @@ ph_cur_slot:
  .long -1
 ph_y33_ptr:
  .long 0
+/* Dedicated 64-byte-aligned uncached-ONLY block: NEVER shares an L1 cache line with cached vars! */
+.balign 64
 ph_active:
  .space 20
 ph_has_phf:
@@ -1225,6 +1227,7 @@ ph_scanned:
  .byte 0
 ph_have:
  .byte 0
+.balign 64
 ph_path:
  .asciz "C:\\OM3MOD\\PHYS.BIN"
 ph_y33_path:
