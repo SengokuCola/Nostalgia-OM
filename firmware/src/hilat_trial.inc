@@ -180,7 +180,7 @@ film_shoulder_active:
 
 /* hilat_phys_v4: returns d0 = ph_y33_ptr if active COLOR slot matches loaded physical v4 bundle ("OM4H"), else 0. */
 hilat_phys_v4:
- movbu (ph_have+0x40000000),d0
+ movbu (PH_HAVE),d0
  cmp 0,d0
  beq 9f
  mov (ph_y33_ptr),d0

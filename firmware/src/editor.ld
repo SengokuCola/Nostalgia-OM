@@ -23,6 +23,9 @@ a8_native_one_shot = 0x6007662a;
 a8_native_defer = 0x60072c53;
 ir_closed_resume = 0x6054dd65;
 irs_rename = 0x608d5025;
+NOTIFY_MGR = 0x60bb4965;
+NOTIFY_BEGIN = 0x60bb786d;
+NOTIFY_END = 0x60bb788d;
 SECTIONS {
   .hook_it_cbs 0x60b2aacd : { *(.hook_it_cbs) }
   .hook_it_pos 0x60168584 : { *(.hook_it_pos) }

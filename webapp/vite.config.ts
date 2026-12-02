@@ -1,10 +1,25 @@
 // Modified by SengokuCola for the Caduceus for OM-3 fork.
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+const orfMimePlugin = (): Plugin => {
+  const setOrfMime = (req: { url?: string }, res: { setHeader: (k: string, v: string) => void }, next: () => void) => {
+    if (req.url && /\.orf(?:[?#].*)?$/i.test(req.url)) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+    }
+    next();
+  };
+  return {
+    name: 'orf-mime',
+    configureServer(server) { server.middlewares.use(setOrfMime); },
+    configurePreviewServer(server) { server.middlewares.use(setOrfMime); },
+  };
+};
 
 // base './' = relative asset URLs, so the same build works at a domain root or under a sub-path
 // such as https://example.com/caduceus/ (no rebuild needed).
 export default defineConfig({
   base: './',
+  plugins: [orfMimePlugin()],
   esbuild: { legalComments: 'inline' },
   build: {
     target: 'es2022',

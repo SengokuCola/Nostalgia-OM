@@ -5,7 +5,8 @@ import nativeLabels from './data/camera-labels.json';
 
 export const styles = ['横带', '波浪', '斜分', '竖脊', '三道杠', '反转片框', '电影票根',
   '800T 红圆', 'Gold 双色', 'Portra 紫金', 'Velvia 绿标', 'E100 黄蓝', '600 彩带',
-  'Provia 蓝带', '400H 黑金', '160S 灰阶', 'NHG 金标', 'Superia X-TRA', 'C200 斜标', '200 紫标', 'Natura 虹边'] as const;
+  'Provia 蓝带', '400H 黑金', '160S 灰阶', 'NHG 金标', 'Superia X-TRA', 'C200 斜标', '200 紫标', 'Natura 虹边',
+  'UltraMax 蓝黄', 'Instax 拍立得', 'Vision3 电影罐', '罗兰紫暮光'] as const;
 export interface BoxLabel { style: number; paper: string; ink: string; accent: string; title: string; caption: string }
 export function parseLabel(value: unknown): BoxLabel {
   const l = value as BoxLabel;
@@ -128,6 +129,69 @@ function paintLabel(l: BoxLabel, size = 48) {
         }
         break;
       }
+      case 21: {
+        // Kodak UltraMax 400: iconic Kodak yellow top + bold red Kodak + sweeping deep blue lower block
+        text('Kodak', l.ink, 2, 13, 'bold 11px sans-serif', 27);
+        text('400', '#2b241d', 31, 13, 'bold 9px sans-serif', 15);
+        c.fillStyle = '#e87a1e';
+        c.beginPath(); c.moveTo(0, 17); c.quadraticCurveTo(22, 14, 48, 22); c.lineTo(48, 25); c.lineTo(0, 22); c.closePath(); c.fill();
+        c.fillStyle = l.accent;
+        c.beginPath(); c.moveTo(0, 20); c.quadraticCurveTo(22, 17, 48, 24); c.lineTo(48, 48); c.lineTo(0, 48); c.closePath(); c.fill();
+        text(l.title, white, 2, 36, 'bold 10px sans-serif', 44);
+        text('35mm · 36', '#ffd25a', 3, 45, 'bold 6.5px sans-serif', 42);
+        break;
+      }
+      case 22: {
+        // Fujifilm Instax Mini: crisp white box + pink/cyan signature strip + instax mini + instant frame
+        text('FUJIFILM', l.ink, 3, 9, 'bold 6.5px sans-serif', 30);
+        const bar = c.createLinearGradient(0, 0, 48, 0);
+        bar.addColorStop(0, l.accent);
+        bar.addColorStop(0.5, '#f4a236');
+        bar.addColorStop(1, '#27a7df');
+        c.fillStyle = bar; c.fillRect(0, 12, 48, 4);
+        text('instax', l.ink, 3, 27, 'bold 11px sans-serif', 29);
+        text(l.title, l.accent, 3, 38, 'italic bold 11px sans-serif', 27);
+        text('ISO 800', '#6d737d', 3, 45, 'bold 5.5px sans-serif', 26);
+        // Mini credit-card instant photo silhouette on right
+        block('#ffffff', 32, 20, 13, 24);
+        c.strokeStyle = '#c8ccd2'; c.lineWidth = 0.8; c.strokeRect(32.4, 20.4, 12.2, 23.2);
+        block('#27a7df', 34, 22, 9, 14);
+        block(l.accent, 34, 30, 9, 6);
+        break;
+      }
+      case 23: {
+        // Kodak Vision3 Motion Picture can/box: Kodak yellow top + dark industrial body + color-coded stock band
+        block(l.ink, 0, 0, 48, 12);
+        text('KODAK', '#171719', 2, 9, 'bold 8px sans-serif', 26);
+        const code = /250/i.test(l.title) ? '5207' : /500/i.test(l.title) ? '5219' : 'ECN2';
+        text(code, '#171719', 30, 9, 'bold 7px monospace', 16);
+        text('VISION3', white, 2, 23, 'bold 9.5px sans-serif', 38);
+        block(l.accent, 0, 27, 41, 21);
+        text(l.title, white, 3, 43, 'bold 15px sans-serif', 35);
+        // Cinema sprocket holes along the right edge
+        block('#2d3035', 41, 12, 7, 36);
+        for (let y = 15; y < 46; y += 7) block(l.paper, 43, y, 3, 4);
+        break;
+      }
+      case 24: {
+        // Roland Violet: deep dusk velvet violet + soft lavender band + red-orange halation bloom
+        const sky = c.createLinearGradient(0, 0, 0, 48);
+        sky.addColorStop(0, l.paper);
+        sky.addColorStop(0.55, '#43286e');
+        sky.addColorStop(1, l.accent);
+        c.fillStyle = sky; c.fillRect(0, 0, 48, 48);
+        // Subtle red-orange halation glow behind dusk horizon
+        const halo = c.createRadialGradient(36, 15, 1, 36, 15, 12);
+        halo.addColorStop(0, '#ffd4a3');
+        halo.addColorStop(0.35, '#f06b42');
+        halo.addColorStop(1, 'rgba(240,107,66,0)');
+        c.fillStyle = halo; c.beginPath(); c.arc(36, 15, 12, 0, 2 * Math.PI); c.fill();
+        block('#f06b42', 0, 30, 48, 1.5);
+        text('ROLAND', l.ink, 3, 14, 'bold 7.5px sans-serif', 30);
+        text(l.title, white, 3, 27, 'italic bold 12px serif', 42);
+        text('3600K · BLOOM', l.ink, 3, 43, 'bold 5.8px sans-serif', 42);
+        break;
+      }
     }
     return c;
   }
@@ -184,6 +248,8 @@ function writeTile(record: Uint8Array, l: BoxLabel) {
   // Four hardware colours: use warm and green bands instead of spending
   // three entries on white, black and near-white in the instant-film tile.
   const colors = (l.style === 12 ? [l.paper,l.accent,'#96b653','#eb873b']
+    : l.style === 22 ? [l.paper,l.ink,l.accent,'#27a7df']
+    : l.style === 24 ? [l.paper,l.ink,l.accent,'#f06b42']
     : [l.paper,l.ink,l.accent,l.style >= 13 ? '#fff8e8' : contrast(l.accent)]).map(rgb);
   colors.forEach(([r,g,b],i) => {
     const y=Math.round(.299*r+.587*g+.114*b);
@@ -232,6 +298,10 @@ export function drawLabel(label: BoxLabel) {
 const builtIns = new Map<string, HTMLCanvasElement>();
 const decode = (text: string) => Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
 
+export function hasRollIcon(look: {name: string; boxLabel?: BoxLabel}) {
+  return Boolean(look.boxLabel) || (look.name !== '' && Object.hasOwn(nativeLabels, look.name));
+}
+
 export function drawRollLabel(look: {name: string; boxLabel?: BoxLabel}, artworkSize?: number) {
   if (look.boxLabel) {
     if (artworkSize) return paintLabel(look.boxLabel, artworkSize).canvas;
@@ -258,6 +328,10 @@ function packRecord(record: Uint8Array, l: BoxLabel) {
   record[0]=l.style < 3 ? l.style+1 : 1;
   if (l.style >= 3) record[10]=l.style+1;
   record.set(encoder.encode(l.title),12); record.set(encoder.encode(l.caption),45);
+  if (typeof document === 'undefined') {
+    [l.paper,l.ink,l.accent].map(rgb).forEach((color,i) => record.set(color,1+3*i));
+    return;
+  }
   writeTile(record, l);
   const c=surface(144,16); c.font='13px "Microsoft YaHei",sans-serif'; c.fillText(l.caption,0,13,144);
   const alpha=c.getImageData(0,0,144,16).data;

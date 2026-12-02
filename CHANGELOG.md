@@ -4,6 +4,18 @@ What changed in each version of Caduceus for OM-3, newest first. To install or u
 [install guide](docs/INSTALL.md). When you update, always copy the new `GUIDES.BIN` with the firmware, and keep your
 `LOOKS.BIN`, `EDITS.BIN` and `BUNDLES.BIN` (from v0.29 only the firmware: the rest is built in or kept in the camera).
 
+## Nostalgia-OM v0.6.1 · 2026-12-02
+
+- **物理胶片暗房全链路大幅提速（热拍端到端从 `~16 s` 降至 `~4.8 s`，零画质损失）**：
+  - **原厂增量 DCF / PlayDB 注册**：通过反汇编接入 OM-3 原厂 `DCFNUM_RECNUM → fwrite → DCFNUM_RECNODE → dcf_regist_file` 单文件增量注册路径，彻底告别每张 `~2.7 s` 全卡重扫，写卡与索引耗时从 `2.92 s` 降至 `~0.8 s`，成片立即可回放。
+  - **解除 MN10300 CPU 0 前处理饥饿**：移除遗留的 `1.35 s` 废弃基准循环，并将重型显影绘制延后至派发 A53 之后开启，使前处理耗时从 `5.92 s` 骤降至 `0.62 s`。
+  - **PHF v2 预烘焙 33³ LUT + ARM64 NEON 严格等价优化**：LookLab 导出的 `.PHF` 预烘焙 33³ 印相 LUT，同时在 A53 端为 `PASS1` 开启 `HOT_O3 + NEON`、在 `PASS2` 预烘焙 `YCbCr_Q7` 33³ LUT 并 4 像素向量化物理显影主循环（ARM64 百万像素实测 `PSNR = 72.7–73.5 dB`），A53 端计算耗时从 `4.74 s` 降至 `3.26 s`。
+  - **后台自动预热与关闭自动取消**：开机处于物理胶卷模式或手动切入物理胶卷时，空闲 1.5 秒后静默唤醒 A53；手动关闭滤镜或切出物理胶卷时立即取消并安全关闭 A53，不白耗电。
+- **暗房显影动画观感升级**：
+  - **双缓冲彻底消除负片跳变**：分离初版 RAW 显影缓冲（`PREV1`）与最终物理成片缓冲（`PREV2`），扫光前后负片亮度反差零跳变。
+  - **30fps 连续显影与 0.5 秒光帘扫光**：显影液阶段改用连续定点进度驱动消除卡顿，负片转正片扫光提速至 `0.5 s`，成片定格调整为 `0.7 s`。
+- **LookLab & 一键安装器**：同步更新内置 `A53BENCH.DAT`（v0.6.1 优化引擎），并新增 Windows 一键固件补丁安装器（`installer/`）随 Release 自动构建发布。
+
 ## Nostalgia-OM v0.6.0 · 2026-11-30
 
 - **机内 81 波段物理胶片暗房引擎 (`A53BENCH.DAT`)**：

@@ -33,6 +33,8 @@
 
 ![CMOS 偏移合成模式像场利用图解](docs/images/shift-mode-principle.png)
 
+![CMOS 偏移合成画幅尺寸与信噪比对比](docs/images/shift-mode-comparison.png)
+
 - **用法**：确保 `OM3MOD/S2SHIFT.DAT` 已在卡中 → 机内 **自定义菜单 → 偏移模式** 选择 **四角合成（28.3MP）** 或 **XPan 宽幅拼接** → 握稳按快门即可机内自动合成（切回胶片卷自动退出）。
 
 ---
@@ -50,10 +52,11 @@
 ## 安装（OM-3 原厂 1.1）
 
 1. 在 [Releases](https://github.com/SengokuCola/Nostalgia-OM/releases) 下载 `nostalgia-<版本>.zip` 并解压。
-2. 运行 `Make SD card files (Windows).bat` 或 `Make SD card files (Mac).command`（需 Python 3）。
-3. 将生成的 `DCOLYMP` 和 `OM3MOD` 复制到 SD 卡根目录（合并 `OM3MOD` 时保留已有个人配方，覆盖更新 `A53BENCH.DAT` 与 `S2SHIFT.DAT`）。
-4. 关机状态下按住 **OK** 开机刷写；指示灯常亮约 5 分钟转闪烁后关机即完成。
-5. 妥善保存 `restore/E1479999.BIN` 以便随时恢复原厂固件。
+2. 生成并写入刷机文件（任选其一）：
+   - **Windows 图形安装向导（免 Python）**：同时下载 `Nostalgia-Installer-windows-x64.exe` 放入解压目录（或运行后手动选择解压目录），双击即可自动下载/校验原厂 1.1 固件、安全写入 SD 卡（自动保留已有个人配方）并备份恢复固件。
+   - **脚本模式（Windows / macOS，需 Python 3）**：运行 `Make SD card files (Windows).bat` 或 `Make SD card files (Mac).command`，再将生成的 `DCOLYMP` 和 `OM3MOD` 复制到 SD 卡根目录（合并 `OM3MOD` 时保留已有个人配方，覆盖更新 `A53BENCH.DAT` 与 `S2SHIFT.DAT`）。
+3. 关机状态下按住 **OK** 开机刷写；指示灯常亮约 5 分钟转闪烁后关机即完成。
+4. 妥善保存 `restore/E1479999.BIN` 以便随时恢复原厂固件。
 
 ---
 

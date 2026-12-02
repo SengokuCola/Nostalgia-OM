@@ -82,6 +82,39 @@ function loadProfile(key: string): LoadedProfile {
       chanDens[i * 3 + c] = raw.chan_dens[i][c];
     }
   }
+  // Repair zero-padded spectral dye tails outside each datasheet's printed graph range
+  // (e.g. Kodachrome 64 is plotted 425-695 nm; zero-padding 400-420 nm & 700 nm causes
+  // severe violet/red light leaks in direct-view reversal slides).
+  let firstNZ = -1;
+  let lastNZ = -1;
+  for (let i = 0; i < n; i++) {
+    if (chanDens[i * 3] > 1e-4 || chanDens[i * 3 + 1] > 1e-4 || chanDens[i * 3 + 2] > 1e-4) {
+      if (firstNZ < 0) firstNZ = i;
+      lastNZ = i;
+    }
+  }
+  if (firstNZ > 0 && firstNZ + 1 < n) {
+    for (let c = 0; c < 3; c++) {
+      const v0 = Math.max(0, chanDens[firstNZ * 3 + c]);
+      const v1 = Math.max(0, chanDens[(firstNZ + 1) * 3 + c]);
+      const rate = v0 > 1e-4 && v0 < v1 ? Math.max(-0.25, (v0 - v1) / v0) : 0;
+      for (let i = firstNZ - 1; i >= 0; i--) {
+        const dist = firstNZ - i;
+        chanDens[i * 3 + c] = rate < 0 ? Math.max(v0 * 0.25, v0 * Math.exp(rate * dist)) : v0;
+      }
+    }
+  }
+  if (lastNZ >= 0 && lastNZ < n - 1 && lastNZ > 0) {
+    for (let c = 0; c < 3; c++) {
+      const v0 = Math.max(0, chanDens[lastNZ * 3 + c]);
+      const vPrev = Math.max(0, chanDens[(lastNZ - 1) * 3 + c]);
+      const rate = v0 > 1e-4 ? Math.min(-0.08, Math.max(-0.35, (v0 - vPrev) / v0)) : -0.2;
+      for (let i = lastNZ + 1; i < n; i++) {
+        const dist = i - lastNZ;
+        chanDens[i * 3 + c] = v0 * Math.exp(rate * dist);
+      }
+    }
+  }
   const m = raw.log_exp.length;
   const densCurves = new Float32Array(m * 3);
   for (let i = 0; i < m; i++) {

@@ -22,11 +22,17 @@
 void *memcpy(void *dst, const void *src, size_t n);
 void *memset(void *dst, int c, size_t n);
 
-/* ---- Multi-Roll Cortex-A53 Stock Pack ("APHF", exact 10,240 B = 0x2800 at Pool-3 +0x02bb0000) ---- */
-#define A53_PACK_MAGIC   0x46485041u
-#define A53_PACK_VERSION 1u
-#define A53_PACK_OFF     0x02bb0000ULL
-#define A53_PACK_LEN     10240u
+/* ---- Multi-Roll Cortex-A53 Stock Pack ("APHF", v2 = 226,304 B or legacy v1 = 10,240 B at Pool-3 +0x02b40000) ---- */
+#define A53_PACK_MAGIC      0x46485041u
+#define A53_PACK_VERSION    1u
+#define A53_PACK_V2_VERSION 2u
+#define A53_PACK_OFF        0x02b40000ULL
+#define A53_PACK_LEN        10240u
+#define A53_PACK_LUT33_N    33u
+#define A53_PACK_LUT33_ELEM (A53_PACK_LUT33_N * A53_PACK_LUT33_N * A53_PACK_LUT33_N)
+#define A53_PACK_LUT33_OFF  10240u
+#define A53_PACK_LUT33_LEN  (A53_PACK_LUT33_ELEM * 3u * 2u) /* 215,622 B */
+#define A53_PACK_V2_LEN     226304u                         /* 0x37400 B (221 KiB, fits in 256 KiB window) */
 
 struct a53_stock_pack {
     uint32_t magic;            /* +0   "APHF" */
@@ -64,6 +70,8 @@ _Static_assert(sizeof(struct a53_stock_pack) == A53_PACK_LEN, "a53_stock_pack mu
 
 static struct a53_stock_pack g_pack __attribute__((aligned(64)));
 static int g_pack_from_card = 0;
+static int g_lut33_prebaked = 0;
+static uint16_t g_lut33_q15[33 * 33 * 33 * 4] __attribute__((aligned(64)));
 static uint16_t g_ori = 1u; /* Live camera EXIF Orientation (1/3/6/8, unified with Shift Mode!) */
 static uint32_t g_exp_n = 0, g_exp_d = 0;
 static uint32_t g_fn_n  = 0, g_fn_d  = 0;
@@ -116,9 +124,14 @@ static void init_default_stock_pack(void) {
     memcpy(g_pack.spec_to_lin, LL_SPEC_TO_LIN, sizeof(LL_SPEC_TO_LIN));
 }
 
-static int validate_and_accept_pack(const struct a53_stock_pack *cand) {
-    if (cand->magic != A53_PACK_MAGIC || cand->version != A53_PACK_VERSION) return 0;
-    uint32_t calc = a53_crc32((const uint8_t *)cand + 12, sizeof(struct a53_stock_pack) - 12);
+static int validate_and_accept_pack_buf(const uint8_t *buf, size_t len) {
+    if (len < sizeof(struct a53_stock_pack)) return 0;
+    const struct a53_stock_pack *cand = (const struct a53_stock_pack *)buf;
+    if (cand->magic != A53_PACK_MAGIC) return 0;
+    int is_v2 = (cand->version == A53_PACK_V2_VERSION && len >= A53_PACK_V2_LEN);
+    if (!is_v2 && cand->version != A53_PACK_VERSION) return 0;
+    size_t crc_len = is_v2 ? (A53_PACK_V2_LEN - 12u) : (sizeof(struct a53_stock_pack) - 12u);
+    uint32_t calc = a53_crc32(buf + 12, crc_len);
     if (calc != cand->crc32) return 0;
     memcpy(&g_pack, cand, sizeof(g_pack));
     if (g_pack.stage3_max_d < 1.0f || g_pack.stage3_max_d > 6.0f) {
@@ -127,6 +140,20 @@ static int validate_and_accept_pack(const struct a53_stock_pack *cand) {
     if (g_pack.exposure_gain < 0.1f || g_pack.exposure_gain > 16.0f) g_pack.exposure_gain = 1.0f;
     g_pack.stock_name[15] = '\0';
     g_pack_from_card = 1;
+    g_lut33_prebaked = 0;
+#if !defined(OPT_LUT17) && !defined(OPT_ALG_B)
+    if (is_v2) {
+        const uint16_t *src = (const uint16_t *)(buf + A53_PACK_LUT33_OFF);
+        for (uint32_t i = 0; i < A53_PACK_LUT33_ELEM; i++) {
+            uint16_t *dst = g_lut33_q15 + i * 4u;
+            dst[0] = src[i * 3u + 0u];
+            dst[1] = src[i * 3u + 1u];
+            dst[2] = src[i * 3u + 2u];
+            dst[3] = 0u;
+        }
+        g_lut33_prebaked = 1;
+    }
+#endif
     return 1;
 }
 
@@ -420,6 +447,28 @@ static inline float ll_pow2f(float x) {
 }
 static inline float ll_exp10f(float x) { return ll_pow2f(x * 3.321928094887362f); }
 static inline float ll_expf(float x)   { return ll_pow2f(x * 1.4426950408889634f); }
+static inline float32x4_t vpow2q_f32(float32x4_t x) {
+    x = vmaxq_f32(vminq_f32(x, vdupq_n_f32(126.0f)), vdupq_n_f32(-126.0f));
+    float32x4_t kf = vrndmq_f32(x);
+    int32x4_t k = vcvtq_s32_f32(kf);
+    float32x4_t f = vsubq_f32(x, kf);
+    float32x4_t p = vfmaq_f32(vdupq_n_f32(0.00961813f), f, vdupq_n_f32(0.00133336f));
+    p = vfmaq_f32(vdupq_n_f32(0.05550411f), f, p);
+    p = vfmaq_f32(vdupq_n_f32(0.24022651f), f, p);
+    p = vfmaq_f32(vdupq_n_f32(0.69314718f), f, p);
+    p = vfmaq_f32(vdupq_n_f32(1.0f), f, p);
+    float32x4_t sc = vreinterpretq_f32_s32(vshlq_n_s32(vaddq_s32(k, vdupq_n_s32(127)), 23));
+    return vmulq_f32(p, sc);
+}
+static inline float32x4_t vexp10q_f32(float32x4_t x) {
+    return vpow2q_f32(vmulq_f32(x, vdupq_n_f32(3.321928094887362f)));
+}
+static inline float32x4_t vrcpq_exact_f32(float32x4_t d) {
+    float32x4_t r = vrecpeq_f32(d);
+    r = vmulq_f32(r, vrecpsq_f32(d, r));
+    r = vmulq_f32(r, vrecpsq_f32(d, r));
+    return r;
+}
 static inline float ll_log2f(float x) {
     if (x <= 1e-30f) return -100.0f;
     union { float f; uint32_t u; } v = { x };
@@ -505,7 +554,7 @@ static int str_eq(const char *a, const char *b) {
 #define RAW_FRAME_B  (RAW_H * RAW_STRIDE)
 #define CTRL_OFF     0x01fff000ULL
 #define JPG_OFF      0x02000000ULL
-#define JPG_MAX_B    0x00b80000U          /* 11.5 MiB (0x02b80000 = 320x240 preview, 0x02be0000 = DAT) */
+#define JPG_MAX_B    0x00b40000U          /* 11.25 MiB (0x02b40000 = PHF v2, 0x02b80000 = preview, 0x02be0000 = DAT) */
 #define PREV_OFF     0x02b80000ULL        /* 320x240 YC422 (153,600 B) developed darkroom preview */
 #define OUT_W        5184
 #define OUT_H        3888
@@ -547,7 +596,7 @@ static float    g_hd_lut[3][4096] __attribute__((aligned(64)));
 #else
 #define LUT_N 33
 #endif
-static uint16_t g_lut33_q15[LUT_N * LUT_N * LUT_N * 4] __attribute__((aligned(64)));
+/* g_lut33_q15 declared above for v2 pre-baked PHF direct unpack */
 static uint16_t g_grain_f16[3][GRAIN_N * GRAIN_N] __attribute__((aligned(64))); /* 384 KB FP16 */
 static float    g_grain_env[256] __attribute__((aligned(64)));
 
@@ -719,8 +768,62 @@ static HOT_O3 void print_density_pixel_81(float d0, float d1, float d2, uint16_t
     out[3] = 0;
 }
 
+/* Factorized 81-band (padded to 84 = 21x4 NEON) tables for exact zero-exp10f Stage-3A LUT baking */
+static float g_f_t0[LUT_N][84] __attribute__((aligned(64)));
+static float g_f_t1[LUT_N][84] __attribute__((aligned(64)));
+static float g_f_t2[LUT_N][84] __attribute__((aligned(64)));
+static float g_f_lps[3][84]    __attribute__((aligned(64)));
+static float g_f_stl[3][84]    __attribute__((aligned(64)));
+static float g_f_pap_bd[84]    __attribute__((aligned(64)));
+static float g_f_pap_cd[3][84] __attribute__((aligned(64)));
+
+static void prepare_lut33_factor_tables(void) {
+    const float step = g_pack.stage3_max_d / (float)(LUT_N - 1);
+    memset(g_f_t0, 0, sizeof(g_f_t0));
+    memset(g_f_t1, 0, sizeof(g_f_t1));
+    memset(g_f_t2, 0, sizeof(g_f_t2));
+    memset(g_f_lps, 0, sizeof(g_f_lps));
+    memset(g_f_stl, 0, sizeof(g_f_stl));
+    memset(g_f_pap_bd, 0, sizeof(g_f_pap_bd));
+    memset(g_f_pap_cd, 0, sizeof(g_f_pap_cd));
+    for (int i = 0; i < 81; i++) {
+        for (int c = 0; c < 3; c++) {
+            g_f_lps[c][i] = g_pack.lamp_pap_sens[i * 3 + c];
+            g_f_stl[c][i] = g_pack.spec_to_lin[i * 3 + c];
+            g_f_pap_cd[c][i] = g_pack.pap_cd[i * 3 + c];
+        }
+        g_f_pap_bd[i] = g_pack.pap_bd[i];
+        float bd = g_pack.neg_bd[i];
+        float c0 = g_pack.neg_cd[i * 3 + 0];
+        float c1 = g_pack.neg_cd[i * 3 + 1];
+        float c2 = g_pack.neg_cd[i * 3 + 2];
+        for (int k = 0; k < LUT_N; k++) {
+            float dk = (float)k * step;
+            g_f_t0[k][i] = ll_exp10f(-(bd + dk * c0));
+            g_f_t1[k][i] = ll_exp10f(-(dk * c1));
+            g_f_t2[k][i] = ll_exp10f(-(dk * c2));
+        }
+    }
+}
+
+static inline void finalize_lut33_rgb(float lr, float lg, float lb, uint16_t out[4]) {
+    float mx = lr > lg ? lr : lg; if (lb > mx) mx = lb; if (mx < 1e-6f) mx = 1e-6f;
+    float mn = lr < lg ? lr : lg; if (lb < mn) mn = lb;
+    if (mn < 0.0f) {
+        float t = -mn / (mx - mn + 1e-6f);
+        float k = t * 0.92f; if (k > 0.95f) k = 0.95f;
+        lr = lr * (1.0f - k) + mx * k;
+        lg = lg * (1.0f - k) + mx * k;
+        lb = lb * (1.0f - k) + mx * k;
+    }
+    out[0] = (uint16_t)(linear_to_srgb_ll(lr) * 32768.0f + 0.5f);
+    out[1] = (uint16_t)(linear_to_srgb_ll(lg) * 32768.0f + 0.5f);
+    out[2] = (uint16_t)(linear_to_srgb_ll(lb) * 32768.0f + 0.5f);
+    out[3] = 0;
+}
+
 struct lut_build_arg { int i0_start, i0_end; };
-static void lut33_build_worker(void *arg) {
+static HOT_O3 void lut33_build_worker(void *arg) {
     struct lut_build_arg *a = (struct lut_build_arg *)arg;
 #ifdef OPT_ALG_B
     /* Pre-bake Joint Log2-Exposure -> H-D -> DIR -> 81-Band Optical Print sRGB 33^3 LUT! */
@@ -748,29 +851,160 @@ static void lut33_build_worker(void *arg) {
         }
     }
 #else
-    const float step = g_pack.stage3_max_d / (float)(LUT_N - 1);
+    if (g_pack.kind == 1) {
+        const float step = g_pack.stage3_max_d / (float)(LUT_N - 1);
+        for (int i0 = a->i0_start; i0 < a->i0_end; i0++) {
+            float d0 = (float)i0 * step;
+            for (int i1 = 0; i1 < LUT_N; i1++) {
+                float d1 = (float)i1 * step;
+                for (int i2 = 0; i2 < LUT_N; i2++) {
+                    float d2 = (float)i2 * step;
+                    int idx = (i0 * LUT_N * LUT_N + i1 * LUT_N + i2) * 4;
+                    print_density_pixel_81(d0, d1, d2, g_lut33_q15 + idx);
+                }
+            }
+        }
+        return;
+    }
+    float t01[84] __attribute__((aligned(64)));
     for (int i0 = a->i0_start; i0 < a->i0_end; i0++) {
-        float d0 = (float)i0 * step;
+        const float *pt0 = g_f_t0[i0];
         for (int i1 = 0; i1 < LUT_N; i1++) {
-            float d1 = (float)i1 * step;
+            const float *pt1 = g_f_t1[i1];
+            for (int i = 0; i < 84; i += 4)
+                vst1q_f32(t01 + i, vmulq_f32(vld1q_f32(pt0 + i), vld1q_f32(pt1 + i)));
             for (int i2 = 0; i2 < LUT_N; i2++) {
-                float d2 = (float)i2 * step;
+                const float *pt2 = g_f_t2[i2];
                 int idx = (i0 * LUT_N * LUT_N + i1 * LUT_N + i2) * 4;
-                print_density_pixel_81(d0, d1, d2, g_lut33_q15 + idx);
+                if (g_pack.has_paper) {
+                    float32x4_t vpe0 = vdupq_n_f32(0.0f), vpe1 = vdupq_n_f32(0.0f), vpe2 = vdupq_n_f32(0.0f);
+                    for (int i = 0; i < 84; i += 4) {
+                        float32x4_t tr = vmulq_f32(vld1q_f32(t01 + i), vld1q_f32(pt2 + i));
+                        vpe0 = vfmaq_f32(vpe0, tr, vld1q_f32(g_f_lps[0] + i));
+                        vpe1 = vfmaq_f32(vpe1, tr, vld1q_f32(g_f_lps[1] + i));
+                        vpe2 = vfmaq_f32(vpe2, tr, vld1q_f32(g_f_lps[2] + i));
+                    }
+                    float pe0 = vaddvq_f32(vpe0), pe1 = vaddvq_f32(vpe1), pe2 = vaddvq_f32(vpe2);
+                    float le0 = ll_log10f(pe0 > 1e-5f ? pe0 : 1e-5f);
+                    float le1 = ll_log10f(pe1 > 1e-5f ? pe1 : 1e-5f);
+                    float le2 = ll_log10f(pe2 > 1e-5f ? pe2 : 1e-5f);
+                    float32x4_t vdp0 = vdupq_n_f32(interp_hd_curve(g_pack.pap_lx, g_pack.pap_dc, 129, le0, 0));
+                    float32x4_t vdp1 = vdupq_n_f32(interp_hd_curve(g_pack.pap_lx, g_pack.pap_dc, 129, le1, 1));
+                    float32x4_t vdp2 = vdupq_n_f32(interp_hd_curve(g_pack.pap_lx, g_pack.pap_dc, 129, le2, 2));
+                    float32x4_t vlr = vdupq_n_f32(0.0f), vlg = vdupq_n_f32(0.0f), vlb = vdupq_n_f32(0.0f);
+                    for (int i = 0; i < 84; i += 4) {
+                        float32x4_t odp = vld1q_f32(g_f_pap_bd + i);
+                        odp = vfmaq_f32(odp, vdp0, vld1q_f32(g_f_pap_cd[0] + i));
+                        odp = vfmaq_f32(odp, vdp1, vld1q_f32(g_f_pap_cd[1] + i));
+                        odp = vfmaq_f32(odp, vdp2, vld1q_f32(g_f_pap_cd[2] + i));
+                        float32x4_t rp = vexp10q_f32(vnegq_f32(odp));
+                        vlr = vfmaq_f32(vlr, rp, vld1q_f32(g_f_stl[0] + i));
+                        vlg = vfmaq_f32(vlg, rp, vld1q_f32(g_f_stl[1] + i));
+                        vlb = vfmaq_f32(vlb, rp, vld1q_f32(g_f_stl[2] + i));
+                    }
+                    finalize_lut33_rgb(vaddvq_f32(vlr), vaddvq_f32(vlg), vaddvq_f32(vlb), g_lut33_q15 + idx);
+                } else {
+                    float32x4_t vlr = vdupq_n_f32(0.0f), vlg = vdupq_n_f32(0.0f), vlb = vdupq_n_f32(0.0f);
+                    for (int i = 0; i < 84; i += 4) {
+                        float32x4_t rp = vmulq_f32(vld1q_f32(t01 + i), vld1q_f32(pt2 + i));
+                        vlr = vfmaq_f32(vlr, rp, vld1q_f32(g_f_stl[0] + i));
+                        vlg = vfmaq_f32(vlg, rp, vld1q_f32(g_f_stl[1] + i));
+                        vlb = vfmaq_f32(vlb, rp, vld1q_f32(g_f_stl[2] + i));
+                    }
+                    finalize_lut33_rgb(vaddvq_f32(vlr), vaddvq_f32(vlg), vaddvq_f32(vlb), g_lut33_q15 + idx);
+                }
             }
         }
     }
 #endif
 }
 
+static uint64_t hash_stock_pack(void) {
+    const uint8_t *p = (const uint8_t *)&g_pack;
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < sizeof(g_pack); i++) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+static void make_cache_path(char out[64], uint64_t h) {
+    static const char H[] = "0123456789abcdef";
+    const char *pre = "/tmp/phf_cache_";
+    int k = 0;
+    while (pre[k]) { out[k] = pre[k]; k++; }
+    for (int i = 15; i >= 0; i--) out[k++] = H[(h >> (i * 4)) & 0xfu];
+    out[k++] = '.'; out[k++] = 'b'; out[k++] = 'i'; out[k++] = 'n'; out[k] = '\0';
+}
+static int read_exact(int fd, void *buf, size_t len) {
+    size_t got = 0;
+    while (got < len) {
+        int64_t n = sys_read(fd, (uint8_t *)buf + got, len - got);
+        if (n <= 0) return 0;
+        got += (size_t)n;
+    }
+    return 1;
+}
+static int write_exact(int fd, const void *buf, size_t len) {
+    size_t put = 0;
+    while (put < len) {
+        int64_t n = sys_write(fd, (const uint8_t *)buf + put, len - put);
+        if (n <= 0) return 0;
+        put += (size_t)n;
+    }
+    return 1;
+}
+
 static void init_looklab_tables(void *thr_stack) {
-    /* 1. Exact LookLab 4096-entry 1D H-D LUT */
+    /* 0. Fast /tmp (RAM tmpfs) cache check!
+     *    - Grain tile (/tmp/phf_grain_v1.bin) is stock-independent: built once per boot, reused across ALL rolls!
+     *    - When v2 PHF already delivered pre-baked g_lut33_q15, skip 81-band LUT build completely (~1 ms cold!).
+     *    - Legacy v1 PHF / builtin falls back to per-stock /tmp/phf_cache_<hash>.bin + factorized NEON build. */
+    const uint64_t phf_hash = hash_stock_pack();
+    char cache_path[64];
+    make_cache_path(cache_path, phf_hash);
+    int lut_ready = g_lut33_prebaked;
+    int hd_ready = 0;
+    int grain_ready = 0;
+
+    /* Try stock-independent grain cache first */
+    {
+        int gfd = (int)sys_openat("/tmp/phf_grain_v1.bin", O_RDONLY, 0);
+        if (gfd >= 0) {
+            uint64_t ghdr = 0;
+            if (read_exact(gfd, &ghdr, sizeof(ghdr)) && ghdr == 0x5048475241494e31ULL &&
+                read_exact(gfd, g_grain_f16, sizeof(g_grain_f16))) {
+                grain_ready = 1;
+            }
+            sys_close(gfd);
+        }
+    }
+    /* If LUT was not pre-baked in v2 PHF, check legacy per-stock /tmp/phf_cache_<hash>.bin */
+    if (!lut_ready) {
+        int cfd = (int)sys_openat(cache_path, O_RDONLY, 0);
+        if (cfd >= 0) {
+            uint64_t hdr[2] = { 0, 0 };
+            if (read_exact(cfd, hdr, sizeof(hdr)) && hdr[0] == 0x504843314c555431ULL && hdr[1] == phf_hash &&
+                read_exact(cfd, g_hd_lut, sizeof(g_hd_lut)) &&
+                read_exact(cfd, g_grain_f16, sizeof(g_grain_f16)) &&
+                read_exact(cfd, g_lut33_q15, sizeof(g_lut33_q15))) {
+                lut_ready = 1;
+                hd_ready = 1;
+                grain_ready = 1;
+            }
+            sys_close(cfd);
+        }
+    }
+
+    /* 1. Exact LookLab 4096-entry 1D H-D LUT (<0.5 ms) */
+    if (!hd_ready) {
     for (int i = 0; i < 4096; i++) {
         float rel = ll_pow2f((float)((i >> 8) - 10)) * (1.0f + (float)(i & 255) * (1.0f / 256.0f));
         float logE = ll_log10f(rel);
         g_hd_lut[0][i] = interp_hd_curve(g_pack.neg_lx, g_pack.neg_dc, 129, logE, 0) - g_pack.neg_mid_dens[0];
         g_hd_lut[1][i] = interp_hd_curve(g_pack.neg_lx, g_pack.neg_dc, 129, logE, 1) - g_pack.neg_mid_dens[1];
         g_hd_lut[2][i] = interp_hd_curve(g_pack.neg_lx, g_pack.neg_dc, 129, logE, 2) - g_pack.neg_mid_dens[2];
+    }
     }
 
     /* 2. Exact LookLab GRAIN_ENV_LUT[256] */
@@ -814,8 +1048,8 @@ static void init_looklab_tables(void *thr_stack) {
     }
 #endif
 
-    /* 4. Exact 4x Physical-Scale 256x256 Toroidal Dye-Cloud Grain Tile (normalized to EXACT
-     *    unit variance AFTER 4x bilinear upsampling, matching LookLab 1296px PSD & std!) */
+    /* 4. Exact 4x Physical-Scale 256x256 Toroidal Dye-Cloud Grain Tile (stock-independent; cached once per boot!) */
+    if (!grain_ready) {
     const size_t g_bytes = GRAIN_N * GRAIN_N * sizeof(float);
     float *base = (float *)sys_mmap(NULL, g_bytes * 3, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     float *tmp  = base + GRAIN_N * GRAIN_N;
@@ -887,14 +1121,62 @@ static void init_looklab_tables(void *thr_stack) {
         pack_f32_to_f16(raw, g_grain_f16[ch], GRAIN_N * GRAIN_N);
     }
     sys_munmap(base, g_bytes * 3);
+    {
+        int gfd = (int)sys_openat("/tmp/phf_grain_v1.bin", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (gfd >= 0) {
+            uint64_t ghdr = 0x5048475241494e31ULL;
+            write_exact(gfd, &ghdr, sizeof(ghdr));
+            write_exact(gfd, g_grain_f16, sizeof(g_grain_f16));
+            sys_close(gfd);
+        }
+    }
+    } /* end if (!grain_ready) */
 
-    /* 5. Exact 81-band LUT_N^3 Stage 3 Optical Enlarger Paper Print LUT (2-Core Parallel!) */
+    /* 5. Exact 81-band LUT_N^3 Stage 3 Optical Enlarger Paper Print LUT (skipped when v2 PHF pre-baked!) */
+    if (!lut_ready) {
+#ifndef OPT_ALG_B
+    if (g_pack.kind != 1) prepare_lut33_factor_tables();
+#endif
     struct lut_build_arg a0 = { 0, (LUT_N + 1) / 2 }, a1 = { (LUT_N + 1) / 2, LUT_N };
     volatile int32_t done = 0;
     int64_t tid = a64_spawn(lut33_build_worker, &a1, (uint8_t *)thr_stack + 128 * 1024, &done);
     lut33_build_worker(&a0);
     if (tid > 0) a64_join(&done);
     else lut33_build_worker(&a1);
+
+    /* Persist baked stock tables into /tmp (RAM tmpfs) for <1 ms subsequent shots on legacy v1 roll! */
+    {
+        int cfd = (int)sys_openat(cache_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (cfd >= 0) {
+            uint64_t hdr[2] = { 0x504843314c555431ULL, phf_hash };
+            write_exact(cfd, hdr, sizeof(hdr));
+            write_exact(cfd, g_hd_lut, sizeof(g_hd_lut));
+            write_exact(cfd, g_grain_f16, sizeof(g_grain_f16));
+            write_exact(cfd, g_lut33_q15, sizeof(g_lut33_q15));
+            sys_close(cfd);
+        }
+    }
+    } /* end if (!lut_ready) */
+
+#ifdef OPT_ALG_C
+    /* 5B. Pre-bake RGB16 33^3 LUT -> exact YCbCr_Q7 (uint16_t 0..32640, 1/128-LSB precision, < 1ms!):
+     *     YCbCr is a linear transform of RGB, so M*(sum w_i*V_i) == sum w_i*(M*V_i).
+     *     Eliminates 100% of per-pixel 64-bit scalar YCbCr multiplies in stage23_half_and_fuse20! */
+    for (int i = 0; i < LUT_N * LUT_N * LUT_N; i++) {
+        uint16_t *p = g_lut33_q15 + i * 4;
+        int64_t r = p[0], g = p[1], b = p[2];
+        int64_t y  = (r * 19519LL + g * 38319LL + b *  7442LL + (1LL << 15)) >> 16;
+        int64_t cb = ((128LL << 23) - 11015LL * r - 21625LL * g + 32640LL * b + (1LL << 15)) >> 16;
+        int64_t cr = ((128LL << 23) + 32640LL * r - 27332LL * g -  5308LL * b + (1LL << 15)) >> 16;
+        if (y  < 0) y  = 0; else if (y  > 32640) y  = 32640;
+        if (cb < 0) cb = 0; else if (cb > 32640) cb = 32640;
+        if (cr < 0) cr = 0; else if (cr > 32640) cr = 32640;
+        p[0] = (uint16_t)y;
+        p[1] = (uint16_t)cb;
+        p[2] = (uint16_t)cr;
+        p[3] = 0;
+    }
+#endif
 
     /* 6. Precompute X bilinear lookup tables for Halation (260) and Q4 (1296) */
     const float hx_scale = (float)HAL_W / (float)OUT_W;
@@ -1402,10 +1684,10 @@ static HOT_O3 void p1_read_worker(void *arg) {
 }
 #endif
 
-/* Pass 1: 100% CACHED RAM (Peak ~27.7 MB!) + Burst DDR reads -> ~0.8 s on real OM-3 A53! */
-static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
-                               double wbR_in, double wbB_in,
-                               double *out_wbR, double *out_wbB, double *out_gain)
+/* Pass 1: 100% CACHED RAM (Peak ~27.7 MB!) + Burst DDR reads + HOT_O3 NEON! */
+static HOT_O3 void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
+                                      double wbR_in, double wbB_in,
+                                      double *out_wbR, double *out_wbB, double *out_gain)
 {
 #ifdef OPT_PASS1_2C
     g_p1_stack = thr_stack;
@@ -1675,23 +1957,29 @@ static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
     g_auto_gain = gain;
     *out_gain = (double)gain;
 
-    /* 4. Convert 1296x972 recovered camRGB -> relExp (in-place in g_mtf_skirt[0..2])! */
-    const float lm00 = g_pack.layer_mat[0] * gain, lm01 = g_pack.layer_mat[1] * gain, lm02 = g_pack.layer_mat[2] * gain;
-    const float lm10 = g_pack.layer_mat[3] * gain, lm11 = g_pack.layer_mat[4] * gain, lm12 = g_pack.layer_mat[5] * gain;
-    const float lm20 = g_pack.layer_mat[6] * gain, lm21 = g_pack.layer_mat[7] * gain, lm22 = g_pack.layer_mat[8] * gain;
+    /* 4. Convert 1296x972 recovered camRGB -> relExp (in-place in g_mtf_skirt[0..2], NEON 4-wide!) */
+    const float32x4_t vwb0 = vdupq_n_f32(g_wb[0]), vwb1 = vdupq_n_f32(g_wb[1]), vwb2 = vdupq_n_f32(g_wb[2]);
+    const float32x4_t vc00 = vdupq_n_f32( 1.453125f), vc01 = vdupq_n_f32(-0.34375f),  vc02 = vdupq_n_f32(-0.109375f);
+    const float32x4_t vc10 = vdupq_n_f32(-0.1484375f), vc11 = vdupq_n_f32( 1.34375f),  vc12 = vdupq_n_f32(-0.1953125f);
+    const float32x4_t vc20 = vdupq_n_f32( 0.0234375f), vc21 = vdupq_n_f32(-0.21875f),  vc22 = vdupq_n_f32( 1.1953125f);
+    const float32x4_t vlm00 = vdupq_n_f32(g_pack.layer_mat[0] * gain), vlm01 = vdupq_n_f32(g_pack.layer_mat[1] * gain), vlm02 = vdupq_n_f32(g_pack.layer_mat[2] * gain);
+    const float32x4_t vlm10 = vdupq_n_f32(g_pack.layer_mat[3] * gain), vlm11 = vdupq_n_f32(g_pack.layer_mat[4] * gain), vlm12 = vdupq_n_f32(g_pack.layer_mat[5] * gain);
+    const float32x4_t vlm20 = vdupq_n_f32(g_pack.layer_mat[6] * gain), vlm21 = vdupq_n_f32(g_pack.layer_mat[7] * gain), vlm22 = vdupq_n_f32(g_pack.layer_mat[8] * gain);
+    const float32x4_t vzero4 = vdupq_n_f32(0.0f), veps4 = vdupq_n_f32(1e-5f);
     for (int qy = 0; qy < Q4_H; qy++) {
         unpack_f16_to_f32(g_mtf_skirt[0] + qy * Q4_W, row_cam[0], Q4_W);
         unpack_f16_to_f32(g_mtf_skirt[1] + qy * Q4_W, row_cam[1], Q4_W);
         unpack_f16_to_f32(g_mtf_skirt[2] + qy * Q4_W, row_cam[2], Q4_W);
-        for (int qx = 0; qx < Q4_W; qx++) {
-            float cr = row_cam[0][qx] * g_wb[0], cg = row_cam[1][qx] * g_wb[1], cb = row_cam[2][qx] * g_wb[2];
-            float lr =  1.453125f * cr - 0.34375f * cg - 0.109375f * cb; if (lr < 0.0f) lr = 0.0f;
-            float lg = -0.1484375f * cr + 1.34375f * cg - 0.1953125f * cb; if (lg < 0.0f) lg = 0.0f;
-            float lb =  0.0234375f * cr - 0.21875f * cg + 1.1953125f * cb; if (lb < 0.0f) lb = 0.0f;
-            float e0 = lm00 * lr + lm01 * lg + lm02 * lb; if (e0 < 1e-5f) e0 = 1e-5f;
-            float e1 = lm10 * lr + lm11 * lg + lm12 * lb; if (e1 < 1e-5f) e1 = 1e-5f;
-            float e2 = lm20 * lr + lm21 * lg + lm22 * lb; if (e2 < 1e-5f) e2 = 1e-5f;
-            row_cam[0][qx] = e0; row_cam[1][qx] = e1; row_cam[2][qx] = e2;
+        for (int qx = 0; qx < Q4_W; qx += 4) {
+            float32x4_t cr = vmulq_f32(vld1q_f32(row_cam[0] + qx), vwb0);
+            float32x4_t cg = vmulq_f32(vld1q_f32(row_cam[1] + qx), vwb1);
+            float32x4_t cb = vmulq_f32(vld1q_f32(row_cam[2] + qx), vwb2);
+            float32x4_t lr = vmaxq_f32(vzero4, vfmaq_f32(vfmaq_f32(vmulq_f32(vc00, cr), vc01, cg), vc02, cb));
+            float32x4_t lg = vmaxq_f32(vzero4, vfmaq_f32(vfmaq_f32(vmulq_f32(vc10, cr), vc11, cg), vc12, cb));
+            float32x4_t lb = vmaxq_f32(vzero4, vfmaq_f32(vfmaq_f32(vmulq_f32(vc20, cr), vc21, cg), vc22, cb));
+            vst1q_f32(row_cam[0] + qx, vmaxq_f32(veps4, vfmaq_f32(vfmaq_f32(vmulq_f32(vlm00, lr), vlm01, lg), vlm02, lb)));
+            vst1q_f32(row_cam[1] + qx, vmaxq_f32(veps4, vfmaq_f32(vfmaq_f32(vmulq_f32(vlm10, lr), vlm11, lg), vlm12, lb)));
+            vst1q_f32(row_cam[2] + qx, vmaxq_f32(veps4, vfmaq_f32(vfmaq_f32(vmulq_f32(vlm20, lr), vlm21, lg), vlm22, lb)));
         }
         pack_f32_to_f16(row_cam[0], g_mtf_skirt[0] + qy * Q4_W, Q4_W);
         pack_f32_to_f16(row_cam[1], g_mtf_skirt[1] + qy * Q4_W, Q4_W);
@@ -1702,6 +1990,7 @@ static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
      *    Exact 1/4-res Post-MTF relExp (stored temporarily in FP16 g_adj_comb[0..2] for Halation & Eberhard!) */
     const float sCore4[3]  = { 0.787f, 0.509f, 0.324f }; /* sigCore / 4 at 1296px */
     const float sSkirt4[3] = { 2.199f, 1.447f, 0.968f }; /* variance-matched sqrt((sigSkirt^2-1.6)/16) */
+    const float32x4_t v082 = vdupq_n_f32(0.82f), v018_5 = vdupq_n_f32(0.18f);
     for (int c = 0; c < 3; c++) {
         /* 5a. Compute 1/4-res core -> store temporarily in g_adj_comb[c] (FP16) */
         unpack_f16_to_f32(g_mtf_skirt[c], q4_a, Q4_W * Q4_H);
@@ -1711,9 +2000,10 @@ static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
         unpack_f16_to_f32(g_mtf_skirt[c], q4_a, Q4_W * Q4_H);
         gauss_blur_1ch(q4_a, q4_tmp, q4_a, Q4_W, Q4_H, sSkirt4[c]);
         pack_f32_to_f16(q4_a, g_mtf_skirt[c], Q4_W * Q4_H);
-        /* 5c. Combine post-MTF relExp = 0.82*core4 + 0.18*skirt4 -> g_adj_comb[c] (FP16) */
+        /* 5c. Combine post-MTF relExp = 0.82*core4 + 0.18*skirt4 -> g_adj_comb[c] (FP16, NEON 4-wide!) */
         unpack_f16_to_f32(g_adj_comb[c], q4_tmp, Q4_W * Q4_H);
-        for (int i = 0; i < Q4_W * Q4_H; i++) q4_tmp[i] = 0.82f * q4_tmp[i] + 0.18f * q4_a[i];
+        for (int i = 0; i < Q4_W * Q4_H; i += 4)
+            vst1q_f32(q4_tmp + i, vfmaq_f32(vmulq_f32(v082, vld1q_f32(q4_tmp + i)), v018_5, vld1q_f32(q4_a + i)));
         pack_f32_to_f16(q4_tmp, g_adj_comb[c], Q4_W * Q4_H);
     }
 
@@ -1725,6 +2015,11 @@ static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
 
     const float thresh = ll_pow2f(g_pack.hal_thev);
     const float tR = thresh * 0.85f, tG = thresh * 0.95f, tB = thresh * 1.05f;
+    static uint16_t hx_map[Q4_W];
+    for (int qx = 0; qx < Q4_W; qx++) {
+        int hx = (qx * HAL_W) / Q4_W;
+        hx_map[qx] = (uint16_t)(hx >= HAL_W ? HAL_W - 1 : hx);
+    }
     int any_hot = 0;
     for (int qy = 0; qy < Q4_H; qy++) {
         unpack_f16_to_f32(g_adj_comb[0] + qy * Q4_W, row_cam[0], Q4_W);
@@ -1734,8 +2029,7 @@ static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
         int hrow = hy * HAL_W;
         for (int qx = 0; qx < Q4_W; qx++) {
             float e0 = row_cam[0][qx], e1 = row_cam[1][qx], e2 = row_cam[2][qx];
-            int hx = (qx * HAL_W) / Q4_W; if (hx >= HAL_W) hx = HAL_W - 1;
-            int hi = hrow + hx;
+            int hi = hrow + (int)hx_map[qx];
             cntH[hi]++;
             if (e0 > tR || e1 > tG || e2 > tB) {
                 any_hot = 1;
@@ -1794,89 +2088,120 @@ static void run_pass1_pyramids(const uint8_t *ddr_bayer, void *thr_stack,
         g_hal_active = 1;
     }
 
-    /* 7. Convert post-MTF + Halation 1/4-res relExp -> Negative CMY Density dNeg (Q13 in g_adj_comb) */
+    /* 7. Convert post-MTF + Halation 1/4-res relExp -> Negative CMY Density dNeg (Q13 in g_adj_comb, NEON 4-wide!) */
     const float dir_k = (g_pack.kind == 1) ? (0.07f * g_pack.dir_scale) : (0.11f * g_pack.dir_scale);
     const float d00 = 1.0f + 2.0f * dir_k, dOff = -dir_k;
     const float mid0 = g_pack.neg_mid_dens[0], mid1 = g_pack.neg_mid_dens[1], mid2 = g_pack.neg_mid_dens[2];
+    const float32x4_t vmid0_7 = vdupq_n_f32(mid0), vmid1_7 = vdupq_n_f32(mid1), vmid2_7 = vdupq_n_f32(mid2);
+    const float32x4_t vd00_7 = vdupq_n_f32(d00), vdOff_7 = vdupq_n_f32(dOff);
+    const float32x4_t v0_7 = vdupq_n_f32(0.0f), v799_7 = vdupq_n_f32(7.99f), v8192_7 = vdupq_n_f32(8192.0f), v05_7 = vdupq_n_f32(0.5f);
+    const int32x4_t v29952_7 = vdupq_n_s32(29952), v0i_7 = vdupq_n_s32(0), v4095i_7 = vdupq_n_s32(4095);
     for (int qy = 0; qy < Q4_H; qy++) {
         unpack_f16_to_f32(g_adj_comb[0] + qy * Q4_W, row_cam[0], Q4_W);
         unpack_f16_to_f32(g_adj_comb[1] + qy * Q4_W, row_cam[1], Q4_W);
         unpack_f16_to_f32(g_adj_comb[2] + qy * Q4_W, row_cam[2], Q4_W);
         int hy = (qy * HAL_H) / Q4_H; if (hy >= HAL_H) hy = HAL_H - 1;
+        int hbase = hy * HAL_W;
         int qrow = qy * Q4_W;
-        for (int qx = 0; qx < Q4_W; qx++) {
-            float e0 = row_cam[0][qx], e1 = row_cam[1][qx], e2 = row_cam[2][qx];
+        for (int qx = 0; qx < Q4_W; qx += 4) {
+            float32x4_t ve0 = vld1q_f32(row_cam[0] + qx);
+            float32x4_t ve1 = vld1q_f32(row_cam[1] + qx);
+            float32x4_t ve2 = vld1q_f32(row_cam[2] + qx);
             if (g_hal_active) {
-                int hx = (qx * HAL_W) / Q4_W; if (hx >= HAL_W) hx = HAL_W - 1;
-                int hi = hy * HAL_W + hx;
-                e0 += g_hal_r[hi] * g_hal_gr;
-                e1 += g_hal_g[hi] * g_hal_gg;
-                e2 += g_hal_b[hi] * g_hal_gb;
+                int i0 = hbase + hx_map[qx], i1 = hbase + hx_map[qx+1], i2 = hbase + hx_map[qx+2], i3 = hbase + hx_map[qx+3];
+                float hr[4] = { g_hal_r[i0], g_hal_r[i1], g_hal_r[i2], g_hal_r[i3] };
+                float hg[4] = { g_hal_g[i0], g_hal_g[i1], g_hal_g[i2], g_hal_g[i3] };
+                float hb[4] = { g_hal_b[i0], g_hal_b[i1], g_hal_b[i2], g_hal_b[i3] };
+                ve0 = vfmaq_f32(ve0, vld1q_f32(hr), vdupq_n_f32(g_hal_gr));
+                ve1 = vfmaq_f32(ve1, vld1q_f32(hg), vdupq_n_f32(g_hal_gg));
+                ve2 = vfmaq_f32(ve2, vld1q_f32(hb), vdupq_n_f32(g_hal_gb));
             }
-            union { float f; uint32_t u; } u0 = { e0 }, u1 = { e1 }, u2 = { e2 };
-            int k0 = (int)(u0.u >> 15) - 29952; if (k0 < 0) k0 = 0; else if (k0 > 4095) k0 = 4095;
-            int k1 = (int)(u1.u >> 15) - 29952; if (k1 < 0) k1 = 0; else if (k1 > 4095) k1 = 4095;
-            int k2 = (int)(u2.u >> 15) - 29952; if (k2 < 0) k2 = 0; else if (k2 > 4095) k2 = 4095;
+            int32_t ik0[4], ik1[4], ik2[4];
+            vst1q_s32(ik0, vminq_s32(v4095i_7, vmaxq_s32(v0i_7, vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_f32(ve0), 15)), v29952_7))));
+            vst1q_s32(ik1, vminq_s32(v4095i_7, vmaxq_s32(v0i_7, vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_f32(ve1), 15)), v29952_7))));
+            vst1q_s32(ik2, vminq_s32(v4095i_7, vmaxq_s32(v0i_7, vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_f32(ve2), 15)), v29952_7))));
 #ifdef OPT_ALG_B
-            /* Alg B: blur log2-exposure index (normalized by 2048 -> 0..2.0) for log-space Eberhard! */
-            float c0 = (float)k0 * (1.0f / 2048.0f);
-            float c1 = (float)k1 * (1.0f / 2048.0f);
-            float c2 = (float)k2 * (1.0f / 2048.0f);
+            float32x4_t vc0 = vmulq_f32(vcvtq_f32_s32(vld1q_s32(ik0)), vdupq_n_f32(1.0f / 2048.0f));
+            float32x4_t vc1 = vmulq_f32(vcvtq_f32_s32(vld1q_s32(ik1)), vdupq_n_f32(1.0f / 2048.0f));
+            float32x4_t vc2 = vmulq_f32(vcvtq_f32_s32(vld1q_s32(ik2)), vdupq_n_f32(1.0f / 2048.0f));
 #else
-            float d0 = g_hd_lut[0][k0], d1 = g_hd_lut[1][k1], d2 = g_hd_lut[2][k2];
-            float c0 = mid0 + d00 * d0 + dOff * (d1 + d2); if (c0 < 0.0f) c0 = 0.0f; else if (c0 > 7.99f) c0 = 7.99f;
-            float c1 = mid1 + d00 * d1 + dOff * (d0 + d2); if (c1 < 0.0f) c1 = 0.0f; else if (c1 > 7.99f) c1 = 7.99f;
-            float c2 = mid2 + d00 * d2 + dOff * (d0 + d1); if (c2 < 0.0f) c2 = 0.0f; else if (c2 > 7.99f) c2 = 7.99f;
+            float fd0[4] = { g_hd_lut[0][ik0[0]], g_hd_lut[0][ik0[1]], g_hd_lut[0][ik0[2]], g_hd_lut[0][ik0[3]] };
+            float fd1[4] = { g_hd_lut[1][ik1[0]], g_hd_lut[1][ik1[1]], g_hd_lut[1][ik1[2]], g_hd_lut[1][ik1[3]] };
+            float fd2[4] = { g_hd_lut[2][ik2[0]], g_hd_lut[2][ik2[1]], g_hd_lut[2][ik2[2]], g_hd_lut[2][ik2[3]] };
+            float32x4_t vd0 = vld1q_f32(fd0), vd1 = vld1q_f32(fd1), vd2 = vld1q_f32(fd2);
+            float32x4_t vc0 = vminq_f32(v799_7, vmaxq_f32(v0_7, vfmaq_f32(vfmaq_f32(vmid0_7, vd00_7, vd0), vdOff_7, vaddq_f32(vd1, vd2))));
+            float32x4_t vc1 = vminq_f32(v799_7, vmaxq_f32(v0_7, vfmaq_f32(vfmaq_f32(vmid1_7, vd00_7, vd1), vdOff_7, vaddq_f32(vd0, vd2))));
+            float32x4_t vc2 = vminq_f32(v799_7, vmaxq_f32(v0_7, vfmaq_f32(vfmaq_f32(vmid2_7, vd00_7, vd2), vdOff_7, vaddq_f32(vd0, vd1))));
 #endif
-            g_adj_comb[0][qrow + qx] = (uint16_t)(c0 * 8192.0f + 0.5f);
-            g_adj_comb[1][qrow + qx] = (uint16_t)(c1 * 8192.0f + 0.5f);
-            g_adj_comb[2][qrow + qx] = (uint16_t)(c2 * 8192.0f + 0.5f);
+            vst1_u16(g_adj_comb[0] + qrow + qx, vqmovn_u32(vcvtq_u32_f32(vfmaq_f32(v05_7, vc0, v8192_7))));
+            vst1_u16(g_adj_comb[1] + qrow + qx, vqmovn_u32(vcvtq_u32_f32(vfmaq_f32(v05_7, vc1, v8192_7))));
+            vst1_u16(g_adj_comb[2] + qrow + qx, vqmovn_u32(vcvtq_u32_f32(vfmaq_f32(v05_7, vc2, v8192_7))));
         }
     }
 
-    /* 8. Blur 1/4-res + 1/8-res Eberhard Pyramid 100% IN CACHED RAM!
-     *    Reuse q4_tmp (5.04 MB) as 3 x 1.26 MB slices for s8 / t8 / dm8 -> ZERO extra mmap! */
+    /* 8. Blur 1/4-res + 1/8-res Eberhard Pyramid 100% IN CACHED RAM (NEON!) */
     float *dm8 = q4_tmp;                  /* 1.26 MB */
     float *t8  = q4_tmp + Q8_W * Q8_H;    /* 1.26 MB */
+    const float32x4_t vq13_f = vdupq_n_f32(G_Q13_TO_F), v025_8 = vdupq_n_f32(0.25f), v075_8 = vdupq_n_f32(0.75f);
+    const float32x4_t v024_8 = vdupq_n_f32(0.24f), v014_8 = vdupq_n_f32(0.14f);
+    static float dm8_row_f[Q8_W] __attribute__((aligned(64)));
+    static float dm8_up_f[Q4_W]  __attribute__((aligned(64)));
     for (int c = 0; c < 3; c++) {
         uint16_t *q13 = g_adj_comb[c];
-        for (int i = 0; i < Q4_W * Q4_H; i++) q4_a[i] = (float)q13[i] * G_Q13_TO_F;
-        /* Downsample 1/4 -> 1/8 into dm8, blur 1/8 in-place using t8! */
+        for (int i = 0; i < Q4_W * Q4_H; i += 4)
+            vst1q_f32(q4_a + i, vmulq_f32(vcvtq_f32_u32(vmovl_u16(vld1_u16(q13 + i))), vq13_f));
+        /* Downsample 1/4 -> 1/8 into dm8 (NEON 4x2 -> 4!) */
         for (int y = 0; y < Q8_H; y++) {
             const float *r0 = q4_a + (y * 2) * Q4_W, *r1 = q4_a + (y * 2 + 1) * Q4_W;
             float *d = dm8 + y * Q8_W;
-            for (int x = 0; x < Q8_W; x++)
-                d[x] = 0.25f * (r0[x*2] + r0[x*2+1] + r1[x*2] + r1[x*2+1]);
+            for (int x = 0; x < Q8_W; x += 4) {
+                float32x4x2_t p0 = vld2q_f32(r0 + x * 2);
+                float32x4x2_t p1 = vld2q_f32(r1 + x * 2);
+                vst1q_f32(d + x, vmulq_f32(vaddq_f32(vaddq_f32(p0.val[0], p0.val[1]), vaddq_f32(p1.val[0], p1.val[1])), v025_8));
+            }
         }
         blur_box3_inplace(dm8, t8, Q8_W, Q8_H, 11.66f);
-        /* Save dm8 temporarily at the end of q4_tmp (offset 3*Q8_W*Q8_H = 3.78 MB < 5.04 MB)?
-         * Wait: blur_box3_inplace(q4_a, q4_tmp, ...) overwrites q4_tmp! So store dm8 in Q13 uint16
-         * inside a tiny 630 KB static buffer g_dm8_q13! */
         static uint16_t g_dm8_q13[Q8_W * Q8_H];
-        for (int i = 0; i < Q8_W * Q8_H; i++) {
-            float v = dm8[i]; if (v < 0.0f) v = 0.0f; else if (v > 7.99f) v = 7.99f;
-            g_dm8_q13[i] = (uint16_t)(v * 8192.0f + 0.5f);
+        for (int i = 0; i < Q8_W * Q8_H; i += 4) {
+            float32x4_t v = vminq_f32(v799_7, vmaxq_f32(v0_7, vld1q_f32(dm8 + i)));
+            vst1_u16(g_dm8_q13 + i, vqmovn_u32(vcvtq_u32_f32(vfmaq_f32(v05_7, v, v8192_7))));
         }
         blur_box3_inplace(q4_a, q4_tmp, Q4_W, Q4_H, 4.15f);
-        /* Pre-combine comb4 = 0.24*de4 + 0.14*bilinear(dm8) back into Q13 g_adj_comb[c]! */
+        /* Pre-combine comb4 = 0.24*de4 + 0.14*bilinear(dm8) back into Q13 g_adj_comb[c] (NEON!) */
         for (int y = 0; y < Q4_H; y++) {
             float fy = ((float)y + 0.5f) * 0.5f - 0.5f;
             if (fy < 0.0f) fy = 0.0f; else if (fy > (float)(Q8_H - 1)) fy = (float)(Q8_H - 1);
             int y0 = (int)fy, y1 = (y0 + 1 < Q8_H) ? y0 + 1 : y0;
             float ty = fy - (float)y0;
+            const float32x4_t vw0 = vdupq_n_f32((1.0f - ty) * G_Q13_TO_F), vw1 = vdupq_n_f32(ty * G_Q13_TO_F);
             const uint16_t *mr0 = g_dm8_q13 + y0 * Q8_W, *mr1 = g_dm8_q13 + y1 * Q8_W;
+            for (int x = 0; x < Q8_W; x += 4) {
+                float32x4_t a = vcvtq_f32_u32(vmovl_u16(vld1_u16(mr0 + x)));
+                float32x4_t b = vcvtq_f32_u32(vmovl_u16(vld1_u16(mr1 + x)));
+                vst1q_f32(dm8_row_f + x, vfmaq_f32(vmulq_f32(a, vw0), b, vw1));
+            }
+            dm8_up_f[0] = dm8_row_f[0];
+            dm8_up_f[1] = 0.75f * dm8_row_f[0] + 0.25f * dm8_row_f[1];
+            int qx = 1;
+            for (; qx + 4 <= Q8_W - 1; qx += 4) {
+                float32x4_t vc = vld1q_f32(dm8_row_f + qx), vc75 = vmulq_f32(vc, v075_8);
+                float32x4_t ve = vfmaq_f32(vc75, vld1q_f32(dm8_row_f + qx - 1), v025_8);
+                float32x4_t vo = vfmaq_f32(vc75, vld1q_f32(dm8_row_f + qx + 1), v025_8);
+                vst1q_f32(dm8_up_f + (qx << 1),     vzip1q_f32(ve, vo));
+                vst1q_f32(dm8_up_f + (qx << 1) + 4, vzip2q_f32(ve, vo));
+            }
+            for (; qx < Q8_W - 1; qx++) {
+                dm8_up_f[qx << 1]       = 0.75f * dm8_row_f[qx] + 0.25f * dm8_row_f[qx - 1];
+                dm8_up_f[(qx << 1) + 1] = 0.75f * dm8_row_f[qx] + 0.25f * dm8_row_f[qx + 1];
+            }
+            dm8_up_f[Q4_W - 2] = 0.75f * dm8_row_f[Q8_W - 1] + 0.25f * dm8_row_f[Q8_W - 2];
+            dm8_up_f[Q4_W - 1] = dm8_row_f[Q8_W - 1];
             const float *er = q4_a + y * Q4_W;
             uint16_t *dr = q13 + y * Q4_W;
-            for (int x = 0; x < Q4_W; x++) {
-                float fx = ((float)x + 0.5f) * 0.5f - 0.5f;
-                if (fx < 0.0f) fx = 0.0f; else if (fx > (float)(Q8_W - 1)) fx = (float)(Q8_W - 1);
-                int x0 = (int)fx, x1 = (x0 + 1 < Q8_W) ? x0 + 1 : x0;
-                float tx = fx - (float)x0;
-                float a = (float)mr0[x0] + (float)((int)mr0[x1] - (int)mr0[x0]) * tx;
-                float b = (float)mr1[x0] + (float)((int)mr1[x1] - (int)mr1[x0]) * tx;
-                float v = 0.24f * er[x] + 0.14f * (a + (b - a) * ty) * G_Q13_TO_F;
-                if (v < 0.0f) v = 0.0f; else if (v > 7.99f) v = 7.99f;
-                dr[x] = (uint16_t)(v * 8192.0f + 0.5f);
+            for (int x = 0; x < Q4_W; x += 4) {
+                float32x4_t v = vfmaq_f32(vmulq_f32(vld1q_f32(er + x), v024_8), vld1q_f32(dm8_up_f + x), v014_8);
+                v = vminq_f32(v799_7, vmaxq_f32(v0_7, v));
+                vst1_u16(dr + x, vqmovn_u32(vcvtq_u32_f32(vfmaq_f32(v05_7, v, v8192_7))));
             }
         }
     }
@@ -2522,11 +2847,16 @@ static HOT_O3 uint64_t stage23_half_and_fuse20(
         int y40 = (int)fy4, y41 = (y40 + 1 < Q4_H) ? y40 + 1 : y40;
         float ty4 = fy4 - (float)y40;
         const float aw0 = (1.0f - ty4) * G_Q13_TO_F, aw1 = ty4 * G_Q13_TO_F;
+        const float32x4_t vaw0 = vdupq_n_f32(aw0), vaw1 = vdupq_n_f32(aw1);
         for (int c = 0; c < 3; c++) {
             const uint16_t *a0r = g_adj_comb[c] + y40 * Q4_W, *a1r = g_adj_comb[c] + y41 * Q4_W;
             float *ra = row_adj + c * Q4_W;
             float *af = adj_half + c * HALF_W;
-            for (int qx = 0; qx < Q4_W; qx++) ra[qx] = (float)a0r[qx] * aw0 + (float)a1r[qx] * aw1;
+            for (int qx = 0; qx < Q4_W; qx += 4) {
+                float32x4_t va0 = vcvtq_f32_u32(vmovl_u16(vld1_u16(a0r + qx)));
+                float32x4_t va1 = vcvtq_f32_u32(vmovl_u16(vld1_u16(a1r + qx)));
+                vst1q_f32(ra + qx, vfmaq_f32(vmulq_f32(va0, vaw0), va1, vaw1));
+            }
             af[0] = ra[0]; af[1] = 0.75f * ra[0] + 0.25f * ra[1];
             int qx = 1;
             for (; qx + 4 <= Q4_W - 1; qx += 4) {
@@ -2564,59 +2894,98 @@ static HOT_O3 uint64_t stage23_half_and_fuse20(
         uint8_t *oCb = write_c ? (pCb + (hr - 1) * HALF_W) : NULL;
         uint8_t *oCr = write_c ? (pCr + (hr - 1) * HALF_W) : NULL;
 
-        for (int hx = 0; hx < HALF_W; hx++) {
-            float e0 = rR[hx], e1 = rG[hx], e2 = rB[hx];
-            if (hal_on) {
-                int fx = hx << 1;
-                int h0 = g_hx0[fx], h1 = g_hx1[fx]; float th = g_thx[fx];
-                e0 += rhR[h0] + (rhR[h1] - rhR[h0]) * th;
-                e1 += rhG[h0] + (rhG[h1] - rhG[h0]) * th;
-                e2 += rhB[h0] + (rhB[h1] - rhB[h0]) * th;
-            }
-            union { float f; uint32_t u; } u0 = { e0 }, u1 = { e1 }, u2 = { e2 };
-            int k0 = (int)(u0.u >> 15) - 29952; k0 = k0 < 0 ? 0 : (k0 > 4095 ? 4095 : k0);
-            int k1 = (int)(u1.u >> 15) - 29952; k1 = k1 < 0 ? 0 : (k1 > 4095 ? 4095 : k1);
-            int k2 = (int)(u2.u >> 15) - 29952; k2 = k2 < 0 ? 0 : (k2 > 4095 ? 4095 : k2);
-            float hd0 = g_hd_lut[0][k0], hd1 = g_hd_lut[1][k1], hd2 = g_hd_lut[2][k2];
-            float d0 = mid0 + d00 * hd0 + dOff * (hd1 + hd2); if (d0 < 0.0f) d0 = 0.0f;
-            float d1 = mid1 + d00 * hd1 + dOff * (hd0 + hd2); if (d1 < 0.0f) d1 = 0.0f;
-            float d2 = mid2 + d00 * hd2 + dOff * (hd0 + hd1); if (d2 < 0.0f) d2 = 0.0f;
-            if (adj_on) {
-                d0 = d0 * adj_kself - af0[hx] * adj_str; if (d0 < 0.0f) d0 = 0.0f;
-                d1 = d1 * adj_kself - af1[hx] * adj_str; if (d1 < 0.0f) d1 = 0.0f;
-                d2 = d2 * adj_kself - af2[hx] * adj_str; if (d2 < 0.0f) d2 = 0.0f;
-            }
+        const float32x4_t vmid0 = vdupq_n_f32(mid0), vmid1 = vdupq_n_f32(mid1), vmid2 = vdupq_n_f32(mid2);
+        const float32x4_t vd00 = vdupq_n_f32(d00), vdOff = vdupq_n_f32(dOff);
+        const float32x4_t vzero = vdupq_n_f32(0.0f), vscaleD = vdupq_n_f32(scaleD);
+        const float32x4_t vadjk = vdupq_n_f32(adj_kself), vadjs = vdupq_n_f32(-adj_str);
+        const int32x4_t v29952 = vdupq_n_s32(29952), v0i = vdupq_n_s32(0), v4095i = vdupq_n_s32(4095);
+        const int32x4_t vqmax = vdupq_n_s32(qmax), vmask15 = vdupq_n_s32(0x7fff);
+        const int32x4_t vSX = vdupq_n_s32(SX), vSY = vdupq_n_s32(SY);
 
-            int32_t qx = (int32_t)(d0 * scaleD); if (qx > qmax) qx = qmax;
-            int32_t qy = (int32_t)(d1 * scaleD); if (qy > qmax) qy = qmax;
-            int32_t qz = (int32_t)(d2 * scaleD); if (qz > qmax) qz = qmax;
-            int32_t fx = qx & 0x7fff, fy = qy & 0x7fff, fz = qz & 0x7fff;
-            int32_t hi = fx > fy ? fx : fy; if (fz > hi) hi = fz;
-            int32_t lo = fx < fy ? fx : fy; if (fz < lo) lo = fz;
-            int32_t mid = fx + fy + fz - hi - lo;
-            int tidx = ((fx >= fy) << 2) | ((fy >= fz) << 1) | (fx >= fz);
-            const uint16_t *base = lut + (qx >> 15) * SX + (qy >> 15) * SY + ((qz >> 15) << 2);
-            uint32x4_t acc = vmull_n_u16(vld1_u16(base), (uint16_t)(32768 - hi));
-            acc = vmlal_n_u16(acc, vld1_u16(base + TET_O1[tidx]), (uint16_t)(hi - mid));
-            acc = vmlal_n_u16(acc, vld1_u16(base + TET_O2[tidx]), (uint16_t)(mid - lo));
-            acc = vmlal_n_u16(acc, vld1_u16(base + SX + SY + SZ), (uint16_t)lo);
-            uint16x4_t vrgb = vrshrn_n_u32(acc, 15);
-            int64_t r0 = vget_lane_u16(vrgb, 0), g0 = vget_lane_u16(vrgb, 1), b0 = vget_lane_u16(vrgb, 2);
-            oYh[hx] = (float)(r0 * 19519LL + g0 * 38319LL + b0 * 7442LL) * (1.0f / 8388608.0f);
-            if (write_c) {
-                int32_t cb = (int32_t)(((128LL << 23) - 11015LL * r0 - 21625LL * g0 + 32640LL * b0 + (1 << 22)) >> 23);
-                int32_t cr = (int32_t)(((128LL << 23) + 32640LL * r0 - 27332LL * g0 -  5308LL * b0 + (1 << 22)) >> 23);
-                if (cb < 0) cb = 0; else if (cb > 255) cb = 255;
-                if (cr < 0) cr = 0; else if (cr > 255) cr = 255;
-                oCb[hx] = (uint8_t)cb; oCr[hx] = (uint8_t)cr;
-                chk += (uint64_t)(cb + cr);
+        for (int hx = 0; hx < HALF_W; hx += 4) {
+            float32x4_t ve0 = vld1q_f32(rR + hx);
+            float32x4_t ve1 = vld1q_f32(rG + hx);
+            float32x4_t ve2 = vld1q_f32(rB + hx);
+            if (hal_on) {
+                float hR[4], hG[4], hB[4];
+                for (int p = 0; p < 4; p++) {
+                    int fx = (hx + p) << 1;
+                    int h0 = g_hx0[fx], h1 = g_hx1[fx]; float th = g_thx[fx];
+                    hR[p] = rhR[h0] + (rhR[h1] - rhR[h0]) * th;
+                    hG[p] = rhG[h0] + (rhG[h1] - rhG[h0]) * th;
+                    hB[p] = rhB[h0] + (rhB[h1] - rhB[h0]) * th;
+                }
+                ve0 = vaddq_f32(ve0, vld1q_f32(hR));
+                ve1 = vaddq_f32(ve1, vld1q_f32(hG));
+                ve2 = vaddq_f32(ve2, vld1q_f32(hB));
+            }
+            int32_t k0[4], k1[4], k2[4];
+            vst1q_s32(k0, vminq_s32(v4095i, vmaxq_s32(v0i, vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_f32(ve0), 15)), v29952))));
+            vst1q_s32(k1, vminq_s32(v4095i, vmaxq_s32(v0i, vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_f32(ve1), 15)), v29952))));
+            vst1q_s32(k2, vminq_s32(v4095i, vmaxq_s32(v0i, vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_f32(ve2), 15)), v29952))));
+            float fhd0[4] = { g_hd_lut[0][k0[0]], g_hd_lut[0][k0[1]], g_hd_lut[0][k0[2]], g_hd_lut[0][k0[3]] };
+            float fhd1[4] = { g_hd_lut[1][k1[0]], g_hd_lut[1][k1[1]], g_hd_lut[1][k1[2]], g_hd_lut[1][k1[3]] };
+            float fhd2[4] = { g_hd_lut[2][k2[0]], g_hd_lut[2][k2[1]], g_hd_lut[2][k2[2]], g_hd_lut[2][k2[3]] };
+            float32x4_t vhd0 = vld1q_f32(fhd0), vhd1 = vld1q_f32(fhd1), vhd2 = vld1q_f32(fhd2);
+            float32x4_t vd0 = vmaxq_f32(vzero, vfmaq_f32(vfmaq_f32(vmid0, vd00, vhd0), vdOff, vaddq_f32(vhd1, vhd2)));
+            float32x4_t vd1 = vmaxq_f32(vzero, vfmaq_f32(vfmaq_f32(vmid1, vd00, vhd1), vdOff, vaddq_f32(vhd0, vhd2)));
+            float32x4_t vd2 = vmaxq_f32(vzero, vfmaq_f32(vfmaq_f32(vmid2, vd00, vhd2), vdOff, vaddq_f32(vhd0, vhd1)));
+            if (adj_on) {
+                vd0 = vmaxq_f32(vzero, vfmaq_f32(vmulq_f32(vd0, vadjk), vadjs, vld1q_f32(af0 + hx)));
+                vd1 = vmaxq_f32(vzero, vfmaq_f32(vmulq_f32(vd1, vadjk), vadjs, vld1q_f32(af1 + hx)));
+                vd2 = vmaxq_f32(vzero, vfmaq_f32(vmulq_f32(vd2, vadjk), vadjs, vld1q_f32(af2 + hx)));
+            }
+            int32x4_t vqx = vminq_s32(vqmax, vcvtq_s32_f32(vmulq_f32(vd0, vscaleD)));
+            int32x4_t vqy = vminq_s32(vqmax, vcvtq_s32_f32(vmulq_f32(vd1, vscaleD)));
+            int32x4_t vqz = vminq_s32(vqmax, vcvtq_s32_f32(vmulq_f32(vd2, vscaleD)));
+            int32x4_t vfx = vandq_s32(vqx, vmask15), vfy = vandq_s32(vqy, vmask15), vfz = vandq_s32(vqz, vmask15);
+            int32x4_t vhi = vmaxq_s32(vmaxq_s32(vfx, vfy), vfz);
+            int32x4_t vlo = vminq_s32(vminq_s32(vfx, vfy), vfz);
+            int32x4_t vmid = vsubq_s32(vsubq_s32(vaddq_s32(vaddq_s32(vfx, vfy), vfz), vhi), vlo);
+            int32x4_t vboff = vaddq_s32(vaddq_s32(vmulq_s32(vshrq_n_s32(vqx, 15), vSX),
+                                                  vmulq_s32(vshrq_n_s32(vqy, 15), vSY)),
+                                        vshlq_n_s32(vshrq_n_s32(vqz, 15), 2));
+            int32x4_t vtidx = vorrq_s32(vorrq_s32(vandq_s32(vreinterpretq_s32_u32(vcgeq_s32(vfx, vfy)), vdupq_n_s32(4)),
+                                                  vandq_s32(vreinterpretq_s32_u32(vcgeq_s32(vfy, vfz)), vdupq_n_s32(2))),
+                                        vandq_s32(vreinterpretq_s32_u32(vcgeq_s32(vfx, vfz)), vdupq_n_s32(1)));
+            int32_t boff[4], tidx[4], w0a[4], w1a[4], w2a[4], w3a[4];
+            vst1q_s32(boff, vboff);
+            vst1q_s32(tidx, vtidx);
+            vst1q_s32(w0a, vsubq_s32(vdupq_n_s32(32768), vhi));
+            vst1q_s32(w1a, vsubq_s32(vhi, vmid));
+            vst1q_s32(w2a, vsubq_s32(vmid, vlo));
+            vst1q_s32(w3a, vlo);
+
+            for (int p = 0; p < 4; p++) {
+                const uint16_t *base = lut + boff[p];
+                uint32x4_t acc = vmull_n_u16(vld1_u16(base), (uint16_t)w0a[p]);
+                acc = vmlal_n_u16(acc, vld1_u16(base + TET_O1[tidx[p]]), (uint16_t)w1a[p]);
+                acc = vmlal_n_u16(acc, vld1_u16(base + TET_O2[tidx[p]]), (uint16_t)w2a[p]);
+                acc = vmlal_n_u16(acc, vld1_u16(base + SX + SY + SZ), (uint16_t)w3a[p]);
+                uint16x4_t vycc = vrshrn_n_u32(acc, 15);
+                oYh[hx + p] = (float)vget_lane_u16(vycc, 0) * (1.0f / 128.0f);
+                if (write_c) {
+                    uint32_t cb = (uint32_t)(vget_lane_u16(vycc, 1) + 64u) >> 7;
+                    uint32_t cr = (uint32_t)(vget_lane_u16(vycc, 2) + 64u) >> 7;
+                    if (cb > 255u) cb = 255u;
+                    if (cr > 255u) cr = 255u;
+                    oCb[hx + p] = (uint8_t)cb;
+                    oCr[hx + p] = (uint8_t)cr;
+                    chk += (uint64_t)(cb + cr);
+                }
             }
         }
     }
 
-    /* 2. Upsample 5MP film luma -> 20MP + fuse 20MP high-freq raw green detail + 20MP dye-cloud grain! */
+    /* 2. Upsample 5MP film luma -> 20MP + fuse 20MP high-freq raw green detail + 20MP dye-cloud grain (pure-register 8px NEON!) */
     float *rgY = row_grn;
     const float gLumaScale = (g_pack.flags & 0x10u) ? (g_pack.grain_amt * 185.0f) : 0.0f;
+    const float32x4_t v003 = vdupq_n_f32(0.03f), vp065 = vdupq_n_f32(0.65f), vn065 = vdupq_n_f32(-0.65f);
+    const float32x4_t vinv255 = vdupq_n_f32(1.0f / 255.0f), v1f = vdupq_n_f32(1.0f);
+    const float32x4_t v018 = vdupq_n_f32(0.18f), v22 = vdupq_n_f32(2.2f);
+    const float32x4_t v38 = vdupq_n_f32(38.0f), v006 = vdupq_n_f32(0.06f), v05 = vdupq_n_f32(0.5f);
+    const float g_off_arr[4] = { 0.0f, 1.0f, 2.0f, 3.0f };
+    const float32x4_t vg_off = vld1q_f32(g_off_arr);
     for (int r = 0; r < STRIP_H; r++) {
         int y = y_base + r;
         int hr_c = 1 + (r >> 1);
@@ -2638,8 +3007,9 @@ static HOT_O3 uint64_t stage23_half_and_fuse20(
 
         const float *l20 = luma20 + r * OUT_W;
         uint8_t *oY = pY + r * OUT_W;
-        for (int hx = 0; hx < HALF_W; hx++) {
-            int hl = hx > 0 ? hx - 1 : 0, hrr = hx + 1 < HALF_W ? hx + 1 : HALF_W - 1;
+        /* Left 4 pixels (hx = 0, 1) scalar for exact boundary clamping */
+        for (int hx = 0; hx < 2; hx++) {
+            int hl = hx > 0 ? hx - 1 : 0, hrr = hx + 1;
             float yc = tmp_h[hx] * 0.75f, lc = tmp_l[hx] * 0.75f;
             float y_up[2] = { yc + tmp_h[hl] * 0.25f, yc + tmp_h[hrr] * 0.25f };
             float l_up[2] = { lc + tmp_l[hl] * 0.25f, lc + tmp_l[hrr] * 0.25f };
@@ -2648,12 +3018,72 @@ static HOT_O3 uint64_t stage23_half_and_fuse20(
             float gbase = rgY[gx0], dg = (rgY[gx1] - gbase) * 0.25f;
             int gph = x0 & 3;
             for (int p = 0; p < 2; p++) {
-                float yb_v = y_up[p];
-                float lu = l_up[p];
+                float yb_v = y_up[p], lu = l_up[p];
                 float hf = (l20[x0 + p] - lu) / (lu + 0.03f);
                 if (hf > 0.65f) hf = 0.65f; else if (hf < -0.65f) hf = -0.65f;
-                float yn = yb_v * (1.0f / 255.0f);
-                float bell = yn * (1.0f - yn);
+                float yn = yb_v * (1.0f / 255.0f), bell = yn * (1.0f - yn);
+                float grn = (gbase + dg * (float)(gph + p)) * (0.18f + 2.2f * bell);
+                float yv = yb_v + hf * (38.0f * (bell + 0.06f)) + grn + 0.5f;
+                int yi = (int)yv; if (yi < 0) yi = 0; else if (yi > 255) yi = 255;
+                oY[x0 + p] = (uint8_t)yi;
+                chk += (uint64_t)yi;
+            }
+        }
+        /* Interior 8-pixel-per-iter pure-register NEON (ZERO stack arrays, ZERO lane extracts!) */
+        uint32x4_t vchk = vdupq_n_u32(0);
+        int hx = 2;
+        for (; hx + 4 <= HALF_W - 1; hx += 4) {
+            float32x4_t y_c = vmulq_f32(vld1q_f32(tmp_h + hx), v075);
+            float32x4_t y_e = vfmaq_f32(y_c, vld1q_f32(tmp_h + hx - 1), v025);
+            float32x4_t y_o = vfmaq_f32(y_c, vld1q_f32(tmp_h + hx + 1), v025);
+            float32x4_t vyb0 = vzip1q_f32(y_e, y_o);
+            float32x4_t vyb1 = vzip2q_f32(y_e, y_o);
+
+            float32x4_t l_c = vmulq_f32(vld1q_f32(tmp_l + hx), v075);
+            float32x4_t l_e = vfmaq_f32(l_c, vld1q_f32(tmp_l + hx - 1), v025);
+            float32x4_t l_o = vfmaq_f32(l_c, vld1q_f32(tmp_l + hx + 1), v025);
+            float32x4_t vlu0 = vzip1q_f32(l_e, l_o);
+            float32x4_t vlu1 = vzip2q_f32(l_e, l_o);
+
+            int x0 = hx << 1;
+            int gx0 = (x0 >> 2) & GRAIN_MASK, gx1 = (gx0 + 1) & GRAIN_MASK, gx2 = (gx0 + 2) & GRAIN_MASK;
+            float gb0 = rgY[gx0], gb1 = rgY[gx1], gb2 = rgY[gx2];
+
+            float32x4_t vhf0 = vmaxq_f32(vn065, vminq_f32(vp065, vmulq_f32(vsubq_f32(vld1q_f32(l20 + x0), vlu0), vrcpq_exact_f32(vaddq_f32(vlu0, v003)))));
+            float32x4_t vyn0 = vmulq_f32(vyb0, vinv255);
+            float32x4_t vbl0 = vmulq_f32(vyn0, vsubq_f32(v1f, vyn0));
+            float32x4_t vgr0 = vmulq_f32(vfmaq_f32(vdupq_n_f32(gb0), vdupq_n_f32((gb1 - gb0) * 0.25f), vg_off), vfmaq_f32(v018, v22, vbl0));
+            float32x4_t vyv0 = vaddq_f32(vfmaq_f32(vyb0, vhf0, vmulq_f32(v38, vaddq_f32(vbl0, v006))), vaddq_f32(vgr0, v05));
+
+            float32x4_t vhf1 = vmaxq_f32(vn065, vminq_f32(vp065, vmulq_f32(vsubq_f32(vld1q_f32(l20 + x0 + 4), vlu1), vrcpq_exact_f32(vaddq_f32(vlu1, v003)))));
+            float32x4_t vyn1 = vmulq_f32(vyb1, vinv255);
+            float32x4_t vbl1 = vmulq_f32(vyn1, vsubq_f32(v1f, vyn1));
+            float32x4_t vgr1 = vmulq_f32(vfmaq_f32(vdupq_n_f32(gb1), vdupq_n_f32((gb2 - gb1) * 0.25f), vg_off), vfmaq_f32(v018, v22, vbl1));
+            float32x4_t vyv1 = vaddq_f32(vfmaq_f32(vyb1, vhf1, vmulq_f32(v38, vaddq_f32(vbl1, v006))), vaddq_f32(vgr1, v05));
+
+            uint16x4_t u16_0 = vqmovun_s32(vcvtq_s32_f32(vyv0));
+            uint16x4_t u16_1 = vqmovun_s32(vcvtq_s32_f32(vyv1));
+            uint8x8_t  u8_8  = vqmovn_u16(vcombine_u16(u16_0, u16_1));
+            vst1_u8(oY + x0, u8_8);
+            uint16x8_t w16 = vmovl_u8(u8_8);
+            vchk = vaddq_u32(vchk, vaddl_u16(vget_low_u16(w16), vget_high_u16(w16)));
+        }
+        chk += (uint64_t)vaddvq_u32(vchk);
+        /* Right border pixels scalar for exact boundary clamping */
+        for (; hx < HALF_W; hx++) {
+            int hl = hx - 1, hrr = hx + 1 < HALF_W ? hx + 1 : HALF_W - 1;
+            float yc = tmp_h[hx] * 0.75f, lc = tmp_l[hx] * 0.75f;
+            float y_up[2] = { yc + tmp_h[hl] * 0.25f, yc + tmp_h[hrr] * 0.25f };
+            float l_up[2] = { lc + tmp_l[hl] * 0.25f, lc + tmp_l[hrr] * 0.25f };
+            int x0 = hx << 1;
+            int gx0 = (x0 >> 2) & GRAIN_MASK, gx1 = (gx0 + 1) & GRAIN_MASK;
+            float gbase = rgY[gx0], dg = (rgY[gx1] - gbase) * 0.25f;
+            int gph = x0 & 3;
+            for (int p = 0; p < 2; p++) {
+                float yb_v = y_up[p], lu = l_up[p];
+                float hf = (l20[x0 + p] - lu) / (lu + 0.03f);
+                if (hf > 0.65f) hf = 0.65f; else if (hf < -0.65f) hf = -0.65f;
+                float yn = yb_v * (1.0f / 255.0f), bell = yn * (1.0f - yn);
                 float grn = (gbase + dg * (float)(gph + p)) * (0.18f + 2.2f * bell);
                 float yv = yb_v + hf * (38.0f * (bell + 0.06f)) + grn + 0.5f;
                 int yi = (int)yv; if (yi < 0) yi = 0; else if (yi > 255) yi = 255;
@@ -4250,19 +4680,19 @@ int c_main(int argc, char **argv) {
             wbB_ov = (double)parse_dec(argv[5]) / 10000.0;
             if (wbR_ov > 0.0 && wbB_ov > 0.0) wb_src = "CLI";
         }
-        /* Optional 7th arg: path to LookLab Pxx.PHF (10,240 B) multi-roll stock pack! */
+        /* Optional 7th arg: path to LookLab Pxx.PHF (v2 226,304 B or legacy v1 10,240 B) multi-roll stock pack! */
         if (argc >= 7) {
             int pfd = (int)sys_openat(argv[6], O_RDONLY, 0);
             if (pfd >= 0) {
-                static struct a53_stock_pack cli_pack;
+                static uint8_t cli_pack_buf[A53_PACK_V2_LEN] __attribute__((aligned(64)));
                 size_t pgot = 0;
-                while (pgot < sizeof(cli_pack)) {
-                    int64_t n = sys_read(pfd, (uint8_t *)&cli_pack + pgot, sizeof(cli_pack) - pgot);
+                while (pgot < sizeof(cli_pack_buf)) {
+                    int64_t n = sys_read(pfd, cli_pack_buf + pgot, sizeof(cli_pack_buf) - pgot);
                     if (n <= 0) break;
                     pgot += (size_t)n;
                 }
                 sys_close(pfd);
-                if (pgot == sizeof(cli_pack)) validate_and_accept_pack(&cli_pack);
+                validate_and_accept_pack_buf(cli_pack_buf, pgot);
             }
         }
         ddr_cached = (uint8_t *)sys_mmap(NULL, 44 * 1024 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -4328,22 +4758,30 @@ int c_main(int argc, char **argv) {
                                 g_inv_rng[k] = 1.0f / (4095.0f - (float)blv[k]);
                             }
                         }
-                        /* Load active roll's P{jj}.PHF stock pack staged by MN at Pool-3 +0x02bb0000!
+                        /* Load active roll's P{jj}.PHF stock pack staged by MN at Pool-3 +0x02b40000!
+                         * Supports both v2 (226,304 B with pre-baked 33^3 LUT) and legacy v1 (10,240 B).
                          * Use uncached fd_sync (O_SYNC) so warm A53 L2 cache can NEVER return a stale
                          * previous-roll P{jj}.PHF when Pool-3 reuses the exact same physical address! */
                         if (ddr_zero_copy_ok && u0[14] == A53_PACK_MAGIC) {
-                            static struct a53_stock_pack card_pack __attribute__((aligned(64)));
+                            static uint8_t card_pack_buf[A53_PACK_V2_LEN] __attribute__((aligned(64)));
                             uint64_t pk_phys = phys_used + A53_PACK_OFF;
                             uint64_t pk_base = pk_phys & ~0xfffULL, pk_off = pk_phys & 0xfffULL;
-                            size_t pk_mlen = (size_t)((sizeof(card_pack) + pk_off + 4095ULL) & ~4095ULL);
+                            size_t pk_mlen = (size_t)((A53_PACK_V2_LEN + pk_off + 4095ULL) & ~4095ULL);
                             void *mpk = sys_mmap(NULL, pk_mlen, PROT_READ, MAP_SHARED, fd_sync, (int64_t)pk_base);
-                            if (!((int64_t)mpk < 0 && (int64_t)mpk > -4096)) {
-                                ddr_read_aligned(&card_pack, (const uint8_t *)mpk + pk_off, sizeof(card_pack));
-                                sys_munmap(mpk, pk_mlen);
-                            } else {
-                                ddr_read_aligned(&card_pack, ddr_cached + A53_PACK_OFF, sizeof(card_pack));
+                            const uint8_t *pk_src = (!((int64_t)mpk < 0 && (int64_t)mpk > -4096))
+                                ? ((const uint8_t *)mpk + pk_off)
+                                : (ddr_cached + A53_PACK_OFF);
+                            /* Read v1 header first to check version; only copy full 221 KiB when v2! */
+                            ddr_read_aligned(card_pack_buf, pk_src, A53_PACK_LEN);
+                            size_t pk_len = A53_PACK_LEN;
+                            const struct a53_stock_pack *hdr_p = (const struct a53_stock_pack *)card_pack_buf;
+                            if (hdr_p->magic == A53_PACK_MAGIC && hdr_p->version == A53_PACK_V2_VERSION) {
+                                ddr_read_aligned(card_pack_buf + A53_PACK_LEN, pk_src + A53_PACK_LEN,
+                                                 A53_PACK_V2_LEN - A53_PACK_LEN);
+                                pk_len = A53_PACK_V2_LEN;
                             }
-                            validate_and_accept_pack(&card_pack);
+                            if (!((int64_t)mpk < 0 && (int64_t)mpk > -4096)) sys_munmap(mpk, pk_mlen);
+                            validate_and_accept_pack_buf(card_pack_buf, pk_len);
                             slot_idx = u0[15];
                         }
                         uint32_t ori_v = u0[16] & 0xffffu;
@@ -4381,7 +4819,7 @@ int c_main(int argc, char **argv) {
 
     r_str("=== OM-3 A53 64-BIT MULTI-ROLL ENGINE v3 (");
     r_str(g_pack.stock_name);
-    r_str(g_pack_from_card ? " [PHF]" : " [BUILTIN]");
+    r_str(g_lut33_prebaked ? " [PHF-v2 LUT]" : (g_pack_from_card ? " [PHF]" : " [BUILTIN]"));
     if (slot_idx < 20u) { r_str(" slot="); r_u64(slot_idx); }
     r_str(" cat="); r_u64(g_pack.category);
     r_str(") ===\n");

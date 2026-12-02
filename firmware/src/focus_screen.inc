@@ -724,6 +724,9 @@ fs_captured_tile:
  bne fs_wait_picker
  mov d3,(24,sp)
  mov d3,a1
+ clr d0
+ mov d0,(FB_CACHE)
+ mov d0,(FB_CACHE+12)               /* invalidate Filmbox page cache overwritten by 320x240 darkroom preview! */
  mov (A53_PROG),d0
  call a53_prog_draw,[d2,d3,a2,a3],96
  jmp fs_mapped

@@ -546,7 +546,19 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     # ROM artwork is read directly. Opening the picker never borrows focus/card pixels.
     def asset(label, data):
         return ' .balign 4\n'+label+':\n'+db(data)
-    surround, surround_palette, frame_runs, frame_words, frame_palette = gate_surround()
+    surround, surround_palette, frame_runs, frame_words, frame_palette, rim_bg_idx = gate_surround()
+    meta_face = ImageFont.truetype(zh_cn.FONT, 19, index=2)
+    def meta_strip(labels):
+        out_b = bytearray()
+        for text in labels:
+            bits = Image.new('1', (104, 24), 0)
+            ImageDraw.Draw(bits).text((52, 12), text, font=meta_face, fill=1, anchor='mm')
+            out_b.extend(bits.tobytes())
+        return bytes(out_b)
+    meta_mode = meta_strip(['机内模拟', '物理暗房'])
+    meta_cat = meta_strip(['彩色负片', '彩色反转片', '电影胶片', '一次成像', '标准配方'])
+    meta_iso = meta_strip(['ISO 50', 'ISO 64', 'ISO 100', 'ISO 160', 'ISO 200', 'ISO 250',
+                           'ISO 400', 'ISO 500', 'ISO 800', 'ISO 1600', 'ISO 3200', 'ISO AUTO'])
     from film_style_tables import tables as film_style_tables, light_table
     (out/'film_styles.lut').write_bytes(film_style_tables())
     (out/'film_light.lut').write_bytes(light_table())
@@ -556,12 +568,16 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
               ('fb_hint_on',hints[0]), ('fb_hint_off',hints[1]),
               ('fb_lanes',gate_frames()), ('fb_captions',captions),
               ('fb_names',b''.join(name.encode().ljust(16,b'\0') for name,_ in looks))]
+    meta_assets = [('fb_meta_mode',meta_mode), ('fb_meta_cat',meta_cat), ('fb_meta_iso',meta_iso)]
     scp = Image.new('1',(58,30))
     ImageDraw.Draw(scp).text((1,1), '胶卷', font=ImageFont.truetype(zh_cn.FONT,27,index=2), fill=1, anchor='lt')
     scp = bytes(10 if ink else 0 for ink in scp.getdata())
     (out/'fb_scp.inc').write_text(db(mkicons.encode11(scp,58,30)))
     (out/'fb_art.inc').write_text(' .section .fb_runtime,"ax"\n' +
-        ''.join(asset(k,v) for k,v in assets) + f'.set FB_LOOK_COUNT, {len(looks)}\n')
+        ''.join(asset(k,v) for k,v in assets) +
+        ' .section .ext13,"ax"\n' +
+        ''.join(asset(k,v) for k,v in meta_assets) +
+        f'.set FB_LOOK_COUNT, {len(looks)}\n.set FB_RIM_BG, {rim_bg_idx}\n')
     subprocess.run([P.AS, *assembler_flags, '-I', out, '-I', HERE / 'src', '-o', out / 'p.o', HERE / 'src' / 'editor.s'], check=True)
     objects = [out / 'p.o']
     if shift_mosaic_lab:
@@ -1403,6 +1419,7 @@ def make_xblock(out, sy, xtag, assembler_flags):
     PC-relative to the firmware), check that relocating the first link gives the second, and pack the block."""
     ext = dict(getter=0x60063380, facade=0x60b8696a, fopen=sy['fopen'], fread=sy['fread'], fclose=sy['fclose'], malloc=0x60024068, sd_crc=sy['sd_crc'], gd_mode=sy['gd_mode'], VDESC=0xa4cf688c, VSTOCK_P=0xa4cf6210, VSTOCK_S=1660, AXIS=684, EDK=687, WL_BLK=sy['wl_blk'], fx_tail=sy['fx_tail'], fx_back=sy['fx_back'], lv_skip=sy['lv_skip'], c11_ret=0x60504edb,
                STATE=sy['STATE'], HMAX=sy['HMAX'], POOL=sy['POOL'], MAGIC=sy['MAGIC'], BUFIDX=0x604afdf9, SF_ENT=0x604be2aa, LOCK=0x60075f73, UNLOCK=0x60075fbc, WINMAP=0x60071018, FLUSH=0x60070e69, free=0x6002409a,
+               NOTIFY_MGR=0x60bb4965, NOTIFY_BEGIN=0x60bb786d, NOTIFY_END=0x60bb788d,
                SEL=0x6052cf39, fwrite=0x608d4da9, PF_CAPTO=sy['pf_capto'], PF_CAP=sy['pf_cap'], E_LK=sy['e_lk'], E_RET=sy['e_ret'], E_RST=sy['e_rst'], REFRESH=0x611b20ea, XT_TAB=sy['xt_tab'], EMARK=680, EMAGIC=0x45334d4f,
                FL_HAS=sy['fl_has'], FACADE=0x60b8696a, AGET=0x603f039d, TXGET=0x604cd921, TXATT=0x604bc0cf, TXPF=0x604b77fb, TWO=sy['TWO'], TW_LEN=sy['TW_LEN'], FV0=sy['FV0'],
                WB_V=sy['wb_v'], wb_wtk=sy['wb_wtk'], wb_wem=sy['wb_wem'], HL_RUN=sy['hl_run'], BD_RUN=sy['bd_run'], TYPEMAP=0x60555b58,

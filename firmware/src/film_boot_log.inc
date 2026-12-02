@@ -10,7 +10,7 @@ fb_boot2: .asciz "C:\\OM3MOD\\FILMBT2.BIN"
 fb_boot3: .asciz "C:\\OM3MOD\\FILMBT3.BIN"
 fb_update_mode: .asciz "r+"
 .balign 4
-fb_boot_state: .space 32
+fb_boot_state: .space 36
 .set J_STATE,fb_boot_state+0x40000000
 fb_boot_record: .space 64
 .set J_REC,fb_boot_record+0x40000000
@@ -35,8 +35,17 @@ fb_boot_sample:
  mov (USCLK),d1
  sub d1,d0
  and 0x7fffffff,d0
+ mov (FB_CRUMB+8),d2
+ mov (J_STATE+32),d3
+ cmp d3,d2
+ bne 11f
  cmp 1000000,d0
  bcs fb_boot_end
+ bra 12f
+11:
+ cmp 100000,d0
+ bcs fb_boot_end
+12:
  mov d1,(J_STATE+8)
  mov (J_STATE),d0
  cmp 0,d0
@@ -103,6 +112,10 @@ fb_boot_ready:
  mov (FB_Q_WRITE),d3
  mov (J_STATE+28),a0
  cmp a0,d3
+ bne 1f
+ mov (FB_CRUMB+8),d3
+ mov (J_STATE+32),a0
+ cmp a0,d3
  beq fb_boot_end
 1:
  mov J_REC,a2
@@ -115,7 +128,7 @@ fb_boot_ready:
  mov d3,(12,a2)
  mov d0,(16,a2)
  mov d1,(20,a2)
- .irp field,FB_SLOT,FB_PAINTED,FB_Q_WRITE,FB_Q_READ,FB_Q_PEAK,FB_Q_DROPS,FB_LAG+4,FB_LAG+8,FB_COPY_US
+ .irp field,FB_SLOT,FB_PAINTED,FB_Q_WRITE,FB_Q_READ,FB_Q_PEAK,FB_Q_DROPS,FB_CRUMB,FB_CRUMB+4,FB_CRUMB+8
  mov (\field),d0
  mov d0,(24,a2)
  inc4 a2
@@ -157,6 +170,8 @@ fb_boot_ready:
  mov d0,(J_STATE+24)
  mov (J_REC+32),d0
  mov d0,(J_STATE+28)
+ mov (J_REC+56),d0
+ mov d0,(J_STATE+32)
 3:
  mov a3,a0
  call fclose,[d2,a2,a3],16

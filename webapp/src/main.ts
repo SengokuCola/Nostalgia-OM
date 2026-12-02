@@ -1,6 +1,6 @@
 import { loadGallery, refreshRawThumbnail, storePhotos, storeRemoval, type ImportedPhoto } from './gallery-store';
 import { rawReference, type RawPreview } from './raw';
-import { drawRollLabel, parseLabel, styles, type BoxLabel } from './boxlabel';
+import { drawRollLabel, hasRollIcon, parseLabel, styles, type BoxLabel } from './boxlabel';
 import { filmEffects, effectNames } from './film-effects';
 // Modified by SengokuCola for the Caduceus for OM-3 fork.
 import './style.css';
@@ -143,7 +143,7 @@ const LISTS: Lists = (() => {
   if (n) libNotice = (libNotice ? libNotice + ' ' : '') + `Film sims now set Sharp (firmware v0.22): ${n} of your film looks got their film's value.`;
 })();
 const STORE_CABINET = 'caduceus.om3.cabinet.v1';
-const STORE_SEEDED_FILMS = 'caduceus.om3.seeded-films.v1';
+const STORE_SEEDED_FILMS = 'caduceus.om3.seeded-films.v2';
 let cabinet = new RollCabinet();
 let looseRoll: Look | undefined;
 function restoreCabinet(raw: string) {
@@ -1415,6 +1415,33 @@ function buildPreview() {
   void restoreGallery();
 }
 
+async function fetchOrfBlob(url: string): Promise<Blob> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.blob();
+  } catch (directErr) {
+    // Fallback for proxies / embedded webviews that abort single responses > ~16 MB:
+    // fetch the full RAW file in 4 MB HTTP Range chunks.
+    const CHUNK = 4 * 1024 * 1024;
+    const first = await fetch(url, { headers: { Range: `bytes=0-${CHUNK - 1}` } });
+    if (first.status === 200) return await first.blob();
+    if (first.status !== 206) throw directErr;
+    const cr = first.headers.get('content-range');
+    const totalMatch = cr?.match(/\/(\d+)$/);
+    if (!totalMatch) throw directErr;
+    const total = Number(totalMatch[1]);
+    const chunks: ArrayBuffer[] = [await first.arrayBuffer()];
+    for (let offset = chunks[0].byteLength; offset < total; offset += CHUNK) {
+      const end = Math.min(total - 1, offset + CHUNK - 1);
+      const part = await fetch(url, { headers: { Range: `bytes=${offset}-${end}` } });
+      if (part.status !== 206 && part.status !== 200) throw directErr;
+      chunks.push(await part.arrayBuffer());
+    }
+    return new Blob(chunks, { type: 'image/x-olympus-orf' });
+  }
+}
+
 let photoRequest = 0;
 async function pickImage(id: string) {
   const request = ++photoRequest;
@@ -1436,11 +1463,22 @@ async function pickImage(id: string) {
   try {
     if (!photo.orf && photo.orfUrl) {
       view.photoChanged?.('正在读取 ' + photo.label);
-      const res = await fetch(photo.orfUrl);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (request !== photoRequest) return;
-      photo.orf = new File([blob], `${photo.id}.ORF`, { type: 'image/x-olympus-orf' });
+      try {
+        const blob = await fetchOrfBlob(photo.orfUrl);
+        if (request !== photoRequest) return;
+        photo.orf = new File([blob], `${photo.id}.ORF`, { type: 'image/x-olympus-orf' });
+      } catch (orfErr) {
+        if (request !== photoRequest) return;
+        if (!photo.thumbnail) throw orfErr;
+        // Fall back to the companion JPG preview if RAW cannot be fetched in this environment
+        cachedRaw = undefined;
+        const fallbackImg = new Image();
+        fallbackImg.src = photo.thumbnail;
+        await fallbackImg.decode();
+        if (request !== photoRequest) return;
+        showPreviewPhoto(fallbackImg, `${photo.id}.jpg（RAW 暂不可用）`);
+        return;
+      }
     }
     if (photo.orf) {
       view.photoChanged?.('正在显影 ' + photo.label);
@@ -1935,6 +1973,18 @@ function deleteRoll() {
 }
 
 let shelfSignature = '';
+let lastSelectedSlot = -2;
+
+function updateCurrentRollsNav() {
+  const strip = document.getElementById('current-rolls');
+  const prev = document.getElementById('current-rolls-prev') as HTMLButtonElement | null;
+  const next = document.getElementById('current-rolls-next') as HTMLButtonElement | null;
+  if (!strip || !prev || !next) return;
+  const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+  prev.disabled = strip.scrollLeft <= 1;
+  next.disabled = maxScroll <= 1 || strip.scrollLeft >= maxScroll - 1;
+}
+
 function renderShelf() {
   const shelf = document.getElementById('roll-shelf');
   if (!shelf) return;
@@ -1961,11 +2011,15 @@ function renderShelf() {
     let sub = detail;
     if (phys) {
       const spec = getStockSpec(look.physical!.stockId);
-      const modeTag = spec.kind === 'instant'
-        ? '物理 · 一次成像'
-        : look.physical!.computeMode === 'om3_h10_fast'
-          ? '物理 · 快速'
-          : '物理 · 真实';
+      const baseTag = look.physical!.computeMode === 'om3_h10_fast' ? '物理 · 快速' : '物理 · 真实';
+      const typeTag = spec.category === 'slide'
+        ? '反转'
+        : spec.category === 'cinema'
+          ? '电影'
+          : spec.category === 'instant'
+            ? '拍立得'
+            : '';
+      const modeTag = typeTag ? `${baseTag} · ${typeTag}` : baseTag;
       sub = detail ? `${modeTag} · ${detail}` : modeTag;
     }
     return h('button', {class: 'roll-pick', 'aria-pressed': String(active), onclick}, mark,
@@ -1977,8 +2031,8 @@ function renderShelf() {
   };
 
   const makeRow = ({ look, slot }: { look: Look; slot: number }) =>
-    h('div', { class: 'roll-row' },
-      pick(look, slot >= 0 ? '已装入当前盒' : look.boxLabel?.caption || '', look === selected, () => selectRoll(look)),
+    h('div', { class: slot >= 0 ? 'roll-row is-loaded' : 'roll-row' },
+      pick(look, look.boxLabel?.caption || '', look === selected, () => selectRoll(look)),
       h('button', {
         class: 'roll-place',
         disabled: slot >= 0 || used === slots.length,
@@ -1990,13 +2044,25 @@ function renderShelf() {
   shelf.replaceChildren(...rows.map(makeRow));
   if (!rows.length) shelf.append(h('p', {class: 'help'}, '胶卷库为空，点击「新增」创建第一卷。'));
 
-  $('#current-rolls').replaceChildren(...slots.flatMap((look, slot) => look ?
+  const currentRollsEl = $('#current-rolls');
+  const prevScrollLeft = currentRollsEl.scrollLeft;
+  const currentItems = slots.flatMap((look, slot) => look ?
     [h('div', {class: 'roll-row'},
       pick(look, look.boxLabel?.caption || '', slot === selectedSlot, () => {
         selectSlot(Math.floor(slot / PER), slot % PER); renderAll();
       }),
       h('button', {class: 'roll-place', 'aria-label': '取出 ' + look.name, title: '从当前盒取出',
-        onclick: () => takeOutRoll(look, slot)}, '−'))] : []));
+        onclick: () => takeOutRoll(look, slot)}, '−'))] : []);
+  currentRollsEl.replaceChildren(...currentItems);
+  if (!currentItems.length) currentRollsEl.append(h('p', {class: 'help'}, '当前胶卷盒为空，从下方点击 ＋ 装入。'));
+  currentRollsEl.scrollLeft = prevScrollLeft;
+  if (selectedSlot >= 0 && selectedSlot !== lastSelectedSlot) {
+    const activeCard = currentRollsEl.querySelector('.roll-row:has([aria-pressed="true"])') as HTMLElement | null;
+    activeCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }
+  lastSelectedSlot = selectedSlot;
+  updateCurrentRollsNav();
+  requestAnimationFrame(updateCurrentRollsNav);
 }
 
 function nameDialog(title: string, value: string, ok: string, done: (name: string) => void) {
@@ -3001,10 +3067,25 @@ async function handleHash() {
 export function startLookLab(options: LookLabView, mount: () => void) {
   view = options;
   mount();
-  // Clean up legacy redundant physical-only seeds (Ektar/Gold/Portra/C200/Instax now live inside the unified rolls as defaults)
+  // Clean up legacy redundant physical-only seeds & removed built-in films
   const legacyDupOrigins = new Set([
     'physical:ektar_ultra', 'physical:gold_ultra', 'physical:gold_portra',
     'physical:portra400_portra', 'physical:fuji_c200_ca', 'physical:instant_instax',
+    'film:Sensia 100', 'film:EliteChrome 200',
+  ]);
+  const removedBuiltinOrigins = new Set([
+    'film:Reala 100', 'film:Fuji Eterna', 'film:Candido 800',
+    'film:FP-100C', 'film:Lomo Color 400', 'film:LomoChrome 92',
+    'film:Nostalgic Neg', 'film:Superia 800', 'film:Superia 1600',
+    'film:Fuji 800Z', 'film:Agfa Vista 200',
+    'film:Classic Neg', 'film:Pro Neg Hi', 'film:Pro Neg Std',
+  ]);
+  const removedBuiltinNames = new Set([
+    'Reala 100', 'Fuji Eterna', 'Candido 800',
+    'FP-100C', 'Lomo Color 400', 'LomoChrome 92',
+    'Nostalgic Neg', 'Superia 800', 'Superia 1600',
+    'Fuji 800Z', 'Agfa Vista 200',
+    'Classic Neg', 'Pro Neg Hi', 'Pro Neg Std',
   ]);
   const placedLooks = new Set<Look>();
   for (const bank of Object.values(LISTS.lists)) {
@@ -3012,7 +3093,16 @@ export function startLookLab(options: LookLabView, mount: () => void) {
   }
   let cabinetChanged = false;
   for (const l of [...cabinet.rolls.keys()]) {
-    if (l.origin && legacyDupOrigins.has(l.origin) && !placedLooks.has(l)) {
+    const isRemoved = (l.origin && removedBuiltinOrigins.has(l.origin))
+      || (!l.origin && removedBuiltinNames.has(l.name));
+    if (isRemoved) {
+      for (const bank of Object.values(LISTS.lists)) {
+        for (const row of bank) row.forEach((item, i) => { if (item === l) row[i] = null; });
+      }
+      cabinet.rolls.delete(l);
+      if (looseRoll === l) looseRoll = undefined;
+      cabinetChanged = true;
+    } else if (l.origin && legacyDupOrigins.has(l.origin) && !placedLooks.has(l)) {
       cabinet.rolls.delete(l);
       if (looseRoll === l) looseRoll = undefined;
       cabinetChanged = true;
@@ -3024,6 +3114,16 @@ export function startLookLab(options: LookLabView, mount: () => void) {
     cabinet.register(makePhysicalLook('vision3_500t_2383'));
     cabinetChanged = true;
   }
+  // One-time stock label refresh for newly added real-packaging icons (physical rolls + Roland Violet)
+  try {
+    const LABEL_V4_KEY = 'caduceus.om3.stock-labels.v4';
+    if (!localStorage.getItem(LABEL_V4_KEY)) {
+      for (const look of cabinet.rolls.keys()) {
+        if (applyStockLabel(look)) cabinetChanged = true;
+      }
+      localStorage.setItem(LABEL_V4_KEY, '1');
+    }
+  } catch { /* localStorage blocked */ }
   // One-time upgrade: enable exact official Datasheet (真实模拟) as default on untouched built-in rolls,
   // upgrade any previously fallback-assigned stockId, and migrate legacy defaults ('full' -> 'isp_equiv', 'layer_sep' -> 'usgs')
   try {
@@ -3066,11 +3166,54 @@ export function startLookLab(options: LookLabView, mount: () => void) {
       localStorage.setItem(PHYS_DFLT_KEY, '1');
     }
   } catch { /* localStorage blocked */ }
+  // One-time default shelf ordering:
+  //   Tier 0: Physical (物理真实) rolls first
+  //   Tier 1: Non-physical rolls with custom/packaging icons
+  //   Tier 2: Non-physical rolls without custom icons (generic FILM 35 mm)
+  try {
+    const ORDER_V2_KEY = 'caduceus.om3.shelf-order.v2';
+    if (!localStorage.getItem(ORDER_V2_KEY)) {
+      const tierOf = (l: Look) => (isPhysicalActive(l) ? 0 : hasRollIcon(l) ? 1 : 2);
+      const entries = [...cabinet.rolls.entries()];
+      const sorted = entries
+        .map((entry, idx) => ({ entry, tier: tierOf(entry[0]), idx }))
+        .sort((a, b) => (a.tier - b.tier) || (a.idx - b.idx))
+        .map((item) => item.entry);
+      cabinet.rolls.clear();
+      for (const [look, id] of sorted) cabinet.rolls.set(look, id);
+      cabinetChanged = true;
+      localStorage.setItem(ORDER_V2_KEY, '1');
+    }
+  } catch { /* localStorage blocked */ }
   if (cabinetChanged) save();
 
   document.getElementById('roll-mode-om3')?.addEventListener('click', () => setCurrentRollMode('om3'));
   document.getElementById('roll-mode-phys')?.addEventListener('click', () => setCurrentRollMode('physical'));
   document.getElementById('roll-reset-default')?.addEventListener('click', () => resetCurrentRoll());
+
+  const currentRollsStrip = document.getElementById('current-rolls');
+  if (currentRollsStrip) {
+    const scrollStripBy = (dir: -1 | 1) => {
+      const step = Math.max(180, Math.floor(currentRollsStrip.clientWidth * 0.78));
+      currentRollsStrip.scrollBy({ left: dir * step, behavior: 'smooth' });
+    };
+    document.getElementById('current-rolls-prev')?.addEventListener('click', () => scrollStripBy(-1));
+    document.getElementById('current-rolls-next')?.addEventListener('click', () => scrollStripBy(1));
+    currentRollsStrip.addEventListener('scroll', updateCurrentRollsNav, { passive: true });
+    currentRollsStrip.addEventListener('scrollend', updateCurrentRollsNav, { passive: true });
+    currentRollsStrip.addEventListener('wheel', (e) => {
+      if (currentRollsStrip.scrollWidth <= currentRollsStrip.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        currentRollsStrip.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(updateCurrentRollsNav).observe(currentRollsStrip);
+    } else {
+      window.addEventListener('resize', updateCurrentRollsNav);
+    }
+  }
 
   initPhysicalMode({
     onChange: schedulePreview,

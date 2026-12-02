@@ -99,19 +99,8 @@ fb_event:
  mov d1,d0
  and 3,d0
  beq 3f
- /* Key release (and 3 == 1): flush deferred fb_apply once >= 180ms elapsed since last sx_set. */
- cmp 1,d0
- bne fb_take
- mov (FB_APPLY_DIRTY),d0
- cmp 0,d0
- beq fb_take
- mov (FB_LAST_APPLY_US),d0
- mov (USCLK),d1
- sub d1,d0
- and 0x7fffffff,d0
- cmp 180000,d0
- bcs fb_take
- jmp fb_apply
+ /* Isolation test: do NOT call sx_set on directional key release; commit once on OK! */
+ bra fb_take
 3:
  /* Up/left step back; down/right step forward. */
  btst 4,d1
@@ -174,21 +163,16 @@ fb_steps:
  bne 2b
  mov d2,(FB_DIRECTION)
  mov d0,(FB_SLOT)
- /* Rate-limit heavy sx_set/manager calls to <= 1 per 250ms during rapid mashing (prevents RTOS queue flood). */
- mov (FB_LAST_APPLY_US),d0
- cmp 0,d0
- beq 3f
- mov (USCLK),d1
- sub d1,d0
- and 0x7fffffff,d0
- cmp 250000,d0
- bcc 3f
+ mov 2,d1
+ mov d1,(FB_CRUMB)
+ mov d0,(FB_CRUMB+4)
+ mov (FB_CRUMB+8),d1
+ inc d1
+ mov d1,(FB_CRUMB+8)
+ /* No live preview during browsing: commit selected roll once on OK or half-press close. */
  mov 1,d0
  mov d0,(FB_APPLY_DIRTY)
  jmp fb_take
-3:
- /* Preserve FB_OFF state while browsing rolls; only long-press OK toggles filters ON/OFF! */
- jmp fb_apply
 /* The shooting router timestamps the press. Genifa's periodic message 1
  * reaches the GUI task even when the physical key sends no repeat reports. */
 .set FB_HOLD_US,1500000
@@ -365,6 +349,8 @@ fb_last_apply_us: .long 0
 .set FB_LAST_APPLY_US,fb_last_apply_us+0x40000000
 fb_apply_dirty: .long 0
 .set FB_APPLY_DIRTY,fb_apply_dirty+0x40000000
+fb_crumb: .long 0,0,0
+.set FB_CRUMB,fb_crumb+0x40000000
 
 .section .ext13,"ax"
 fb_apply:
@@ -420,10 +406,21 @@ fb_apply:
 7:
  movbu (a1),d1
 5:
+ mov 3,d0
+ mov d0,(FB_CRUMB)
+ mov d1,(FB_CRUMB+4)
+ mov (FB_CRUMB+8),d0
+ inc d0
+ mov d0,(FB_CRUMB+8)
  mov (rc_in),a0
  mov 0,a1
  mov 901,d0
  call sx_set,[d2,d3,a2,a3],68
+ mov 4,d0
+ mov d0,(FB_CRUMB)
+ mov (FB_CRUMB+8),d0
+ inc d0
+ mov d0,(FB_CRUMB+8)
  bra fb_take
 fb_key_open:
  mov (FB_DISPLAY_MASK),d0
@@ -555,6 +552,19 @@ fb_set_position:
 1:
  ret [d2,d3,a2,a3],24
 fb_open_color:
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ bne fb_take                        /* never steal FB_PAGES or call sx_set while A53 darkroom is active! */
+ .endif
+ clr d0
+ mov d0,(FB_CACHE)
+ mov d0,(FB_CACHE+12)               /* always repaint fresh Filmbox geometry on open (zero stale-cache glitch!) */
+ mov 1,d0
+ mov d0,(FB_CRUMB)
+ mov (FB_CRUMB+8),d0
+ inc d0
+ mov d0,(FB_CRUMB+8)
  mov (FB_DISPLAY_MASK),d0
  cmp 2,d0
  beq fb_take
@@ -644,7 +654,7 @@ fb_open_off:
  mov d0,(FB_ARMED)
  mov d0,(FS_ON)
 10:
- jmp fb_apply
+ jmp fb_take
 fb_take:
  mov 1,d0
  ret [d2,d3,a2,a3],28
@@ -688,6 +698,11 @@ fb_find:
  ret [d2,d3,a2,a3],24
 
 fb_close:
+ mov 5,d0
+ mov d0,(FB_CRUMB)
+ mov (FB_CRUMB+8),d0
+ inc d0
+ mov d0,(FB_CRUMB+8)
  clr d0
  mov d0,(FB_APPLY_DIRTY)
  clr d0
@@ -1278,6 +1293,9 @@ fb_lane_end:
 
 .section .ext12,"ax"
 fb_footer:
+ mov (8,sp),d0
+ and 31,d0
+ call fb_rim_meta,[d2,d3,a2,a3],40
  mov (4,sp),a1
  mov fb_hint_on,a0
  mov (8,sp),d0
@@ -1748,6 +1766,237 @@ fb_head: .asciz "Custom"
 fb_rainbow_lut:
  .long 0xcb766776,0xc77f597f,0xc3884a88,0xbc913f91,0xb09c369c,0xa4a72da7,0x7c9a469a,0x548c5e8c
  .long 0x3d857785,0x37838f83,0x3182a782,0x417eb07e,0x517bb97b,0x657abd7a,0x7f7cbc7c,0x997ebb7e
+/* Physical stock_index (0..22) -> category (0=负片, 1=反转片, 2=电影, 3=拍立得) and ISO index (0..10) */
+fb_stock_cat:
+ .byte 0,0,0,0,0,2,3,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,2
+fb_stock_iso:
+ .byte 2,4,4,6,4,7,8,3,8,9,10,6,6,6,2,1,2,2,0,4,5,4,7
+.balign 2
+fb_iso_vals:
+ .hword 50,64,100,160,200,250,400,500,800,1600,3200
+.balign 4
+/* fb_rim_meta: draw Mode | Category | ISO metadata bar on FB_RIM directly below the transparent
+ * live-view window (x=298..873, y=548..579). Input d0 = 1-based slot (1..20). Frame 40. */
+.section .ext13,"ax"
+fb_rim_meta:
+ cmp 1,d0
+ bcs fb_rm_ret
+ cmp 20,d0
+ bhi fb_rm_ret
+ add -1,d0
+ mov d0,(4,sp)                      /* (4,sp) = 0-based slot j */
+ mov (FB_PAGES),a2
+ cmp 0,a2
+ beq fb_rm_ret
+ add FB_RIM_OFFSET,a2
+ mov a2,(8,sp)                      /* (8,sp) = rim_base (uncached) */
+ mov (-4,a2),d0
+ asl 4,d0
+ mov d0,(12,sp)                     /* (12,sp) = row pitch in bytes */
+ /* 1. Clear matte strip x=300..871 (572px = 143 words), y=548..579 (32 rows) to FB_RIM_BG */
+ mov 548,d1
+ mulu d1,d0
+ add d0,a2
+ add 300,a2
+ mov FB_RIM_BG,d1
+ mov d1,d2
+ asl 8,d2
+ or d2,d1
+ mov d1,d2
+ asl 16,d2
+ or d2,d1                           /* d1 = 4x FB_RIM_BG */
+ mov 32,d3
+fb_rm_clr_row:
+ mov a2,a1
+ mov 143,d2
+fb_rm_clr_w:
+ mov d1,(a1)
+ inc4 a1
+ add -1,d2
+ bne fb_rm_clr_w
+ mov (12,sp),d0
+ add d0,a2
+ add -1,d3
+ bne fb_rm_clr_row
+ /* 2. Draw 2 subtle vertical dividers at x=490..491 and x=682..683, y=555..572 (18 rows), color 77 */
+ mov (8,sp),a2
+ mov (12,sp),d0
+ mov 555,d1
+ mulu d1,d0
+ add d0,a2
+ mov 77,d1
+ mov 18,d3
+fb_rm_div:
+ movbu d1,(490,a2)
+ movbu d1,(491,a2)
+ movbu d1,(682,a2)
+ movbu d1,(683,a2)
+ mov (12,sp),d0
+ add d0,a2
+ add -1,d3
+ bne fb_rm_div
+ /* 3. Resolve mode_id (d2), cat_id (d3), iso_id (16,sp) for slot j = (4,sp) */
+ clr d2                             /* default: mode 0 (机内模拟) */
+ mov 4,d3                           /* default: cat 4 (标准配方) */
+ mov 11,d0
+ mov d0,(16,sp)                     /* default: iso 11 (ISO AUTO) */
+ mov (4,sp),d0
+ mov PH_HAS_PHF,a0
+ movbu (d0,a0),d1
+ cmp 1,d1
+ bne fb_rm_nonphys
+ /* Physical roll: mode=1 (物理暗房), lookup stock_index in ph_buf if PH_HAVE */
+ mov 1,d2
+ clr d3                             /* fallback cat=0 (彩色负片) */
+ mov PH_HAVE,a0
+ movbu (a0),d1
+ cmp 0,d1
+ beq fb_rm_draw
+ asl 6,d0
+ mov ph_buf+32,a0
+ add d0,a0
+ movbu (5,a0),d0                    /* stock_index */
+ cmp 23,d0
+ bcc fb_rm_draw
+ mov fb_stock_cat,a1
+ movbu (d0,a1),d3
+ mov fb_stock_iso,a1
+ movbu (d0,a1),d0
+ mov d0,(16,sp)
+ bra fb_rm_draw
+fb_rm_nonphys:
+ /* Scan LOOKS.BIN 16-byte roll name for ISO number (50..3200) */
+ PVAL fb_rm_draw
+ mov (LPTR,a2),a0
+ cmp 0,a0
+ beq fb_rm_draw
+ add 1312,a0
+ mov (4,sp),d0
+ asl 4,d0
+ add d0,a0
+ mov 16,d1
+ clr d0                             /* parsed number */
+ mov 0,a1                           /* in_num flag */
+fb_rm_scan:
+ movbu (a0),d2
+ cmp 0,d2
+ beq fb_rm_scan_done
+ inc a0
+ cmp '0',d2
+ bcs fb_rm_notdig
+ cmp '9',d2
+ bhi fb_rm_notdig
+ add -'0',d2
+ mov d0,d3
+ asl2 d0
+ add d3,d0
+ add d0,d0                          /* d0 = d0 * 10 */
+ add d2,d0
+ mov 1,a1
+ bra fb_rm_scan_next
+fb_rm_notdig:
+ cmp 0,a1
+ bne fb_rm_scan_done
+fb_rm_scan_next:
+ add -1,d1
+ bne fb_rm_scan
+fb_rm_scan_done:
+ cmp 0,a1
+ beq fb_rm_nonphys_done
+ mov fb_iso_vals,a0
+ clr d1
+fb_rm_iso_cmp:
+ movhu (a0),d2
+ cmp d2,d0
+ beq fb_rm_iso_hit
+ add 2,a0
+ inc d1
+ cmp 11,d1
+ bne fb_rm_iso_cmp
+ bra fb_rm_nonphys_done
+fb_rm_iso_hit:
+ mov d1,(16,sp)
+fb_rm_nonphys_done:
+ clr d2                             /* restore mode=0 (机内模拟) */
+ mov 4,d3                           /* restore cat=4 (标准配方) */
+fb_rm_draw:
+ mov d2,(4,sp)                      /* save mode_id */
+ mov d3,(20,sp)                     /* save cat_id */
+ /* Compute base pointer for y=552 */
+ mov (8,sp),a2
+ mov (12,sp),d0
+ mov 552,d1
+ mulu d1,d0
+ add d0,a2
+ mov a2,(8,sp)                      /* (8,sp) = rim row y=552 */
+ /* Stamp 1: Mode at x=344 (amber-gold 79 if physical, white 78 if non-physical) */
+ mov (4,sp),d0
+ mov 312,d1
+ mulu d1,d0
+ mov fb_meta_mode,a0
+ add d0,a0
+ mov (8,sp),a1
+ add 344,a1
+ mov (12,sp),d0
+ mov 78,d1
+ mov (4,sp),d2
+ cmp 1,d2
+ bne 1f
+ mov 79,d1
+1:
+ call fb_rim_stamp,[d2,d3,a2,a3],24
+ /* Stamp 2: Category at x=534 (white 78) */
+ mov (20,sp),d0
+ mov 312,d1
+ mulu d1,d0
+ mov fb_meta_cat,a0
+ add d0,a0
+ mov (8,sp),a1
+ add 534,a1
+ mov (12,sp),d0
+ mov 78,d1
+ call fb_rim_stamp,[d2,d3,a2,a3],24
+ /* Stamp 3: ISO at x=724 (white 78) */
+ mov (16,sp),d0
+ mov 312,d1
+ mulu d1,d0
+ mov fb_meta_iso,a0
+ add d0,a0
+ mov (8,sp),a1
+ add 724,a1
+ mov (12,sp),d0
+ mov 78,d1
+ call fb_rim_stamp,[d2,d3,a2,a3],24
+fb_rm_ret:
+ ret [d2,d3,a2,a3],40
+
+/* fb_rim_stamp: stamp 104x24 1-bit MSB-first bitmap a0 onto 8-bit OSD1 a1 (row pitch d0, ink d1) */
+fb_rim_stamp:
+ add -104,d0                        /* row advance after 104px */
+ mov d0,(4,sp)
+ mov 24,d3
+fb_rs_row:
+ mov 13,d2
+fb_rs_byte:
+ movbu (a0),d0
+ inc a0
+ mov 8,a3
+fb_rs_bit:
+ btst 0x80,d0
+ beq 1f
+ movbu d1,(a1)
+1:
+ inc a1
+ add d0,d0
+ add -1,a3
+ bne fb_rs_bit
+ add -1,d2
+ bne fb_rs_byte
+ mov (4,sp),d0
+ add d0,a1
+ add -1,d3
+ bne fb_rs_row
+ ret [d2,d3,a2,a3],24
 .balign 2
 .include "fb_art.inc"
 .set FB_RIM_OFFSET,128+2*FB_PAGE_BYTES+FB_LOOK_COUNT*6400

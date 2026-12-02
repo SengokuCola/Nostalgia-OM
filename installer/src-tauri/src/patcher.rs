@@ -1,0 +1,701 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::frames;
+
+pub const STOCK_NAME: &str = "OLY_E_147_1100_0000_0000.BIN";
+pub const STOCK_NAMES: [&str; 2] = [STOCK_NAME, "OLY_E_147_1100_0000_0000_3.BIN"];
+pub const STOCK_11_SIZE: usize = 240_517_120;
+pub const STOCK_11_SHA256: &str =
+    "8c133084414533159f587bf46bfb4152714c4074312a47c8d8503e33d605696d";
+
+const PERM: [usize; 16] = [1, 3, 0, 2, 6, 4, 7, 5, 11, 10, 9, 8, 13, 14, 12, 15];
+const INV: [usize; 16] = [2, 0, 3, 1, 5, 7, 4, 6, 11, 10, 9, 8, 14, 12, 13, 15];
+
+const CARD_SYSTEM_FILES: [&str; 5] = [
+    "GUIDES.BIN",
+    "LABELS.BIN",
+    "TONES.BIN",
+    "A53BENCH.DAT",
+    "S2SHIFT.DAT",
+];
+const FILM_DEFAULT_FILES: [&str; 2] = ["CURVES.BIN", "LOOKS.BIN"];
+const EXISTING_PROFILE_FILES: [&str; 3] = ["LOOKS.BIN", "CURVES.BIN", "PROFILES.BIN"];
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FramesSpec {
+    pub component: usize,
+    pub base: String,
+    pub layers: Vec<[u32; 7]>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PatchSpec {
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    pub stock_file: String,
+    pub stock_sha256: String,
+    pub stock_size: usize,
+    pub main_sha256_before: String,
+    pub main_sha256_after: String,
+    pub result_sha256: String,
+    pub main_base: String,
+    pub runs: Vec<[String; 2]>,
+    pub frames: Option<FramesSpec>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleaseInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub stock_file: String,
+    pub stock_size: usize,
+    pub has_om3mod: bool,
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WriteReport {
+    pub version: String,
+    pub target_dir: String,
+    pub restore_path: String,
+    pub preserved_user_profiles: bool,
+    pub written_om3mod_files: Vec<String>,
+}
+
+struct Component {
+    hdr: Vec<u8>,
+    enc: Vec<u8>,
+    trl: Vec<u8>,
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let digest = Sha256::digest(data);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{:02x}", b);
+    }
+    out
+}
+
+fn shuffle(data: &[u8], perm: &[usize; 16]) -> Vec<u8> {
+    let mut out = vec![0u8; data.len()];
+    for (dst, src) in out.chunks_exact_mut(16).zip(data.chunks_exact(16)) {
+        for i in 0..16 {
+            dst[i] = src[perm[i]] ^ 0xff;
+        }
+    }
+    out
+}
+
+pub fn decode(enc: &[u8]) -> Vec<u8> {
+    shuffle(enc, &PERM)
+}
+
+pub fn encode(dec: &[u8]) -> Vec<u8> {
+    shuffle(dec, &INV)
+}
+
+pub fn wordsum(data: &[u8]) -> u32 {
+    let mut sum = 0u32;
+    for chunk in data.chunks_exact(4) {
+        sum = sum.wrapping_add(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    sum
+}
+
+fn parse_hex_u32(s: &str) -> Result<u32, String> {
+    let trimmed = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+    u32::from_str_radix(trimmed, 16).map_err(|e| format!("无效的十六进制地址 {s}: {e}"))
+}
+
+fn decode_hex_bytes(hex: &str) -> Result<Vec<u8>, String> {
+    let bytes = hex.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return Err("补丁十六进制数据长度不是偶数".to_string());
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = (pair[0] as char)
+            .to_digit(16)
+            .ok_or_else(|| "补丁包含非法十六进制字符".to_string())?;
+        let lo = (pair[1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "补丁包含非法十六进制字符".to_string())?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Ok(out)
+}
+
+fn parse(data: &[u8]) -> Result<Vec<Component>, String> {
+    let mut comps = Vec::new();
+    let mut pos = 0usize;
+    while pos < data.len() {
+        if pos + 32 > data.len() {
+            return Err(format!("不是有效的 OM 固件包（偏移 {pos:#x} 处头部不完整）"));
+        }
+        let hdr = &data[pos..pos + 32];
+        if &hdr[..2] != b"OE" {
+            return Err(format!("不是有效的 OM 固件包（偏移 {pos:#x} 处缺少 OE 标志）"));
+        }
+        let length = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]) as usize;
+        if length % 16 != 0 || pos + 64 + length > data.len() {
+            return Err(format!("偏移 {pos:#x} 处组件长度异常"));
+        }
+        let enc = &data[pos + 32..pos + 32 + length];
+        let trl = &data[pos + 32 + length..pos + 64 + length];
+        if trl[..28] != hdr[..28] {
+            return Err(format!("偏移 {pos:#x} 处组件头尾校验不一致"));
+        }
+        comps.push(Component {
+            hdr: hdr.to_vec(),
+            enc: enc.to_vec(),
+            trl: trl.to_vec(),
+        });
+        pos += 64 + length;
+    }
+    Ok(comps)
+}
+
+fn white_frames(comp: &Component, spec: &FramesSpec) -> Result<Vec<u8>, String> {
+    let base = parse_hex_u32(&spec.base)? as usize;
+    let mut enc = comp.enc.clone();
+    let mut trl = comp.trl.clone();
+
+    let region = |enc_buf: &[u8], o: usize, n: usize| -> Result<(usize, Vec<u8>), String> {
+        let lo = o & !15;
+        let hi = (o + n + 15) & !15;
+        if hi > enc_buf.len() {
+            return Err("相框资源位置超出固件组件范围".to_string());
+        }
+        Ok((lo, decode(&enc_buf[lo..hi])))
+    };
+
+    let (dlo, d) = region(&enc, 0x400, 16 * 32)?;
+    let mut delta: u32 = 0;
+
+    for &[k, w, h, x0, x1, y0, y1] in &spec.layers {
+        let dir_off = 0x400 + 16 * (k as usize) - dlo;
+        let a = u32::from_le_bytes([d[dir_off], d[dir_off + 1], d[dir_off + 2], d[dir_off + 3]])
+            as usize;
+        let n = u32::from_le_bytes([
+            d[dir_off + 4],
+            d[dir_off + 5],
+            d[dir_off + 6],
+            d[dir_off + 7],
+        ]) as usize;
+        if a < base {
+            return Err(format!("相框层 {k} 地址异常"));
+        }
+        let o = a - base;
+        let (lo, mut reg) = region(&enc, o, n)?;
+        let hd = frames::header(w as u16, h as u16);
+        let entry_start = o - lo;
+        let jpeg_start = entry_start + 0x20;
+        if jpeg_start + hd.len() > reg.len()
+            || reg[jpeg_start..jpeg_start + hd.len()] != hd[..]
+            || reg[entry_start..jpeg_start].iter().any(|&b| b != 0)
+        {
+            return Err(format!("相框图层 {k} 与原厂 1.1 固件不匹配"));
+        }
+        let new_jpg = frames::layer(w as u16, h as u16, Some((x0, x1, y0, y1)));
+        if new_jpg.len() > n - 0x20 {
+            return Err(format!("相框图层 {k} 空间不足"));
+        }
+        let old_sum = wordsum(&reg);
+        let entry_end = entry_start + n;
+        reg[jpeg_start..jpeg_start + new_jpg.len()].copy_from_slice(&new_jpg);
+        reg[jpeg_start + new_jpg.len()..entry_end].fill(0);
+        let new_sum = wordsum(&reg);
+        delta = delta.wrapping_add(new_sum.wrapping_sub(old_sum));
+        let reencoded = encode(&reg);
+        enc[lo..lo + reencoded.len()].copy_from_slice(&reencoded);
+    }
+
+    let old_trl_sum = u32::from_le_bytes([trl[28], trl[29], trl[30], trl[31]]);
+    let new_trl_sum = old_trl_sum.wrapping_sub(delta);
+    trl[28..32].copy_from_slice(&new_trl_sum.to_le_bytes());
+
+    let mut out = Vec::with_capacity(comp.hdr.len() + enc.len() + trl.len());
+    out.extend_from_slice(&comp.hdr);
+    out.extend_from_slice(&enc);
+    out.extend_from_slice(&trl);
+    Ok(out)
+}
+
+pub fn apply_patch(raw: &[u8], patch: &PatchSpec) -> Result<Vec<u8>, String> {
+    if raw.len() != patch.stock_size || sha256_hex(raw) != patch.stock_sha256 {
+        return Err(format!(
+            "文件校验未通过：不是官方 {}（大小或 SHA-256 不一致）。仅支持 OM-3 原厂 1.1 固件。",
+            patch.stock_file
+        ));
+    }
+
+    let comps = parse(raw)?;
+    if comps.is_empty() {
+        return Err("固件包中未找到有效组件".to_string());
+    }
+
+    let mut main = decode(&comps[0].enc);
+    if sha256_hex(&main) != patch.main_sha256_before {
+        return Err("解码后的主固件与预期原厂 1.1 固件不一致".to_string());
+    }
+
+    let base = parse_hex_u32(&patch.main_base)? as usize;
+    for [addr_str, hex_data] in &patch.runs {
+        let addr = parse_hex_u32(addr_str)? as usize;
+        if addr < base {
+            return Err(format!("补丁地址 {addr_str} 低于主固件基址"));
+        }
+        let off = addr - base;
+        let bytes = decode_hex_bytes(hex_data)?;
+        if off + bytes.len() > main.len() {
+            return Err(format!("补丁地址 {addr_str} 超出主固件边界"));
+        }
+        main[off..off + bytes.len()].copy_from_slice(&bytes);
+    }
+
+    if sha256_hex(&main) != patch.main_sha256_after {
+        return Err("内部校验失败：打完补丁的主固件 SHA-256 不匹配".to_string());
+    }
+
+    let hdr = &comps[0].hdr;
+    let mut trl = comps[0].trl.clone();
+    trl[28..32].fill(0);
+    let checksum = wordsum(hdr)
+        .wrapping_add(wordsum(&main))
+        .wrapping_add(wordsum(&trl))
+        .wrapping_neg();
+    trl[28..32].copy_from_slice(&checksum.to_le_bytes());
+
+    let mut parts: Vec<Vec<u8>> = Vec::with_capacity(comps.len());
+    let mut part0 = Vec::with_capacity(hdr.len() + main.len() + trl.len());
+    part0.extend_from_slice(hdr);
+    part0.extend_from_slice(&encode(&main));
+    part0.extend_from_slice(&trl);
+    parts.push(part0);
+
+    for c in &comps[1..] {
+        let mut p = Vec::with_capacity(c.hdr.len() + c.enc.len() + c.trl.len());
+        p.extend_from_slice(&c.hdr);
+        p.extend_from_slice(&c.enc);
+        p.extend_from_slice(&c.trl);
+        parts.push(p);
+    }
+
+    if let Some(frames_spec) = &patch.frames {
+        let k = frames_spec.component;
+        if k >= comps.len() {
+            return Err("相框组件索引超出范围".to_string());
+        }
+        parts[k] = white_frames(&comps[k], frames_spec)?;
+    }
+
+    let mut pkg = Vec::with_capacity(raw.len());
+    for p in parts {
+        pkg.extend_from_slice(&p);
+    }
+
+    if pkg.len() != raw.len() || sha256_hex(&pkg) != patch.result_sha256 {
+        return Err("内部校验失败：生成的升级包 SHA-256 与预期不一致".to_string());
+    }
+
+    let reparsed = parse(&pkg)?;
+    if decode(&reparsed[0].enc) != main {
+        return Err("内部校验失败：重编码回读验证未通过".to_string());
+    }
+
+    Ok(pkg)
+}
+
+fn utc_timestamp_compact() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3600;
+    let min = (rem % 3600) / 60;
+    let sec = rem % 60;
+
+    // Howard Hinnant's civil_from_days algorithm
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}{m:02}{d:02}{hour:02}{min:02}{sec:02}")
+}
+
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    Some(
+        xml[start..end]
+            .trim()
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">"),
+    )
+}
+
+pub fn fetch_stock<F>(expected_size: usize, mut on_progress: F) -> Result<Vec<u8>, String>
+where
+    F: FnMut(usize, usize),
+{
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
+
+    let t = utc_timestamp_compact();
+    let req_body = format!(
+        "<?xml version='1.0' encoding='utf-8'?><firmware_demand><revision>0001</revision>\
+<mac_address>00-00-00-00-00-00</mac_address><time>{t}</time><language>ENU</language>\
+<application>FWUT</application><type>0000</type><version>00005000</version><os>WIN</os>\
+<country_code>0001</country_code><hardwares><firmup_mode>0</firmup_mode><hardware_info>\
+<hard_code>OLYE147000000000</hard_code><firmware_version>00001000</firmware_version>\
+<serial_no>000000000</serial_no></hardware_info></hardwares></firmware_demand>"
+    );
+
+    let resp = client
+        .post("https://fw01.om-digitalsolutions.net/ww_inform/fcache.do")
+        .header("User-Agent", "Olympus")
+        .header("Content-Type", "text/xml; Charset=UTF-8")
+        .body(req_body)
+        .send()
+        .map_err(|e| format!("连接 OM 官方更新服务器失败：{e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "OM 官方服务器返回异常状态码：{}",
+            resp.status().as_u16()
+        ));
+    }
+
+    let xml = resp
+        .text()
+        .map_err(|e| format!("读取 OM 服务器响应失败：{e}"))?;
+
+    let file_name = extract_xml_tag(&xml, "file_name")
+        .ok_or_else(|| "OM 服务器响应中未找到固件文件名".to_string())?;
+    if !STOCK_NAMES.contains(&file_name.as_str()) {
+        return Err(format!(
+            "OM 服务器当前提供的是 {file_name}，而非原厂 1.1（{STOCK_NAME}）。请手动选择本地 1.1 固件文件。"
+        ));
+    }
+
+    let url = extract_xml_tag(&xml, "url")
+        .ok_or_else(|| "OM 服务器响应中未找到固件下载地址".to_string())?;
+
+    let mut dl = client
+        .get(&url)
+        .header("User-Agent", "Olympus")
+        .send()
+        .map_err(|e| format!("下载原厂固件失败：{e}"))?;
+
+    if !dl.status().is_success() {
+        return Err(format!(
+            "下载原厂固件失败，HTTP 状态码：{}",
+            dl.status().as_u16()
+        ));
+    }
+
+    let total = dl
+        .content_length()
+        .map(|n| n as usize)
+        .filter(|&n| n > 0)
+        .unwrap_or(expected_size);
+
+    let mut buf = Vec::with_capacity(total);
+    let mut chunk = vec![0u8; 256 * 1024];
+    on_progress(0, total);
+    loop {
+        let n = dl
+            .read(&mut chunk)
+            .map_err(|e| format!("下载原厂固件中断：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        on_progress(buf.len(), total);
+    }
+    Ok(buf)
+}
+
+fn version_key(v: &str) -> (Vec<u32>, bool, String) {
+    let trimmed = v.trim_start_matches('v');
+    let (num_part, pre_part) = match trimmed.split_once('-') {
+        Some((a, b)) => (a, b),
+        None => (trimmed, ""),
+    };
+    let nums = num_part
+        .split('.')
+        .map(|s| s.parse::<u32>().unwrap_or(0))
+        .collect::<Vec<_>>();
+    (nums, pre_part.is_empty(), pre_part.to_string())
+}
+
+pub fn discover_bundle_root() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.to_path_buf());
+            for anc in dir.ancestors().skip(1).take(4) {
+                candidates.push(anc.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.clone());
+        for anc in cwd.ancestors().skip(1).take(3) {
+            candidates.push(anc.to_path_buf());
+        }
+    }
+
+    for cand in candidates {
+        if has_any_release(&cand) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn is_nostalgia_patch(spec: &PatchSpec) -> bool {
+    spec.name.to_ascii_lowercase().contains("nostalgia")
+}
+
+pub fn has_any_release(root: &Path) -> bool {
+    let rel_dir = root.join("releases");
+    if let Ok(entries) = fs::read_dir(rel_dir) {
+        for entry in entries.flatten() {
+            let patch_path = entry.path().join("patch.json");
+            if let Ok(text) = fs::read_to_string(&patch_path) {
+                if let Ok(spec) = serde_json::from_str::<PatchSpec>(&text) {
+                    if is_nostalgia_patch(&spec) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn list_releases(bundle_root: &Path) -> Result<Vec<ReleaseInfo>, String> {
+    let rel_root = bundle_root.join("releases");
+    let entries = fs::read_dir(&rel_root)
+        .map_err(|_| format!("未在 {} 找到 releases 目录", bundle_root.display()))?;
+
+    let mut list: Vec<(String, ReleaseInfo)> = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let patch_path = dir.join("patch.json");
+        if !patch_path.is_file() {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().to_string();
+        let text = match fs::read_to_string(&patch_path) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let spec: PatchSpec = match serde_json::from_str(&text) {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        if !is_nostalgia_patch(&spec) {
+            continue;
+        }
+        let has_om3mod = CARD_SYSTEM_FILES.iter().any(|f| dir.join(f).is_file())
+            || FILM_DEFAULT_FILES.iter().any(|f| dir.join(f).is_file());
+        list.push((
+            id.clone(),
+            ReleaseInfo {
+                id,
+                name: spec.name,
+                version: spec.version,
+                description: spec.description,
+                stock_file: spec.stock_file,
+                stock_size: spec.stock_size,
+                has_om3mod,
+                dir: dir.to_string_lossy().to_string(),
+            },
+        ));
+    }
+
+    list.sort_by(|a, b| {
+        let ka = version_key(&a.0);
+        let kb = version_key(&b.0);
+        kb.cmp(&ka).then_with(|| Ordering::Equal)
+    });
+
+    Ok(list.into_iter().map(|(_, info)| info).collect())
+}
+
+pub fn find_local_stock(bundle_root: Option<&Path>) -> Option<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.to_path_buf());
+        }
+    }
+    if let Some(root) = bundle_root {
+        dirs.push(root.to_path_buf());
+        dirs.push(root.join("firmware"));
+        dirs.push(root.join("restore"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd);
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        dirs.push(PathBuf::from(&profile).join("Downloads"));
+        dirs.push(PathBuf::from(&profile).join("Desktop"));
+    } else if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(&home).join("Downloads"));
+    }
+
+    for d in dirs {
+        for name in STOCK_NAMES {
+            let p = d.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+pub fn write_sd_output(
+    bundle_root: &Path,
+    release_id: &str,
+    is_newest: bool,
+    patch: &PatchSpec,
+    pkg: &[u8],
+    raw: &[u8],
+    target_dir: &Path,
+    is_sd_card: bool,
+) -> Result<WriteReport, String> {
+    let rdir = bundle_root.join("releases").join(release_id);
+
+    // Match patch.py lines 243-250 exactly
+    let card_standard = bundle_root.join("card").join("standard");
+    let template_dir = if !is_newest || !card_standard.is_dir() || !rdir.join("CURVES.BIN").is_file()
+    {
+        rdir.clone()
+    } else {
+        card_standard
+    };
+
+    let om3mod_dir = target_dir.join("OM3MOD");
+    let has_existing_profiles = EXISTING_PROFILE_FILES
+        .iter()
+        .any(|name| om3mod_dir.join(name).exists());
+
+    let film_files: Vec<&str> = if has_existing_profiles {
+        Vec::new()
+    } else {
+        FILM_DEFAULT_FILES
+            .iter()
+            .copied()
+            .filter(|name| template_dir.join(name).is_file())
+            .collect()
+    };
+
+    let card_files: Vec<&str> = CARD_SYSTEM_FILES
+        .iter()
+        .copied()
+        .filter(|name| rdir.join(name).is_file())
+        .collect();
+
+    let dcolymp_dir = target_dir.join("DCOLYMP");
+    fs::create_dir_all(&dcolymp_dir)
+        .map_err(|e| format!("创建 DCOLYMP 目录失败：{e}"))?;
+    fs::write(dcolymp_dir.join("E1479999.BIN"), pkg)
+        .map_err(|e| format!("写入 DCOLYMP/E1479999.BIN 失败：{e}"))?;
+
+    let mut written_om3mod = Vec::new();
+    if !card_files.is_empty() || !film_files.is_empty() {
+        fs::create_dir_all(&om3mod_dir)
+            .map_err(|e| format!("创建 OM3MOD 目录失败：{e}"))?;
+        for name in &card_files {
+            fs::copy(rdir.join(name), om3mod_dir.join(name))
+                .map_err(|e| format!("复制 OM3MOD/{name} 失败：{e}"))?;
+            written_om3mod.push((*name).to_string());
+        }
+        for name in &film_files {
+            fs::copy(template_dir.join(name), om3mod_dir.join(name))
+                .map_err(|e| format!("复制 OM3MOD/{name} 失败：{e}"))?;
+            written_om3mod.push((*name).to_string());
+        }
+    }
+
+    // Keep restore/E1479999.BIN safely on PC when writing directly to an SD card,
+    // or inside target_dir/restore when generating a local folder.
+    let restore_dir = if is_sd_card {
+        bundle_root.join("restore")
+    } else {
+        target_dir.join("restore")
+    };
+    fs::create_dir_all(&restore_dir)
+        .map_err(|e| format!("创建 restore 备份目录失败：{e}"))?;
+    let restore_file = restore_dir.join("E1479999.BIN");
+    fs::write(&restore_file, raw)
+        .map_err(|e| format!("写入原厂恢复固件失败：{e}"))?;
+
+    if !is_sd_card {
+        let _ = fs::write(
+            target_dir.join("VERSION.txt"),
+            format!("{} {}\n", patch.name, patch.version),
+        );
+    }
+
+    Ok(WriteReport {
+        version: patch.version.clone(),
+        target_dir: target_dir.to_string_lossy().to_string(),
+        restore_path: restore_file.to_string_lossy().to_string(),
+        preserved_user_profiles: has_existing_profiles,
+        written_om3mod_files: written_om3mod,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_decode_roundtrip() {
+        let sample: Vec<u8> = (0u8..=255).collect();
+        let enc = encode(&sample);
+        assert_ne!(enc, sample);
+        assert_eq!(decode(&enc), sample);
+    }
+
+    #[test]
+    fn version_sorting_matches_patch_py() {
+        let mut versions = vec!["v0.28", "v0.28-alpha", "v0.40.2", "v0.40.1", "v0.29.1"];
+        versions.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+        assert_eq!(
+            versions,
+            vec!["v0.40.2", "v0.40.1", "v0.29.1", "v0.28", "v0.28-alpha"]
+        );
+    }
+}

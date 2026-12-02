@@ -74,6 +74,7 @@ a53_rv_entry:
  .set A53_FRAME_CNT,  a53_frame_cnt + 0x40000000
  .set A53_NO_RV,      a53_no_rv + 0x40000000
  .set A53_SWEEP,      a53_sweep + 0x40000000
+ .set A53_VIS_PROG,   a53_vis_prog + 0x40000000
  .set A53_FILM_CAT,   a53_film_cat + 0x40000000
 
 a53_sget_recview:
@@ -101,13 +102,15 @@ a53_rv_val:
  .set A53_REP_MAX,    480           /* compact 512 B report buffer (a53raw64 stdout <= 200 B) */
  .set A53_POOL3_SZ,   0x02c00000    /* 44 MiB = 46,137,344 B (< 54.1 MiB proven safe!) */
  .set A53_CTRL_OFF,   0x01fff000    /* 4 KB control page between RAW & JPEG */
- .set A53_JPG_OFF,    0x02000000    /* 11.5 MiB JPEG output region */
- .set A53_JPG_MAX,    0x00b80000    /* 12,058,624 B max JPEG */
- .set A53_PREV_OFF,   0x02b80000    /* 320x240 YC422 (153,600 B) full-screen darkroom preview! */
- .set A53_BLOB_OFF,   0x02ba6000    /* 80x60 signed int8 (4,800 B) organic non-uniform speed map! */
- .set A53_PACK_OFF,   0x02bb0000    /* 10,240 B per-slot P{00..19}.PHF 81-band stock pack! */
- .set A53_PACK_LEN,   10240
+ .set A53_JPG_OFF,    0x02000000    /* 11.25 MiB JPEG output region */
+ .set A53_JPG_MAX,    0x00b40000    /* 11,796,480 B max JPEG */
+ .set A53_PACK_OFF,   0x02b40000    /* 256 KiB window (0x02b40000..0x02b80000) for P{00..19}.PHF v2 (221 KiB)! */
+ .set A53_PACK_V1_LEN, 10240        /* legacy v1 PHF (81-band curves only) */
+ .set A53_PACK_LEN,   226304        /* v2 PHF (10,240 B curves + 215,622 B pre-baked 33^3 LUT + 442 B pad) */
  .set A53_PACK_MAGIC, 0x46485041    /* "APHF" */
+ .set A53_PREV_OFF,   0x02b80000    /* 320x240 YC422 (153,600 B) A53 final developed positive preview (PREV2)! */
+ .set A53_BLOB_OFF,   0x02ba6000    /* 80x60 signed int8 (4,800 B) organic non-uniform speed map! */
+ .set A53_PREV1_OFF,  0x02ba8000    /* 320x240 YC422 (153,600 B) MN Stage-1 rough RAW preview (PREV1, zero jump!) */
  .set A53_CMD_OFF,    0x02bd0000    /* 4 KB Port 14 cmd staging inside Pool-3 (0 B static RAM!) */
  .set A53_DAT_OFF,    0x02be0000    /* top 128 KB for A53BENCH.DAT staging (zero cache overlap!) */
  .set A53_RAW_ROWS,   3912
@@ -156,7 +159,7 @@ a53_bayer_capture:
  blt .Lbh_ret
  cmp 20,d0
  bge .Lbh_ret
- mov ph_has_phf+0x40000000,a0
+ mov PH_HAS_PHF,a0
  movbu (d0,a0),d1
  cmp 1,d1
  bne .Lbh_ret
@@ -300,6 +303,8 @@ a53_bayer_capture:
  mov d1,(A53_PREV_STAGE)
  mov d1,(A53_FRAME_CNT)
  mov d1,(A53_SWEEP)
+ mov 80,d1
+ mov d1,(A53_VIS_PROG)
  call FLUSH,[d2,d3],16
 
  /* Engage full-screen pitch-black darkroom (5%) & arm background worker (500ms settle) */
@@ -760,7 +765,7 @@ a53_bench_check:
  movbu d0,(a53_done)
 
  /* Multi-roll mode: PHYS.BIN loaded AND C:\OM3MOD\A53BENCH.DAT present on card */
- movbu (ph_have+0x40000000),d0
+ movbu (PH_HAVE),d0
  cmp 1,d0
  bne 5f
  mov a53_uu_path,a0
@@ -799,7 +804,7 @@ a53_bench_check:
  mov (a53_multi_mode+0x40000000),d0
  cmp 1,d0
  beq 51f
- movbu (ph_have+0x40000000),d0
+ movbu (PH_HAVE),d0
  cmp 1,d0
  bne 51f
  mov a53_uu_path,a0
@@ -837,7 +842,7 @@ a53_bench_check:
  blt 55f
  cmp 20,d0
  bge 55f
- mov ph_has_phf+0x40000000,a0
+ mov PH_HAS_PHF,a0
  movbu (d0,a0),d1
 55:
  mov d1,(A53_NO_RV)
@@ -859,16 +864,82 @@ a53_bench_check:
 a53_bg_poll:
  mov (a53_job_ready+0x40000000),d0
  cmp 1,d0
- bne 99f
+ bne .Lbg_prewarm
  mov (a53_bg_delay+0x40000000),d0
  cmp 0,d0
  beq 1f
  add -1,d0
  mov d0,(a53_bg_delay+0x40000000)
  bra 99f
+.Lbg_prewarm:
+ /* Clean standalone A53 auto pre-warm (cold boot in physical roll OR manual switch into physical roll)
+  * + immediate cancel & power-off when user disables Film Box (FB_OFF) or switches to non-PHF roll! */
+ movbu (PH_HAVE),d0
+ cmp 1,d0
+ bne .Lpw_off
+ mov (FB_OFF),d0
+ cmp 0,d0
+ bne .Lpw_off
+.ifdef OM3_IS_CENTER_SHIFT
+ mov (MF_CFG_SHIFT),d0
+ cmp 0,d0
+ bne .Lpw_off
+.endif
+ mov (ph_cur_slot),d0
+ cmp 0,d0
+ blt .Lpw_off
+ cmp 20,d0
+ bge .Lpw_off
+ mov PH_HAS_PHF,a0
+ movbu (d0,a0),d1
+ cmp 1,d1
+ bne .Lpw_off
+ /* Active roll is a physical PHF roll -> pre-warm A53 compute-only after 1.5s idle debounce */
+ movbu (0xa32a8749),d0
+ cmp 0,d0
+ beq .Lpw_wait
+ mov 1,d0
+ mov d0,(a53_pw_state+0x40000000)
+ bra 99f
+.Lpw_wait:
+ mov (a53_pw_cnt+0x40000000),d0
+ inc d0
+ mov d0,(a53_pw_cnt+0x40000000)
+ cmp 15,d0
+ bcs 99f
+ clr d0
+ mov d0,(a53_film_loaded+0x40000000)
+ movhu (a53_pwr_qid),d0
+ exth d0
+ mov 1,d1
+ mov 0,a0
+ call a53_pwr_sync,[d2,d3,a2,a3],72
+ mov 1,d0
+ mov d0,(a53_pw_state+0x40000000)
+ bra 99f
+.Lpw_off:
+ clr d0
+ mov d0,(a53_pw_cnt+0x40000000)
+ mov (a53_pw_state+0x40000000),d0
+ cmp 1,d0
+ bne 99f
+ clr d0
+ mov d0,(a53_pw_state+0x40000000)
+ mov d0,(a53_film_loaded+0x40000000)
+ movbu (0xa32a8749),d0
+ cmp 0,d0
+ beq 99f
+ movhu (a53_pwr_qid),d0
+ exth d0
+ clr d1
+ mov 0,a0
+ call a53_pwr_sync,[d2,d3,a2,a3],72
+ bra 99f
 1:
  clr d0
  mov d0,(a53_job_ready+0x40000000)
+ mov (USCLK),d0
+ mov d0,(44,sp)                     /* prep_t0: measure total MN prep before A53 dispatch */
 
  /* Zero 128-byte diag record & fill v5 header + captured Pool-3 metadata */
  mov A53_DIAG_UC,a3
@@ -975,23 +1046,24 @@ a53_bg_poll:
  exthu d0                           /* wbR_q8 */
  mov (16,sp),a0                     /* pool3_cached (RAW) */
  mov (16,sp),a1
- add A53_PREV_OFF,a1                /* pool3_cached + 0x02b80000 (320x240 YC422) */
+ add A53_PREV1_OFF,a1               /* pool3_cached + 0x02ba8000 (PREV1: Stage-1 rough RAW, isolated from A53 PREV2!) */
  call a53_build_raw_prev,[d2,d3,a2,a3],64
  mov (16,sp),a0
  add A53_BLOB_OFF,a0                /* pool3_cached + 0x02ba6000 (80x60 organic speed map) */
  call a53_build_blob_map,[d2,d3,a2,a3],64
  call FLUSH,[d2,d3],16
- mov 1,d0
- mov d0,(A53_PREV_STAGE)
- mov (16,sp),d0
- add A53_PREV_OFF,d0
- mov d0,(A53_PREV_PTR)
+ /* Defer enabling heavy 30fps .Ldr_c41_bath (A53_PREV_PTR) until AFTER PHF load + CRC + A53 dispatch
+  * so the high-priority display task does NOT starve low-priority lg_wk on CPU 0! */
 
- /* Phase 1: MN10300 baseline */
- call a53_mn_bench,[d2,d3,a2,a3],36
- mov d0,(12,a3)
-
- /* Load A53BENCH.DAT (<= 64 KiB) into pool3_cached + A53_DAT_OFF + FLUSH! */
+ /* Phase 1: Skip legacy 1.35s a53_mn_bench; skip A53BENCH.DAT read only when A53 is ON & warm-loaded! */
+ movbu (0xa32a8749),d0
+ cmp 0,d0
+ beq 14f
+ mov (a53_film_loaded+0x40000000),d0
+ cmp 1,d0
+ beq 15f
+14:
+ /* Load A53BENCH.DAT (<= 96 KiB) into pool3_cached + A53_DAT_OFF + FLUSH! */
  mov a53_uu_path,a0
  mov gd_mode,a1
  call fopen,[],4
@@ -1010,9 +1082,17 @@ a53_bg_poll:
  mov a2,a0
  call fclose,[d2,a2,a3],16
  call FLUSH,[d2,d3],16
+15:
 
- /* Multi-roll: load active slot's P{jj}.PHF (10,240 B) into Pool-3 +0x02bb0000 & set ctrl[14]="APHF"! */
+ /* Multi-roll: load active slot's P{jj}.PHF (v2 226,304 B or legacy v1 10,240 B) into Pool-3 +0x02b40000 & set ctrl[14]="APHF"! */
+ mov 1,d0
+ mov d0,(a53_phf_dbg+0x40000000)
  mov (a53_cap_slot+0x40000000),d2
+ mov d2,(a53_phf_dbg+0x40000004)
+ clr d0
+ mov d0,(a53_phf_dbg+0x40000008)
+ mov d0,(a53_phf_dbg+0x4000000c)
+ mov d0,(a53_phf_dbg+0x40000010)
  cmp 0,d2
  blt 20f
  cmp 20,d2
@@ -1035,47 +1115,83 @@ a53_bg_poll:
  call fopen,[],4
  cmp 0,a0
  beq 20f
- mov a0,a2
+ mov 2,d0
+ mov d0,(a53_phf_dbg+0x40000000)
+ mov a0,a2                          /* a2 = fp */
  mov (16,sp),a0
- add A53_PACK_OFF,a0                /* pool3_cached + 0x02bb0000 */
- mov 1,d0
+ add A53_PACK_OFF,a0                /* pool3_cached + 0x02b40000 */
+ mov a0,(28,sp)                     /* cur_dst */
+ clr d3                             /* total_read = 0 */
+18:
  mov A53_PACK_LEN + 1,d1
- mov a2,a1
+ sub d3,d1                          /* remaining */
+ cmp 0,d1
+ ble 19f
+ cmp 32768,d1
+ bls 181f
+ mov 32768,d1                       /* safe 32 KiB chunk read */
+181:
+ mov (28,sp),a0                     /* cur_dst */
+ mov 1,d0
+ mov a2,a1                          /* fp */
  call fread,[d2,d3,a2,a3],24
- mov d0,d3                          /* bytes read */
+ cmp 0,d0
+ ble 19f
+ add d0,d3                          /* total_read += n */
+ mov (28,sp),a0
+ add d0,a0
+ mov a0,(28,sp)
+ bra 18b
+19:
+ mov d3,(24,sp)                     /* preserve total_read across fclose & FLUSH! */
+ mov d3,(a53_phf_dbg+0x40000008)
+ mov 3,d0
+ mov d0,(a53_phf_dbg+0x40000000)
  mov a2,a0
  call fclose,[d2,a2,a3],16
+ mov (24,sp),d3
  cmp A53_PACK_LEN,d3
+ beq 191f
+ cmp A53_PACK_V1_LEN,d3
  bne 20f
+191:
+ mov 4,d0
+ mov d0,(a53_phf_dbg+0x40000000)
  /* Flush MN D-cache to DRAM first, then verify CRC-32 via UNCACHED Pool-3 ptr so stale
   * MN D-cache from a previous roll at the same Pool-3 address can NEVER break CRC! */
  call FLUSH,[d2,d3],16
  mov -1,d0
  mov (100,a3),a0                    /* pool3_raw (uncached 0xae.../0xab...) */
  add A53_PACK_OFF,a0
- mov A53_PACK_LEN,d1
+ mov (24,sp),d1                     /* actual PHF length (v2=226304 B or v1=10240 B) */
  call sd_crc,[d2,d3],12
  not d0
+ mov d0,(a53_phf_dbg+0x4000000c)
  mov d2,d1
  asl 6,d1
  add 32,d1
  mov ph_buf,a1
  add d1,a1
  mov (32,a1),d1
+ mov d1,(a53_phf_dbg+0x40000010)
+ mov 5,d3
+ mov d3,(a53_phf_dbg+0x40000000)
  cmp d1,d0
  bne 20f
  mov (20,sp),a0                     /* ctrl_uc */
  mov A53_PACK_MAGIC,d0              /* "APHF" */
  mov d0,(56,a0)
  mov d2,(60,a0)                     /* active slot index */
+ mov 6,d0
+ mov d0,(a53_phf_dbg+0x40000000)
  /* Record stock category (0=C-41 neg, 1=E-6 slide, 2=ECN-2 cinema, 3=instant) for darkroom bath! */
  mov (100,a3),a0
  add A53_PACK_OFF,a0
  movbu (12,a0),d0
  cmp 4,d0
- bcs 18f
+ bcs 192f
  clr d0
-18:
+192:
  mov d0,(A53_FILM_CAT)
 
 20:
@@ -1107,6 +1223,11 @@ a53_bg_poll:
 21:
 
  /* Phase 3 & 4: Dispatch a53_cpu1_worker onto MN CPU 1 */
+ mov (44,sp),d0
+ mov (USCLK),d1
+ sub d1,d0
+ and 0x7fffffff,d0
+ mov d0,(12,a3)                     /* diag[3] = total MN prep + boot us before A53 dispatch */
  mov 15,d0
  mov d0,(A53_PROG)
  clr d0
@@ -1119,6 +1240,13 @@ a53_bg_poll:
  mov d0,(28,a3)
  cmp 0,d0
  bne 40f
+
+ /* A53 is now running on separate Cortex-A53 chip -> engage silky 30fps Stage-1 developer bath! */
+ mov 1,d0
+ mov d0,(A53_PREV_STAGE)
+ mov (16,sp),d0
+ add A53_PREV_OFF,d0
+ mov d0,(A53_PREV_PTR)
 
  /* Wait up to 45 seconds (2250 x 20ms) for 64-bit A53 render + JPEG encode, polling live ctrl[12]! */
  mov 2250,d2
@@ -1189,11 +1317,14 @@ a53_bg_poll:
  mov d0,(12,sp)
  call FLUSH,[d2,d3],16              /* ensure clean MN cache before DMA fwrite */
 
- /* 1. Query live PlayDB newest folder (dnode+22, e.g. 300) & file number (e.g. 76)! */
+ /* 1. Query live PlayDB newest folder (dnode+22, e.g. 300) & fnode (last_fnode) */
  mov (a53_dcf_seq+0x40000000),d3    /* fallback sequence */
  mov 299,d0
  mov d0,(28,sp)                     /* fallback dir_num = 299 */
  clr d0
+ mov d0,(32,sp)                     /* inc_mode = 0 */
+ mov 0x20000000,d1
+ mov d1,(36,sp)                     /* default fallback tag = empty card */
  mov d0,(a53_dcf_last+0x40000000)
  call dcffnode_count,[d2,d3,a2],24
  cmp 0,d0
@@ -1203,7 +1334,8 @@ a53_bg_poll:
  call dcffnode_get,[d2,d3,a2,a3],36
  cmp 0,a0
  beq 42f
- mov (8,a0),a1                      /* dnode */
+ mov a0,a2                          /* a2 = last_fnode */
+ mov (8,a2),a1                      /* dnode */
  cmp 0,a1
  beq 415f
  movhu (22,a1),d0                   /* live 3-digit DCF folder (100..999, e.g. 300) */
@@ -1213,16 +1345,110 @@ a53_bg_poll:
  bcc 415f
  mov d0,(28,sp)
 415:
- movhu (38,a0),d0                   /* newest DCF 4-digit file number (1..9999) */
+ movhu (38,a2),d0                   /* newest DCF 4-digit file number (1..9999) */
  mov d0,(a53_dcf_last+0x40000000)
  cmp 1,d0
- bcs 42f
+ bcs 416f
  cmp 9999,d0
- bcc 42f
+ bcc 416f
  mov d0,d3                          /* always adopt live newest number in active folder! */
+416:
+ /* 1B. Native Stock OM-3 Incremental DCF Allocation: dcfnum_exec(cmd=1, DCFNUM_RECNUM) */
+ mov (8,a2),a1                      /* a1 = last_dnode */
+ cmp 0,a1
+ beq 42f
+ mov a53_dcf_req,a0
+ clr d0
+ mov 16,d1                          /* zero full 64-byte dcfnum_req */
+417:
+ mov d0,(0,a0)
+ add 4,a0
+ add -1,d1
+ bne 417b
+ mov a53_dcf_req,a0
+ mov 1,d0
+ movhu d0,(0,a0)                    /* req.cmd = DCFNUM_RECNUM (1) */
+ mov (52,a2),d0
+ mov d0,(16,a0)                     /* req+16 = last_fnode+52 */
+ mov (56,a2),d0
+ mov d0,(20,a0)                     /* req+20 = last_fnode+56 (FAT/DOS timestamp) */
+ add 7,a0
+ add 11,a1
+ mov 8,d1                           /* req+7..14 = dnode+11..18 (folder suffix) */
+418:
+ movbu (a1),d0
+ movbu d0,(a0)
+ inc a1
+ inc a0
+ add -1,d1
+ bne 418b
+ mov a53_dcf_req,a0
+ call dcfnum_exec,[d2,d3,a2,a3],36
+ exthu d0
+ cmp 0,d0
+ beq 419f
+ and 0xff,d0
+ asl 8,d0
+ or 0x11000000,d0
+ mov d0,(36,sp)                     /* tag RECNUM error -> fallback */
+ bra 42f
+419:
+ mov a53_dcf_req,a0
+ mov (24,a0),a2                     /* a2 = newly allocated fnode* */
+ cmp 0,a2
+ beq 4195f
+ mov (8,a2),a1                      /* a1 = fnode->dnode */
+ cmp 0,a1
+ beq 4195f
+ movhu (22,a1),d0                   /* dir_num (100..999) */
+ cmp 100,d0
+ bcs 4195f
+ cmp 1000,d0
+ bcc 4195f
+ mov d0,(28,sp)
+ /* Format a53_dcf_path: "C:\DCIM\{dir_num}{dnode+11[0..4]}\{fnode+12..19}.JPG" */
+ mov a53_dcf_path,a0
+ mov 100,d1; ext d0; div d1,d0; mov mdr,d2; add 48,d0
+ movbu d0,(8,a0)
+ mov d2,d0
+ mov 10,d1; ext d0; div d1,d0; mov mdr,d2; add 48,d0
+ movbu d0,(9,a0)
+ add 48,d2
+ movbu d2,(10,a0)
+ mov a53_dcf_path,a0
+ add 11,a0
+ add 11,a1
+ mov 5,d1                           /* 5-char folder suffix */
+4191:
+ movbu (a1),d0
+ movbu d0,(a0)
+ inc a1
+ inc a0
+ add -1,d1
+ bne 4191b
+ mov a53_dcf_path,a0
+ add 17,a0
+ mov a2,a1
+ add 12,a1
+ mov 8,d1                           /* 8-char stock DCF stem (e.g. P3000194 / PC020194) */
+4192:
+ movbu (a1),d0
+ movbu d0,(a0)
+ inc a1
+ inc a0
+ add -1,d1
+ bne 4192b
+ movhu (38,a2),d3
+ mov d3,(a53_dcf_seq+0x40000000)
+ mov 1,d0
+ mov d0,(32,sp)                     /* inc_mode = 1 */
+ bra 4225f
+4195:
+ mov 0x12000000,d0
+ mov d0,(36,sp)                     /* tag null fnode/dnode -> fallback */
 
 42:
- /* Format live 3-digit dir_num into a53_dcf_path[8..10] & [18..20] ("C:\DCIM\NNNOMSYS\PNNNMMMM.JPG") */
+ /* Fallback path: format live 3-digit dir_num into a53_dcf_path[8..10] & [18..20] */
  mov a53_dcf_path,a1
  mov (28,sp),d0
  mov 100,d1; ext d0; div d1,d0; mov mdr,d2; add 48,d0
@@ -1275,8 +1501,16 @@ a53_bg_poll:
 
 422:
  mov d3,(a53_dcf_seq+0x40000000)
- /* 3. Direct-DMA fopen("wd") with UNCACHED Pool-3 ptr (0xae.../0xab... + A53_JPG_OFF):
-  *    A53 already cleaned D-cache to DRAM; bypasses MN CPU copy for full UHS-II write speed!
+4225:
+ /* Record t_recnum = (12,sp) - USCLK */
+ mov (12,sp),d0
+ mov (USCLK),d1
+ mov d1,(40,sp)                     /* step timer start */
+ sub d1,d0
+ and 0x7fffffff,d0
+ mov d0,(a53_dcf_prof+0x40000000)
+ /* 3. Direct-DMA fopen("wd") with CACHED Pool-3 ptr (0x6e... + A53_JPG_OFF):
+  *    A53 already cleaned D-cache (DC CVAC) & MN already ran FLUSH -> 100% coherent + full burst/DMA speed!
   *    Falls back cleanly to standard fopen("w") if "wd" ever fails. */
  mov a53_dcf_path,a0
  mov a53_mwd,a1
@@ -1290,21 +1524,85 @@ a53_bg_poll:
  beq 44f
 423:
  mov a0,a2                          /* FILE* */
- mov (100,a3),a0                    /* UNCACHED pool3_raw (0xae.../0xab...): zero MN cache hazard! */
+ mov (100,a3),a0                    /* UNCACHED pool3_raw (0xae...): 100% bit-exact zero MN cache hazard! */
  add A53_JPG_OFF,a0                 /* pool3_raw + 0x02000000 */
  mov 1,d0
  mov (24,sp),d1                     /* jpg_len bytes */
  mov a2,a1
  call fwrite,[d2,d3,a2,a3],24
  mov d0,(124,a3)                    /* diag.jpg_written */
- mov a2,a0
- call fclose,[d2,a2,a3],16
- /* 4. Refresh live OM-3 PlayDB via native dcfnum_exec(cmd=0, media=0) (exact filedbg_dcfmnt)! */
+ /* Record t_fwrite = (40,sp) - USCLK */
+ mov (40,sp),d0
+ mov (USCLK),d1
+ mov d1,(40,sp)
+ sub d1,d0
+ and 0x7fffffff,d0
+ mov d0,(a53_dcf_prof+0x40000004)
+ /* 4. Register in live OM-3 PlayDB: native incremental RECNODE + dcf_regist_file (< 2ms!) */
  mov 98,d0
  mov d0,(A53_PROG)
+ mov (32,sp),d0                     /* inc_mode == 1? */
+ cmp 1,d0
+ bne 430f
+ /* 4A. Set fnode->type = 1 (JPEG) and call dcfnum_exec(cmd=2, DCFNUM_RECNODE) */
+ mov a53_dcf_req,a0
+ mov (24,a0),a1                     /* allocated fnode* */
+ mov 1,d0
+ movbu d0,(88,a1)                   /* fnode+88 = 1 (JPEG) */
+ mov 2,d0
+ movhu d0,(0,a0)                    /* req.cmd = DCFNUM_RECNODE (2) */
+ call dcfnum_exec,[d2,d3,a2,a3],36
+ exthu d0
+ mov d0,d2
+ /* Record t_recnode = (40,sp) - USCLK */
+ mov (40,sp),d0
+ mov (USCLK),d1
+ mov d1,(40,sp)
+ sub d1,d0
+ and 0x7fffffff,d0
+ mov d0,(a53_dcf_prof+0x40000008)
+ cmp 0,d2
+ beq 428f
+ mov d2,d0
+ and 0xff,d0
+ asl 8,d0
+ or 0x13000000,d0
+ mov d0,(36,sp)                     /* tag RECNODE error -> fclose + fallback mount */
+ bra 430f
+428:
+ /* 4B. Register open FILE* metadata (FAT cluster + size + ext) via dcf_regist_file(fp) */
+ mov a2,a0
+ call dcf_regist_file,[d2,a2,a3],16
+ mov d0,d2                          /* save return code across fclose */
+ mov a2,a0
+ call fclose,[d2,a2,a3],16
+ /* Record t_regist_close = (40,sp) - USCLK */
+ mov (40,sp),d0
+ mov (USCLK),d1
+ sub d1,d0
+ and 0x7fffffff,d0
+ mov d0,(a53_dcf_prof+0x4000000c)
+ cmp 0,d2
+ bne 429f
+ mov 0x10000000,d0                  /* 0x10000000 = pure native incremental DCF OK! */
+ mov d0,(a53_dcf_ret+0x40000000)
+ bra 435f
+429:
+ mov d2,d0
+ and 0xff,d0
+ asl 8,d0
+ or 0x14000000,d0
+ mov d0,(36,sp)                     /* tag dcf_regist_file error -> fallback mount */
+ bra 4305f
+
+430:
+ mov a2,a0
+ call fclose,[d2,a2,a3],16
+4305:
+ /* Fallback: full-card PlayDB refresh via dcfnum_exec(cmd=0, media=0) */
  mov a53_dcf_req,a0
  clr d0
- mov 10,d1
+ mov 16,d1
 431:
  mov d0,(0,a0)
  add 4,a0
@@ -1313,7 +1611,11 @@ a53_bg_poll:
  mov a53_dcf_req,a0
  call dcfnum_exec,[d2,d3,a2,a3],36
  exthu d0
+ and 0xff,d0
+ mov (36,sp),d1
+ or d1,d0
  mov d0,(a53_dcf_ret+0x40000000)
+435:
  mov (12,sp),d0
  mov (USCLK),d1
  sub d1,d0
@@ -1321,24 +1623,24 @@ a53_bg_poll:
  mov d0,(116,a3)                    /* diag.us_jpg_save */
 
 44:
- /* Wait for silky 30fps optical enlarger curtain sweep (A53_SWEEP >= 48, ~1.6s)
-  * then hold 100% spotless Kodak Gold 200 print for 1.0s before restoring Live View! */
+ /* Wait for silky 30fps optical enlarger curtain sweep (A53_SWEEP >= 16, ~0.5s)
+  * then hold 100% spotless print for 0.7s before restoring Live View! */
  mov (A53_PREV_STAGE),d0
  cmp 2,d0
  bne 441f
  mov 100,d0
  mov d0,(A53_PROG)
- mov 125,d2                         /* up to 2.5s cap so sweep NEVER stalls if panel is off */
+ mov 60,d2                          /* up to 1.2s cap so sweep NEVER stalls if panel is off */
 440:
  mov (A53_SWEEP),d0
- cmp 48,d0
+ cmp 16,d0
  bcc 442f
  mov 20,d0
  call sdl_dly_tsk,[d2,a2,a3],16
  add -1,d2
  bne 440b
 442:
- mov 1000,d0
+ mov 700,d0
  call sdl_dly_tsk,[d2,a2,a3],16
 441:
  /* Disarm display overlay & wait 80ms (>2 frames) BEFORE freeing Pool-3 -> 100% memory-safe! */
@@ -1390,6 +1692,10 @@ a53_bg_poll:
  call a53_put_str,[],0
  mov (16,a3),d0
  call a53_put_u32,[d2,d3],24
+ mov a53_s_prep,a0
+ call a53_put_str,[],0
+ mov (12,a3),d0
+ call a53_put_u32,[d2,d3],24
  mov a53_s_ipc,a0
  call a53_put_str,[],0
  mov (36,a3),d0
@@ -1433,6 +1739,42 @@ a53_bg_poll:
  mov a53_s_dret,a0
  call a53_put_str,[],0
  mov (a53_dcf_ret+0x40000000),d0
+ call a53_put_hex8,[d2,d3],16
+ mov a53_s_dprof,a0
+ call a53_put_str,[],0
+ mov (a53_dcf_prof+0x40000000),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_sl,a0
+ call a53_put_str,[],0
+ mov (a53_dcf_prof+0x40000004),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_sl,a0
+ call a53_put_str,[],0
+ mov (a53_dcf_prof+0x40000008),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_sl,a0
+ call a53_put_str,[],0
+ mov (a53_dcf_prof+0x4000000c),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_pdbg,a0
+ call a53_put_str,[],0
+ mov (a53_phf_dbg+0x40000000),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_psl,a0
+ call a53_put_str,[],0
+ mov (a53_phf_dbg+0x40000004),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_prd,a0
+ call a53_put_str,[],0
+ mov (a53_phf_dbg+0x40000008),d0
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_pcrc,a0
+ call a53_put_str,[],0
+ mov (a53_phf_dbg+0x4000000c),d0
+ call a53_put_hex8,[d2,d3],16
+ mov a53_s_pexp,a0
+ call a53_put_str,[],0
+ mov (a53_phf_dbg+0x40000010),d0
  call a53_put_hex8,[d2,d3],16
  mov a53_s_nl,a0
  call a53_put_str,[],0
@@ -1994,9 +2336,9 @@ a53_prog_draw:
  cmp 2,d0
  bne .Ldr_c41_bath
 
- /* A53_PREV_STAGE == 2: check if optical enlarger curtain has finished (A53_SWEEP >= 48) */
+ /* A53_PREV_STAGE == 2: check if optical enlarger curtain has finished (A53_SWEEP >= 16, ~0.5s) */
  mov (A53_SWEEP),d0
- cmp 48,d0
+ cmp 16,d0
  bcs .Ldr_enlarger_sweep
 
  /* Case 1: Sweep finished -> 100% rock-steady Kodak Gold 200 positive (no hairline!) */
@@ -2017,13 +2359,16 @@ a53_prog_draw:
  bne 3b
  jmp .Ldr_ret
 
-/* ---- Case 2: Silky 30fps Curved Optical Enlarger Curtain Sweep (A53_SWEEP 0..47) ---- */
+/* ---- Case 2: Silky 30fps Curved Optical Enlarger Curtain Sweep (A53_SWEEP 0..15, ~0.5s) ---- */
 .Ldr_enlarger_sweep:
  mov d0,d1
  inc d1
- mov d1,(A53_SWEEP)                 /* advance 1 step per frame (~1.6s total at 30fps) */
- asl 3,d0
- add -32,d0                         /* slit_x = sweep * 8 - 32 (-32 .. +344 px) */
+ mov d1,(A53_SWEEP)                 /* advance 1 step per frame (~0.5s total at 30fps!) */
+ mov d0,d1
+ asl 4,d0                           /* sweep * 16 */
+ asl 3,d1                           /* sweep * 8 */
+ add d1,d0                          /* sweep * 24 */
+ add -24,d0                         /* slit_x = sweep * 24 - 24 (-24 .. +336 px) */
  mov d0,(12,sp)
 
  mov a1,a3                          /* dst YC422 */
@@ -2068,16 +2413,16 @@ a53_prog_draw:
  mov d3,d0
  bra .Lsw_store
 1:
- /* Fast path RIGHT (d <= -24): still crisp C-41 orange-mask negative! */
+ /* Fast path RIGHT (d <= -24): crisp C-41 orange-mask negative from PREV1 (ZERO jump!) */
  cmp -24,d0
  bgt 2f
- mov d3,d0
+ mov (A53_PREV1_OFF-A53_PREV_OFF-4,a2),d0
  call a53_c41_neg_word,[d2,d3],24
  bra .Lsw_store
 2:
- /* Glowing warm-white optical enlarger slit (-23 <= d <= +23)! */
+ /* Glowing warm-white optical enlarger slit (-23 <= d <= +23): blend PREV1 neg -> PREV2 pos! */
  mov d0,(60,sp)                     /* d */
- mov d3,d0
+ mov (A53_PREV1_OFF-A53_PREV_OFF-4,a2),d0
  call a53_c41_neg_word,[d2,d3],24
  mov d0,(40,sp)                     /* negW */
 
@@ -2228,21 +2573,39 @@ a53_prog_draw:
 
 /* ---- Case 3: C-41 Uneven Orange-Mask Negative Emergence + Bleach/Fix Clearing ---- */
 .Ldr_c41_bath:
- /* base_dev = prog * 7 - 150 */
- mov (8,sp),d1
+ add A53_PREV1_OFF-A53_PREV_OFF,a2  /* Stage 1 reads strictly from PREV1 (isolated from A53 PREV2!) */
+ /* Smooth 30fps continuous visual progress (Q3 fixed-point, 80..760 = 10%..95%) */
+ mov (A53_VIS_PROG),d1
+ add 6,d1                           /* +0.75%/frame (+22.5%/sec -> continuous 30fps flow!) */
+ mov (8,sp),d0                      /* target A53_PROG (0..100) */
+ asl 3,d0                           /* target_q3 */
+ sub d1,d0
+ cmp 40,d0                          /* lagging > 5% behind real A53 progress? */
+ ble 10f
+ add 4,d1                           /* gentle catch-up */
+10:
+ cmp 760,d1
+ bls 11f
+ mov 760,d1                         /* cap at 95.0% until PRV2 arrives */
+11:
+ mov d1,(A53_VIS_PROG)
+ /* base_dev = ((v_q3 * 7) >> 3) - 150 */
  mov 7,d0
  mulu d1,d0
+ lsr 3,d0
  add -150,d0
- mov d0,(12,sp)                     /* base_dev (signed) */
+ mov d0,(12,sp)                     /* base_dev (signed, smooth every frame!) */
 
- /* base_fix = (prog - 55) * 9 */
+ /* base_fix = (((v_q3 - 440) * 9) >> 3) */
  mov d1,d0
- add -55,d0
+ add -440,d0
  mov 9,d3
  mul d3,d0
- mov d0,(56,sp)                     /* base_fix (signed) */
+ asr 3,d0
+ mov d0,(56,sp)                     /* base_fix (signed, smooth every frame!) */
 
  /* g_shift: 4 (<50%), 5 (50..77%), 6 (>=78%) */
+ lsr 3,d1
  mov 4,d0
  cmp 50,d1
  bcs 1f
@@ -2562,14 +2925,17 @@ a53_prev_stage:.long 0
 a53_frame_cnt: .long 0
 a53_no_rv:     .long 0
 a53_sweep:     .long 0
+a53_vis_prog:  .long 80
 a53_film_cat:  .long 0
 a53_coarse:    .space 100
 a53_dcf_seq:   .long 9000
 a53_dcf_last:  .long 0
 a53_dcf_ret:   .long 0
-a53_dcf_req:   .space 40
+a53_dcf_req:   .space 64
 a53_armed:     .long 0
 a53_film_loaded:.long 0
+a53_pw_state:  .long 0
+a53_pw_cnt:    .long 0
 a53_multi_mode:.long 0
 a53_cap_slot:  .long -1
 a53_job_ready: .long 0
@@ -2595,6 +2961,7 @@ a53_exec_warm: .asciz ":cc /tmp/r4/a53raw64 "
 a53_exec_post: .asciz " 02c00000 >/tmp/rep64.txt 2>&1; /tmp/r4/a53send /tmp/rep64.txt"
 a53_s_hdr:     .asciz "=== OM-3 REAL-SHUTTER 64-BIT PLAN-B RAW->20MP JPEG (v5) ===\nRAW_DMA_33MB_US="
 a53_s_boot:    .asciz "\nA53_COMPUTE_BOOT_US="
+a53_s_prep:    .asciz "\nMN_PREP_US="
 a53_s_ipc:     .asciz "\nA53_IPC_10X_PING_US="
 a53_s_cust:    .asciz "\nA53_PLANB_ALL_US="
 a53_s_jsav:    .asciz "\nSD_JPG_WRITE_US="
@@ -2606,7 +2973,17 @@ a53_s_cvac:    .asciz "\nMN_POOL3_CVAC=0x"
 a53_s_dcf:     .asciz "\nDCF_PATH="
 a53_s_dlast:   .asciz "\nDCF_LAST_NUM="
 a53_s_dret:    .asciz "\nDCF_REGIST_RET=0x"
+a53_s_dprof:   .asciz "\nDCF_US="
+a53_s_sl:      .asciz "/"
+a53_s_pdbg:    .asciz "\nPHF_DBG=st:"
+a53_s_psl:     .asciz " slot:"
+a53_s_prd:     .asciz " rd:"
+a53_s_pcrc:    .asciz " crc:0x"
+a53_s_pexp:    .asciz " exp:0x"
 a53_s_nl:      .asciz "\n\n"
+ .balign 4
+a53_phf_dbg:   .space 20
+a53_dcf_prof:  .space 16
  .balign 64
 a53_diag:      .space 128
  .balign 64

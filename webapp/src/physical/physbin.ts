@@ -38,6 +38,7 @@ import { blankLook, type Look } from '../pack';
 import { A53_PACK_LEN, bakeA53StockPack } from './a53pack';
 import { getStockMidDens } from './engine';
 import { HW_ISP_BUNDLE_LEN, bakeHardwareIspBundle } from './hw_isp';
+import { applyStockLabel } from '../om3films';
 import {
   PHYSICAL_STOCKS,
   defaultPhysicalParams,
@@ -77,6 +78,7 @@ export function makePhysicalLook(stockId: string, overrides?: Partial<PhysicalPa
   if (phys.enableHalation && spec.halationStrength >= 0.5) look.halation = 4;
   else if (phys.enableHalation) look.halation = 1;
   look.origin = `physical:${spec.id}`;
+  applyStockLabel(look);
   return look;
 }
 

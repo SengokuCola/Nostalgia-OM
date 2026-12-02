@@ -1931,11 +1931,7 @@ pf_put:
 1:
 pf_put1:                          /* v0.24 (fl_sw): (4) a0, (8) a1, (12) k set, a3 = the record to load */
  mov a3,(16,sp)
- mov (FB_SLOT),d0                 /* Film Box OPEN -> preview film curves; CLOSED -> flat neutral stock Live View! */
- cmp 0,d0
- bne 15f
- mov 0,a3
-15:
+ mov 0,a3                         /* Pure stock neutral Live View: never push fake preview curves! */
  call cv_rec,[d2,d3,a2,a3],20
  mov (16,sp),a3                   /* restore record ptr so capture-time slot metadata stays intact */
  mov d2,d0
@@ -1975,6 +1971,8 @@ pf_put1:                          /* v0.24 (fl_sw): (4) a0, (8) a1, (12) k set, 
  clr d0
  mov d0,(20,sp)
 pf_put_loop:
+ call NOTIFY_MGR,[],4             /* a0 = stock notification manager singleton */
+ call NOTIFY_BEGIN,[a2,a3],12     /* *(mgr+792)++ : batch all setting writes into 1 atomic broadcast */
 5:
  mov (20,sp),d3
  mov pf_ids,a0
@@ -1987,21 +1985,8 @@ pf_put_loop:
  movhu (a0),d0
  add d1,d0                        /* id */
  movbu (3,a0),d2                  /* record offset */
- /* Film Box OPEN (FB_SLOT != 0) -> apply film's Color Creator preview filter on right side!
-  * Film Box CLOSED (FB_SLOT == 0) -> keep Live View at 100% neutral stock factory defaults! */
- mov (FB_SLOT),d1
- cmp 0,d1
- beq 60f
- mov (16,sp),a1
- cmp 0,a1
- bne 61f
-60:
+ /* Pure stock neutral Live View: always keep the 18 Color Creator settings at factory defaults. */
  call pf_dflt,[d2,a3],16
- bra 6f
-61:
- movbu (d2,a1),d1
- extb d1
-6:
  call pf_eq,[d2,d3,a2,a3],28      /* the camera's value already this one: no write (as rc_put) */
  cmp 0,a0
  beq 62f
@@ -2014,6 +1999,8 @@ pf_put_loop:
  mov d3,(20,sp)
  cmp 18,d3
  bne 5b
+ call NOTIFY_MGR,[],4             /* a0 = stock notification manager singleton */
+ call NOTIFY_END,[a2,a3],12       /* *(mgr+792)-- : flush 1 single notification wave */
  ret [d2,d3,a2,a3],40
 
 .section .ext13,"ax"
@@ -6544,11 +6531,7 @@ fl_set:
  mov (20,sp),d3
  movbu d3,(LIDX,a0)
  cmp d0,d3
- bne 35f
- mov (FB_SLOT),d1                 /* Film Box just opened on current roll -> apply right-side preview filter! */
- cmp 0,d1
  beq 4f
-35:
  mov (8,sp),a0
  mov (12,sp),a1
  call fl_sw,[d2,d3,a2,a3],40      /* the film being left keeps its changes; the look (0: neutral) into the slot */
@@ -11799,6 +11782,14 @@ lg_pr:                            /* jmp from pr_ed, pr_hook's frame: as `call e
  beq 2f
  clr d0
  mov d0,(CC_REVIEW)
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ beq 19f
+ mov (FB_APPLY_DIRTY),d0
+ cmp 0,d0
+ beq 19f
+ call fb_apply,[d2,d3,a2,a3],28   /* commit selected Film Box roll before half-press closes it */
+19:
  call fb_close,[d2,d3,a2,a3],24
 2:
  clr d0                           /* L1: the first shutter event releases the hooks held since the early load */

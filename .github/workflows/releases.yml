@@ -3,7 +3,7 @@ name: Nostalgia Release
 
 on:
   push:
-    tags: ['fork-v*']
+    tags: ['v*', 'fork-v*']
   release:
     types: [published]
   workflow_dispatch:
@@ -119,7 +119,7 @@ jobs:
             --notes-file "$RUNNER_TEMP/notes.md"
 
   build-looklab:
-    name: Build LookLab for Windows x64
+    name: Build Windows apps (LookLab & Installer)
     needs: publish
     # GitHub does not dispatch release events for releases created with GITHUB_TOKEN.
     if: >-
@@ -138,12 +138,20 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: webapp/package-lock.json
+          cache-dependency-path: |
+            webapp/package-lock.json
+            installer/package-lock.json
       - name: Set up Rust
         run: rustup default stable
       - name: Install LookLab dependencies
         run: npm ci
       - name: Build the LookLab app and installer
+        run: npm run package:win
+      - name: Install Nostalgia Installer dependencies
+        working-directory: installer
+        run: npm ci
+      - name: Build Nostalgia Installer (Windows x64)
+        working-directory: installer
         run: npm run package:win
       - name: Collect the Windows executables
         shell: pwsh
@@ -155,6 +163,7 @@ jobs:
           $assets = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'looklab-assets')
           Copy-Item -LiteralPath $installers[0].FullName -Destination $assets.FullName
           Copy-Item -LiteralPath src-tauri/target/release/looklab.exe -Destination (Join-Path $assets.FullName 'LookLab-windows-x64.exe')
+          Copy-Item -LiteralPath ../installer/src-tauri/target/release/nostalgia-installer.exe -Destination (Join-Path $assets.FullName 'Nostalgia-Installer-windows-x64.exe')
       - uses: actions/upload-artifact@v6
         with:
           name: looklab-windows-x64
@@ -163,7 +172,7 @@ jobs:
           compression-level: 0
 
   attach-looklab:
-    name: Attach LookLab to the release
+    name: Attach Windows apps to the release
     needs: build-looklab
     runs-on: ubuntu-24.04
     permissions:
@@ -173,7 +182,7 @@ jobs:
         with:
           name: looklab-windows-x64
           path: looklab-assets
-      - name: Upload missing LookLab assets
+      - name: Upload missing Windows assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

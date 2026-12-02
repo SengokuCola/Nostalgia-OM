@@ -99,7 +99,7 @@ ph_load_y33:
  * Zero-malloc, <1ms read of C:\OM3MOD\PHYS.BIN (1,312 B) so rainbow bars appear on the VERY FIRST
  * Film Box open after boot (even before any half-press!). */
 ph_quick_scan:
- movbu (ph_scanned+0x40000000),d0
+ movbu (PH_SCANNED),d0
  cmp 0,d0
  bne 9f
  mov (SECBITS),d0
@@ -116,11 +116,28 @@ ph_quick_scan:
  cmp 61440,d0
  bne 9f
 1:
+ /* Serialize concurrent boot-worker (lg_wk) vs first half-press (ph_card) access to ph_buf. */
+ clr d0
+ call LOCK,[d2],8
+ mov d0,a2
+ movbu (PH_SCANNED),d0
+ movbu (PH_SCANNING),d1
+ or d1,d0
+ cmp 0,d0
+ bne 10f
+ mov 1,d1
+ movbu d1,(PH_SCANNING)
+10:
+ mov d0,d2
+ mov a2,d0
+ call UNLOCK,[d2],8
+ cmp 0,d2
+ bne 9f
  mov ph_path,a0
  mov gd_mode,a1
  call fopen,[],4
  cmp 0,a0
- beq 9f
+ beq 8f
  mov a0,a3
  mov ph_buf,a0
  mov 1,d0
@@ -131,12 +148,12 @@ ph_quick_scan:
  mov a3,a0
  call fclose,[d2,a2,a3],16
  cmp PH_LEN,d2
- bne 9f
+ bne 8f
  mov ph_buf,a0
  call ph_valid,[d2,d3,a2,a3],20
  cmp 0,d0
- beq 9f
- /* Populate ALL 20 slots via uncached addresses FIRST, then publish ph_have/ph_scanned! */
+ beq 8f
+ /* Populate ALL 20 slots via uncached addresses FIRST, then publish PH_HAVE/PH_SCANNED! */
  clr d2
 2:
  mov d2,d0
@@ -150,14 +167,14 @@ ph_quick_scan:
  mov (40,a3),d1
  cmp 0,d1
  beq 3f
- mov ph_active+0x40000000,a0
+ mov PH_ACTIVE,a0
  mov 1,d0
  movbu d0,(d2,a0)
 3:
  mov (32,a3),d1
  cmp 0,d1
  beq 4f
- mov ph_has_phf+0x40000000,a0
+ mov PH_HAS_PHF,a0
  mov 1,d0
  movbu d0,(d2,a0)
 4:
@@ -165,11 +182,14 @@ ph_quick_scan:
  cmp 20,d2
  bcs 2b
  mov 1,d0
- movbu d0,(ph_have+0x40000000)
- movbu d0,(ph_scanned+0x40000000)
+ movbu d0,(PH_HAVE)
+ movbu d0,(PH_SCANNED)
  clr d0
  mov d0,(FB_CACHE)
  mov d0,(FB_CACHE+12)
+8:
+ clr d0
+ movbu d0,(PH_SCANNING)
 9:
  ret [d2,d3,a2,a3],24
 
@@ -187,7 +207,7 @@ ph_card:
 
  call ph_diag_save,[d2,d3,a2,a3],24
  call ph_quick_scan,[d2,d3,a2,a3],24
- movbu (ph_have+0x40000000),d0
+ movbu (PH_HAVE),d0
  cmp 0,d0
  beq 20f
  mov (ph_grid_base),d0
@@ -200,7 +220,7 @@ ph_card:
 20:
  mov -1,d0
  mov d0,(ph_cur_slot)
- movbu (ph_have+0x40000000),d0
+ movbu (PH_HAVE),d0
  cmp 0,d0
  beq 28f
  mov (FB_OFF),d0
@@ -224,13 +244,13 @@ ph_card:
  add d2,d0
  add d1,d0
  add -1,d0                          /* j = 5*k + v - 1 */
- mov ph_active+0x40000000,a0
+ mov PH_ACTIVE,a0
  movbu (d0,a0),d1
  cmp 1,d1
  bne 28f
  mov d0,(ph_cur_slot)               /* live active physical film slot (0..19) */
  /* A53 .PHF rolls never use MN10300 .Y33 LUT -> skip 20KB malloc + SD read on half-press! */
- mov ph_has_phf+0x40000000,a0
+ mov PH_HAS_PHF,a0
  movbu (d0,a0),d1
  cmp 1,d1
  beq 28f
@@ -284,7 +304,7 @@ ph_card:
 ph_slot_flag:
  cmp 20,d0
  bcc 8f
- mov ph_active+0x40000000,a0
+ mov PH_ACTIVE,a0
  movbu (d0,a0),d1
  cmp 1,d1
  bne 8f
@@ -337,7 +357,7 @@ phys_run:
  mov (ph_cur_slot),d1
  cmp 20,d1
  bcc 1f
- mov ph_has_phf+0x40000000,a1
+ mov PH_HAS_PHF,a1
  movbu (d1,a1),d1
  cmp 1,d1
  beq 99f
@@ -1227,7 +1247,14 @@ ph_scanned:
  .byte 0
 ph_have:
  .byte 0
+ph_scanning:
+ .byte 0
 .balign 64
+.set PH_ACTIVE,   ph_active   + 0x40000000
+.set PH_HAS_PHF,  ph_has_phf  + 0x40000000
+.set PH_SCANNED,  ph_scanned  + 0x40000000
+.set PH_HAVE,     ph_have     + 0x40000000
+.set PH_SCANNING, ph_scanning + 0x40000000
 ph_path:
  .asciz "C:\\OM3MOD\\PHYS.BIN"
 ph_y33_path:

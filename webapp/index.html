@@ -47,6 +47,16 @@
   </header>
   <main>
     <div class="roll-columns">
+      <aside class="roll-library current-box" aria-label="当前胶卷盒">
+        <header>
+          <h2>当前胶卷盒 <span id="current-roll-count"></span></h2>
+          <div class="box-nav" aria-label="左右切换胶卷盒">
+            <button id="current-rolls-prev" type="button" class="box-nav-btn" aria-label="向左切换" title="向左切换" disabled>‹</button>
+            <button id="current-rolls-next" type="button" class="box-nav-btn" aria-label="向右切换" title="向右切换">›</button>
+          </div>
+        </header>
+        <div id="current-rolls" class="roll-list current-rolls-strip"></div>
+      </aside>
       <details class="roll-library all-rolls" open>
         <summary>所有胶卷 <span id="roll-count"></span></summary>
         <div class="all-rolls-body">
@@ -54,10 +64,6 @@
           <footer><button id="new-roll">＋ 新增</button><button id="browse-films">浏览胶片</button><button id="delete-roll">删除所选</button></footer>
         </div>
       </details>
-      <aside class="roll-library" aria-label="当前胶卷盒">
-        <header><h2>当前胶卷盒 <span id="current-roll-count"></span></h2></header>
-        <div id="current-rolls" class="roll-list"></div>
-      </aside>
     </div>
     <section class="viewer" aria-label="样片预览">
       <div class="viewer-head"><span id="frame-name"></span>

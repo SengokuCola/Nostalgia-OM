@@ -159,14 +159,19 @@ def gate_surround():
     # transparent holes; the display owner supplies 32 private colour entries
     # in the active OSD1 bank while the stock HUD is hidden.
     right = im.crop((270, 0, 900, 600))
-    inks = right.quantize(colors=32, dither=Image.Dither.NONE)
+    inks = right.quantize(colors=29, dither=Image.Dither.NONE)
     colors = Image.new('RGB', (32, 1))
-    rgb = inks.getpalette()[:96]
-    colors.putdata([tuple(rgb[i:i+3]) for i in range(0, 96, 3)])
+    rgb = inks.getpalette()[:87]
+    pal = [tuple(rgb[i:i+3]) for i in range(0, 87, 3)]
+    # Reserve top 3 private OSD1 entries (indices 77, 78, 79) for metadata bar below live view:
+    # 77 = muted divider gray, 78 = crisp warm white, 79 = OM-3 signature amber-gold (物理暗房)
+    pal.extend([(0x8c, 0x90, 0x84), (0xf2, 0xee, 0xe0), (0xed, 0xb5, 0x53)])
+    colors.putdata(pal)
     colors = b''.join(bytes((y, u, v, 31)) for y, u, v in colors.convert('YCbCr').getdata())
     frame = Image.new('L', (900, 600), 0)
-    frame.paste(Image.frombytes('L', inks.size, inks.tobytes()).point([48+i if i<32 else 0 for i in range(256)]), (270,0))
+    frame.paste(Image.frombytes('L', inks.size, inks.tobytes()).point([48+i if i<29 else 0 for i in range(256)]), (270,0))
     ImageDraw.Draw(frame).rectangle((298,94,873,523), fill=0)
+    rim_bg_idx = frame.getpixel((400, 560))
     # Each row expands into 1024 indices. Word runs give the camera aligned
     # stores, including the transparent padding fetched by the DMA burst.
     rim = bytearray()
@@ -216,4 +221,4 @@ def gate_surround():
             size = len(runs) - start - 4
             assert span < 32768 and size <= 65535
             struct.pack_into('<HH', runs, start, 0x8000 | span, size)
-    return bytes(runs) + bytes(4), b''.join(struct.pack('<I', word) for word in palette), bytes(rim), b''.join(struct.pack('<I', word) for word in rim_words), colors
+    return bytes(runs) + bytes(4), b''.join(struct.pack('<I', word) for word in palette), bytes(rim), b''.join(struct.pack('<I', word) for word in rim_words), colors, rim_bg_idx

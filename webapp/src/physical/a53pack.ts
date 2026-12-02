@@ -1,41 +1,26 @@
 /**
- * OM-3 Cortex-A53 Multi-Roll Physical Film Pack Baker (`OM3MOD/P{00..19}.PHF`, 10,240 B).
+ * OM-3 Cortex-A53 Multi-Roll Physical Film Pack Baker (`OM3MOD/P{00..19}.PHF`, v2 = 226,304 B).
  *
- * 100% lossless float32 81-band LookLab stock representation staged into Pool-3 (+0x02bb0000)
- * by MN10300 firmware before launching native 64-bit `a53raw64` on Cortex-A53.
- * Supports ALL 22 LookLab stocks: Color Negative, Reversal Slide (has_paper=0), Cinema, and Instant!
+ * 100% lossless float32 81-band LookLab stock representation + pre-baked exact 33^3 Stage-3
+ * Optical Print Q15 sRGB LUT staged into Pool-3 (+0x02b40000) by MN10300 firmware before
+ * launching native 64-bit `a53raw64` on Cortex-A53.
+ * Supports ALL LookLab stocks: Color Negative, Reversal Slide (has_paper=0), Cinema, and Instant!
  *
- * Binary layout (little-endian, exact 10,240 B = 0x2800, matches `struct a53_stock_pack` in a53raw64.c):
- *   +0..3      u32   magic = 0x46485041 ("APHF")
- *   +4..7      u32   version = 1
- *   +8..11     u32   crc32(bytes[12..10239])
- *   +12        u8    category (0=color_neg, 1=slide, 2=cinema, 3=instant)
- *   +13        u8    kind (0=datasheet, 1=instant)
- *   +14        u8    has_paper (0=slide/instant, 1=negative+paper)
- *   +15        u8    flags (bit0=autoExp, bit1=mtf, bit2=halation, bit3=adjacency, bit4=grain, bit5=algC_fast)
- *   +16..31    char[16] stock_name (zero-padded ASCII)
- *   +32..35    f32   exposure_gain (2^exposureEv)
- *   +36..39    f32   dir_scale
- *   +40..43    f32   grain_amt
- *   +44..47    f32   hal_str
- *   +48..51    f32   hal_thev
- *   +52..55    f32   hal_rad
- *   +56..67    f32[3] hal_tint
- *   +68..79    f32[3] neg_mid_dens
- *   +80..115   f32[9] layer_mat (pre-normalized M / negMidExp for selected inversion)
- *   +116..119  f32   stage3_max_d (3.2 for negative/instant, 4.2 for slide)
- *   +120..127  u32[2] reserved (0)
- *   +128..643  f32[129] neg_lx
- *   +644..2191 f32[387] neg_dc (129 x 3)
- *   +2192..2707 f32[129] pap_lx
- *   +2708..4255 f32[387] pap_dc (129 x 3)
- *   +4256..4579 f32[81]  neg_bd
- *   +4580..5551 f32[243] neg_cd (81 x 3)
- *   +5552..6523 f32[243] lamp_pap_sens (81 x 3 = LAMP * pap.sens / paperMidExp)
- *   +6524..6847 f32[81]  pap_bd
- *   +6848..7819 f32[243] pap_cd (81 x 3)
- *   +7820..8791 f32[243] spec_to_lin (81 x 3 = D50 * CMF_D50 -> Bradford -> sRGB / srgbWhite)
- *   +8792..10239 u8[1448] zero pad
+ * Binary layout (little-endian, exact 226,304 B = 0x37400):
+ *   +0..10239       struct a53_stock_pack (exact v1 10,240 B header + 81-band curves, version=2)
+ *     +0..3         u32   magic = 0x46485041 ("APHF")
+ *     +4..7         u32   version = 2
+ *     +8..11        u32   crc32(bytes[12..226303])
+ *     +12           u8    category (0=color_neg, 1=slide, 2=cinema, 3=instant)
+ *     +13           u8    kind (0=datasheet, 1=instant)
+ *     +14           u8    has_paper (0=slide/instant, 1=negative+paper)
+ *     +15           u8    flags (bit0=autoExp, bit1=mtf, bit2=halation, bit3=adjacency, bit4=grain, bit5=algC_fast)
+ *     +16..31       char[16] stock_name (zero-padded ASCII)
+ *     +32..119      exposure_gain, dir_scale, grain_amt, hal_*, neg_mid_dens, layer_mat, stage3_max_d
+ *     +128..8791    neg_lx, neg_dc, pap_lx, pap_dc, neg_bd, neg_cd, lamp_pap_sens, pap_bd, pap_cd, spec_to_lin
+ *     +8792..10239  u8[1448] zero pad
+ *   +10240..225861  u16[33*33*33*3] pre-baked Stage-3 33^3 sRGB Q15 LUT (0..32768, 215,622 B)
+ *   +225862..226303 u8[442] zero pad (512 B SD-sector aligned)
  */
 import { crc32 } from '../format';
 import { CMF_D50, D50, LAMP, getDatasheetEngine, interpHd } from './engine';
@@ -43,11 +28,36 @@ import { BRADFORD_D50_TO_D65, XYZ_TO_SRGB } from './spectral';
 import { getStockSpec, type PhysicalCategory, type PhysicalParams } from './types';
 
 export const A53_PACK_MAGIC = 0x46485041; // "APHF"
-export const A53_PACK_VERSION = 1;
-export const A53_PACK_LEN = 10240; // 0x2800 B (fits 22x inside Pool-3 free gap!)
+export const A53_PACK_VERSION = 2;
+export const A53_PACK_V1_LEN = 10240;     // 0x2800 B legacy v1 header+curves
+export const A53_PACK_LUT33_N = 33;
+export const A53_PACK_LUT33_OFF = 10240;
+export const A53_PACK_LUT33_LEN = A53_PACK_LUT33_N * A53_PACK_LUT33_N * A53_PACK_LUT33_N * 3 * 2; // 215,622 B
+export const A53_PACK_LEN = 226304;       // 0x37400 B (221 KiB, fits inside 256 KiB Pool-3 +0x02b40000 window)
 
 const HD_N = 129;
 const WL_N = 81;
+
+function linearToSrgbExact(x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+}
+
+function softGamutAndQ15(lr: number, lg: number, lb: number, dv: DataView, byteOff: number): void {
+  const mx = Math.max(lr, lg, lb, 1e-6);
+  const mn = Math.min(lr, lg, lb);
+  if (mn < 0) {
+    const t = -mn / (mx - mn + 1e-6);
+    const k = Math.min(0.95, t * 0.92);
+    lr = lr * (1 - k) + mx * k;
+    lg = lg * (1 - k) + mx * k;
+    lb = lb * (1 - k) + mx * k;
+  }
+  dv.setUint16(byteOff + 0, Math.max(0, Math.min(32768, Math.round(linearToSrgbExact(lr) * 32768))), true);
+  dv.setUint16(byteOff + 2, Math.max(0, Math.min(32768, Math.round(linearToSrgbExact(lg) * 32768))), true);
+  dv.setUint16(byteOff + 4, Math.max(0, Math.min(32768, Math.round(linearToSrgbExact(lb) * 32768))), true);
+}
 
 const CAT_CODE: Record<PhysicalCategory, number> = {
   color_neg: 0,
@@ -140,6 +150,45 @@ export function bakeA53StockPack(params: PhysicalParams): Uint8Array {
     }
     writeF32(dv, 128, negLx, HD_N);
     writeF32(dv, 644, negDc, HD_N * 3);
+
+    // Pre-bake exact 33^3 Instax receiver chemistry LUT (matches a53raw64.c print_density_pixel_81 kind==1)
+    const kp = 1.68 * 2.30258509;
+    const x0p = 0.2250365;
+    const step = 3.2 / (A53_PACK_LUT33_N - 1);
+    let loff = A53_PACK_LUT33_OFF;
+    for (let i0 = 0; i0 < A53_PACK_LUT33_N; i0++) {
+      const c0 = i0 * step - dMid;
+      for (let i1 = 0; i1 < A53_PACK_LUT33_N; i1++) {
+        const c1 = i1 * step - dMid;
+        for (let i2 = 0; i2 < A53_PACK_LUT33_N; i2++) {
+          const c2 = i2 * step - dMid;
+          const lep0 = -(0.84 * c0 + 0.10 * c1 + 0.06 * c2);
+          const lep1 = -(0.07 * c0 + 0.85 * c1 + 0.08 * c2);
+          const lep2 = -(0.04 * c0 + 0.11 * c1 + 0.85 * c2);
+          const z0 = Math.max(-20, Math.min(20, -kp * (lep0 - x0p)));
+          const z1 = Math.max(-20, Math.min(20, -kp * (lep1 - x0p)));
+          const z2 = Math.max(-20, Math.min(20, -kp * (lep2 - x0p)));
+          const s0 = 1 / (1 + Math.exp(z0));
+          const s1 = 1 / (1 + Math.exp(z1));
+          const s2 = 1 / (1 + Math.exp(z2));
+          const t = (s0 + s1 + s2) / 3;
+          const midLift = 4 * t * (1 - t);
+          const tm = Math.max(t, 1e-6);
+          const shLift = Math.pow(tm, 2.2) * (1 - 0.65 * Math.pow(tm, 6.0));
+          const dp0 = Math.max(0.01, 0.022 + 2.43 * s0 - 0.032 * midLift - 0.040 * shLift);
+          const dp1 = Math.max(0.01, 0.018 + 2.50 * s1 - 0.008 * midLift + 0.018 * shLift);
+          const dp2 = Math.max(0.01, 0.020 + 2.48 * s2 + 0.030 * midLift + 0.010 * shLift);
+          const rr = Math.pow(10, -(0.82 * dp0 + 0.12 * dp1 + 0.06 * dp2));
+          const gg = Math.pow(10, -(0.09 * dp0 + 0.83 * dp1 + 0.08 * dp2));
+          const bb = Math.pow(10, -(0.06 * dp0 + 0.11 * dp1 + 0.83 * dp2));
+          const lr = Math.min(1, rr * 0.96 + 0.014);
+          const lg = Math.min(1, gg * 0.96 + 0.013);
+          const lb = Math.min(1, bb * 0.96 + 0.015);
+          softGamutAndQ15(lr, lg, lb, dv, loff);
+          loff += 6;
+        }
+      }
+    }
   } else {
     const eng = getDatasheetEngine(spec.negProfile!, spec.paperProfile ?? null);
     const hasPaper = eng.paper !== null;
@@ -231,6 +280,14 @@ export function bakeA53StockPack(params: PhysicalParams): Uint8Array {
       specToLin[i * 3 + 2] = (M[2][0] * cx + M[2][1] * cy + M[2][2] * cz) * w50;
     }
     writeF32(dv, 7820, specToLin, WL_N * 3);
+
+    // Pre-bake exact 81-band 33^3 Stage-3 Optical Print Q15 sRGB LUT (zero on-camera LUT compute!)
+    const lut33 = eng.getStage3PrintLutPublic();
+    const nElem = A53_PACK_LUT33_N * A53_PACK_LUT33_N * A53_PACK_LUT33_N * 3;
+    for (let i = 0; i < nElem; i++) {
+      const q = Math.max(0, Math.min(32768, Math.round((lut33[i] ?? 0) * 32768)));
+      dv.setUint16(A53_PACK_LUT33_OFF + i * 2, q, true);
+    }
   }
 
   dv.setUint32(8, crc32(buf.subarray(12)), true);

@@ -156,7 +156,7 @@ describe('Physical Film Engine (3-Stage Datasheet + Instant)', () => {
       expect(f.data.byteLength).toBe(PHYS_PHF_LEN);
       const dv = new DataView(f.data.buffer, f.data.byteOffset, f.data.byteLength);
       expect(dv.getUint32(0, true)).toBe(0x46485041); // "APHF"
-      expect(dv.getUint32(4, true)).toBe(1);
+      expect(dv.getUint32(4, true)).toBe(2); // v2 with pre-baked 33^3 Stage-3 LUT
       expect(physDv.getUint32(32 + 64 * i + 32, true)).not.toBe(0); // phf_crc32 populated
     }
 
@@ -277,5 +277,26 @@ describe('Physical Film Engine (3-Stage Datasheet + Instant)', () => {
     expect(gCinNight).toBeLessThan(1.15);
     expect(gNegNight).toBeLessThan(1.3);
     expect(gSldNight).toBeLessThanOrEqual(1.0);
+  });
+
+  it('extrapolates truncated spectral dye tails so Kodachrome 64 shadows have no violet light leak', () => {
+    const src = makeTestImage(16, 16);
+    for (let i = 0; i < src.data.length; i += 4) {
+      src.data[i] = 48; src.data[i + 1] = 48; src.data[i + 2] = 48; src.data[i + 3] = 255;
+    }
+    const out = makeTestImage(16, 16);
+    const params = defaultPhysicalParams('kodachrome64_slide');
+    params.autoExposure = false;
+    params.enableGrain = false;
+    params.enableHalation = false;
+    params.enableMtf = false;
+    params.enableAdjacency = false;
+    renderPhysicalFilm(src, out, params);
+    const r = out.data[0], g = out.data[1], b = out.data[2];
+    // Without tail extrapolation, 405-420nm violet light leaked ~63% through shadows (huge B >> G).
+    // With smooth tail extrapolation, dark neutral gray stays dark and clean without a purple cast.
+    expect(b - g).toBeLessThan(20);
+    expect(r).toBeLessThan(60);
+    expect(b).toBeLessThan(60);
   });
 });

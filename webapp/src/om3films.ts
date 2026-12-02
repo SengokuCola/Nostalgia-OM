@@ -21,6 +21,9 @@ export interface Film {
   halation?: number;
   film_wb?: Look['film_wb'];
   filmEffects?: Look['filmEffects'];
+  effect?: Look['effect'];
+  tone_balance?: number;
+  lens_correction?: boolean;
 }
 export type FilmGroup = 'fuji' | 'slide' | 'neg' | 'instant' | 'print' | 'effect';
 export const FILM_GROUPS: [FilmGroup, string][] = [
@@ -69,13 +72,20 @@ const packaging: Partial<Record<string, NonNullable<Look['boxLabel']>>> = {
   'Gold 200': { style: 8, paper: '#ffbd14', ink: '#c72b1f', accent: '#a30993', title: 'Gold', caption: '' },
   'Portra 400': { style: 9, paper: '#ffbf18', ink: '#372735', accent: '#674177', title: 'PORTRA', caption: '' },
   'Velvia 50': { style: 10, paper: '#178345', ink: '#343e42', accent: '#eceadc', title: 'Velvia50', caption: '' },
+  'Velvia 100': { style: 10, paper: '#3c3b88', ink: '#222138', accent: '#eceadc', title: 'RVP 100', caption: '' },
   'Ektachrome E100': { style: 11, paper: '#ffc62b', ink: '#bc3620', accent: '#173c90', title: 'E100', caption: '' },
   'Polaroid 600': { style: 12, paper: '#f2efe9', ink: '#19191b', accent: '#387bb8', title: '600', caption: '' },
+  'Ultramax 400': { style: 21, paper: '#ffbe14', ink: '#c92a1d', accent: '#153a8a', title: 'ULTRAMAX', caption: '' },
+  'Instax Mini': { style: 22, paper: '#f5f4f0', ink: '#1d2229', accent: '#e3226f', title: 'mini', caption: '' },
+  'Vision3 250D': { style: 23, paper: '#1b1d20', ink: '#f7be16', accent: '#df6b1d', title: '250D', caption: '' },
+  'Vision3 500T': { style: 23, paper: '#1b1d20', ink: '#f7be16', accent: '#1f5cb8', title: '500T', caption: '' },
+  'Roland Violet': { style: 24, paper: '#27193f', ink: '#f5e8ff', accent: '#9b6be0', title: 'VIOLET', caption: '' },
 };
 
 export function applyStockLabel(look: Look, firstStyle = 0) {
   const label = packaging[look.name];
-  if (look.origin !== FILM_ORIGIN + look.name || !label || label.style < firstStyle) return false;
+  const isBuiltinOrigin = look.origin === FILM_ORIGIN + look.name || Boolean(look.origin?.startsWith('physical:'));
+  if (!isBuiltinOrigin || !label || label.style < firstStyle) return false;
   if (look.boxLabel) {
     const old = previousPackaging[look.name];
     if (!old || !(Object.keys(old) as (keyof typeof old)[]).every(k => look.boxLabel![k] === old[k])) return false;
@@ -96,6 +106,9 @@ export function filmLook(f: Film): Look {
   if (f.film_grain) l.film_grain = f.film_grain;
   if (f.halation) l.halation = f.halation;
   if (f.filmEffects) l.filmEffects = [...f.filmEffects];
+  if (f.effect) l.effect = { ...f.effect };
+  if (f.tone_balance !== undefined) l.tone_balance = f.tone_balance;
+  if (f.lens_correction !== undefined) l.lens_correction = f.lens_correction;
   if (f.split) l.split = { ...f.split };
   if (f.rgb) l.rgb = { r: [...f.rgb.r], g: [...f.rgb.g], b: [...f.rgb.b] };
   if (f.mix) l.mix = [...f.mix];

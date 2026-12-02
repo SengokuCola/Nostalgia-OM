@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nostalgia-OM 固件安装向导</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-dot" aria-hidden="true"></div>
+          <div>
+            <h1>Nostalgia-OM 安装向导</h1>
+            <p class="subtitle">OM SYSTEM OM-3 · 原厂 1.1</p>
+          </div>
+        </div>
+        <div class="mode-switch" id="mode-switch" data-mode="install" role="tablist" aria-label="操作模式">
+          <span class="mode-thumb" aria-hidden="true"></span>
+          <button id="mode-install" class="mode-btn active" type="button">安装 / 升级</button>
+          <button id="mode-restore" class="mode-btn" type="button">恢复原厂 1.1</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Step 1: Bundle & Version -->
+        <section class="card" id="card-release">
+          <div class="card-head">
+            <span class="step-badge">1</span>
+            <h2>固件版本</h2>
+            <button id="btn-pick-bundle" class="link-btn" type="button">选择固件包</button>
+          </div>
+
+          <div id="bundle-missing" class="notice warn hidden">
+            未检测到补丁包，请选择解压后的 <code>nostalgia</code> 文件夹。
+          </div>
+
+          <div id="release-controls" class="field-row">
+            <select id="release-select" aria-label="选择固件版本"></select>
+            <span id="release-meta" class="meta-text"></span>
+          </div>
+        </section>
+
+        <!-- Step 2: Stock Firmware -->
+        <section class="card">
+          <div class="card-head">
+            <span class="step-badge" id="step-stock">2</span>
+            <h2>原厂 1.1 固件</h2>
+            <div class="head-actions">
+              <button id="btn-clear-stock" class="link-btn hidden" type="button">在线下载</button>
+              <button id="btn-pick-stock" class="link-btn" type="button">本地文件</button>
+            </div>
+          </div>
+          <p id="stock-status" class="status-line"></p>
+        </section>
+
+        <!-- Step 3: Target SD Card / Folder -->
+        <section class="card">
+          <div class="card-head">
+            <span class="step-badge" id="step-target">3</span>
+            <h2>写入目标</h2>
+            <div class="head-actions">
+              <button id="btn-refresh-drives" class="link-btn" type="button">刷新</button>
+              <button id="btn-pick-folder" class="link-btn" type="button">选择目录</button>
+            </div>
+          </div>
+
+          <div id="drive-list" class="drive-list"></div>
+        </section>
+
+        <!-- Progress & Result -->
+        <section id="progress-box" class="card progress-card hidden">
+          <div class="progress-head">
+            <span id="progress-label">准备中…</span>
+            <span id="progress-pct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </section>
+
+        <section id="error-box" class="notice error hidden"></section>
+
+        <section id="result-box" class="card result-card hidden">
+          <div class="result-title">
+            <span class="ok-dot"></span>
+            <strong id="result-heading">制作完成</strong>
+          </div>
+          <p id="result-summary" class="result-summary"></p>
+          <ol class="flash-steps">
+            <li>插卡入 OM-3，关机状态<strong>按住 OK 开机</strong>。</li>
+            <li>指示灯常亮约 5 分钟转闪烁后关机即完成。</li>
+          </ol>
+          <div class="result-actions">
+            <button id="btn-open-target" class="ghost-btn" type="button">打开目录</button>
+            <button id="btn-open-restore" class="ghost-btn" type="button">查看备份</button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span id="footer-tip" class="footer-tip">自动校验 SHA-256 · 保留个人配方</span>
+        <button id="btn-start" class="primary-btn" type="button">开始制作</button>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

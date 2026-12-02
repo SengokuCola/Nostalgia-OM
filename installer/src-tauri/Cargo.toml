@@ -1,0 +1,30 @@
+[package]
+name = "nostalgia-installer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Standalone GUI installer for Nostalgia-OM (OM SYSTEM OM-3 firmware 1.1)"
+authors = ["Nostalgia-OM contributors"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
