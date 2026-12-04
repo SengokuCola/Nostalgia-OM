@@ -453,6 +453,113 @@ export const PHYSICAL_STOCKS: PhysicalStockSpec[] = [
     halationRadiusPx: 9.0,
     halationTint: [1.0, 0.13, 0.01],
   },
+  {
+    id: 'velvia50_slide',
+    om3Name: 'Velvia 50',
+    name: 'Fujichrome Velvia 50',
+    subtitle: '传奇风光反转片 · 浓郁翠绿与深邃蓝紫',
+    category: 'slide',
+    kind: 'datasheet',
+    defaultComputeMode: 'isp_equiv',
+    negProfile: 'fujifilm_velvia_50',
+    paperLabel: 'E-6 反转正片直视 (D50)',
+    iso: 50,
+    grainAmount: 0.016,
+    halationStrength: 0.03,
+    halationThresholdEv: 2.6,
+    halationRadiusPx: 6.5,
+    halationTint: [1.0, 0.22, 0.04],
+  },
+  {
+    id: 'fuji_pro160s_ca',
+    om3Name: 'Pro 160S',
+    name: 'Fujicolor Pro 160S',
+    subtitle: '柔润肤色低反差人像 · Crystal Archive II',
+    category: 'color_neg',
+    kind: 'datasheet',
+    defaultComputeMode: 'isp_equiv',
+    negProfile: 'fujifilm_pro_160s',
+    paperProfile: 'fujifilm_crystal_archive_typeii',
+    paperLabel: 'Fujifilm Crystal Archive II',
+    iso: 160,
+    grainAmount: 0.022,
+    halationStrength: 0.045,
+    halationThresholdEv: 2.5,
+    halationRadiusPx: 7.5,
+    halationTint: [1.0, 0.26, 0.03],
+  },
+  {
+    id: 'fuji_pro160c_ca',
+    om3Name: 'Fuji 160C',
+    name: 'Fujicolor Pro 160C',
+    subtitle: '浓郁鲜活高反差人像 · Crystal Archive II',
+    category: 'color_neg',
+    kind: 'datasheet',
+    defaultComputeMode: 'isp_equiv',
+    negProfile: 'fujifilm_pro_160c',
+    paperProfile: 'fujifilm_crystal_archive_typeii',
+    paperLabel: 'Fujifilm Crystal Archive II',
+    iso: 160,
+    grainAmount: 0.022,
+    halationStrength: 0.05,
+    halationThresholdEv: 2.5,
+    halationRadiusPx: 7.5,
+    halationTint: [1.0, 0.25, 0.03],
+  },
+  {
+    id: 'fuji_natura1600_ca',
+    om3Name: 'Natura 1600',
+    name: 'Fujicolor Natura 1600',
+    subtitle: '日系夜拍月光高感 · Crystal Archive II',
+    category: 'color_neg',
+    kind: 'datasheet',
+    defaultComputeMode: 'isp_equiv',
+    negProfile: 'fujifilm_natura_1600',
+    paperProfile: 'fujifilm_crystal_archive_typeii',
+    paperLabel: 'Fujifilm Crystal Archive II',
+    iso: 1600,
+    grainAmount: 0.048,
+    halationStrength: 0.075,
+    halationThresholdEv: 2.3,
+    halationRadiusPx: 8.5,
+    halationTint: [1.0, 0.24, 0.03],
+  },
+  {
+    id: 'fuji_reala_ca',
+    om3Name: 'Reala Ace',
+    name: 'Fujicolor Superia Reala',
+    subtitle: '第四感色层忠实自然 · Crystal Archive II',
+    category: 'color_neg',
+    kind: 'datasheet',
+    defaultComputeMode: 'isp_equiv',
+    negProfile: 'fujifilm_superia_reala',
+    paperProfile: 'fujifilm_crystal_archive_typeii',
+    paperLabel: 'Fujifilm Crystal Archive II',
+    iso: 100,
+    grainAmount: 0.020,
+    halationStrength: 0.045,
+    halationThresholdEv: 2.5,
+    halationRadiusPx: 7.0,
+    halationTint: [1.0, 0.25, 0.03],
+  },
+  {
+    id: 'fuji_eterna500_3513',
+    om3Name: 'Eterna',
+    name: 'Fujifilm Eterna 500',
+    subtitle: '柔和平滑日系电影色调 · 2383 电影正片',
+    category: 'cinema',
+    kind: 'datasheet',
+    defaultComputeMode: 'isp_equiv',
+    negProfile: 'fujifilm_eterna_500',
+    paperProfile: 'kodak_2383',
+    paperLabel: 'Kodak 2383 Print Film',
+    iso: 500,
+    grainAmount: 0.032,
+    halationStrength: 0.22,
+    halationThresholdEv: 2.1,
+    halationRadiusPx: 8.5,
+    halationTint: [1.0, 0.16, 0.02],
+  },
 ];
 
 export function defaultPhysicalParams(stockId = 'ektar_ultra'): PhysicalParams {
@@ -491,7 +598,15 @@ export const DEFAULT_PHYSICAL_STOCK_BY_FILM: Readonly<Record<string, string>> = 
   'Superia 400': 'fuji_xtra400_ca',
   'Fuji C200': 'fuji_c200_ca',
   'Ultramax 400': 'ultramax400_portra',
+  'Velvia 50': 'velvia50_slide',
   'Velvia 100': 'velvia100_slide',
+  'Pro 160S': 'fuji_pro160s_ca',
+  'Fuji 160C': 'fuji_pro160c_ca',
+  'Natura 1600': 'fuji_natura1600_ca',
+  'Reala Ace': 'fuji_reala_ca',
+  'Eterna': 'fuji_eterna500_3513',
+  'Fujifilm 200': 'gold_ultra',
+  'Fujifilm 400': 'ultramax400_portra',
   'Vision3 250D': 'vision3_250d_2383',
   'Instax Mini': 'instant_instax',
 };
@@ -512,8 +627,16 @@ export function inferPhysicalStockId(rollName: string): string {
   if (/ektachrome|e100/.test(n)) return 'ektachrome100_slide';
   if (/kodachrome/.test(n)) return 'kodachrome64_slide';
   if (/provia/.test(n)) return 'provia100f_slide';
+  if (/velvia\s*50/.test(n)) return 'velvia50_slide';
   if (/velvia/.test(n)) return 'velvia100_slide';
   if (/pro\s*400/.test(n)) return 'fuji_pro400h_ca';
+  if (/160c/.test(n)) return 'fuji_pro160c_ca';
+  if (/160s|nps/.test(n)) return 'fuji_pro160s_ca';
+  if (/natura/.test(n)) return 'fuji_natura1600_ca';
+  if (/reala/.test(n)) return 'fuji_reala_ca';
+  if (/eterna/.test(n)) return 'fuji_eterna500_3513';
+  if (/fujifilm\s*400/.test(n)) return 'ultramax400_portra';
+  if (/fujifilm\s*200/.test(n)) return 'gold_ultra';
   if (/superia|x-?tra/.test(n)) return 'fuji_xtra400_ca';
   if (/ektar/.test(n)) return 'ektar_ultra';
   if (/gold|colorplus/.test(n)) return 'gold_ultra';

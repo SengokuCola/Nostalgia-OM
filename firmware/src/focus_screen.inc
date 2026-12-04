@@ -170,6 +170,34 @@ fs_stop:
  cmp 1,d0
  beq fs_stop_native               /* histogram may stop after the review submit */
 1:
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ mov (a53_armed+0x40000000),d1
+ or d1,d0
+ cmp 0,d0
+ beq 11f
+ /* Keep darkroom OSD mask ONLY while still in shooting Live View or RecView!
+  * If user pressed MENU / PLAYBACK (fs_gate() == 0), MUST call fs_clear so MENU renders normally! */
+ call fs_gate,[],0
+ cmp 1,d0
+ beq fs_stop_native
+11:
+ .endif
+ /* If stock merely restarted histogram while STILL in shooting Live View (fs_gate() == 1)
+  * with a custom UI theme active, DO NOT clear HUD_ACTIVE_MODE (prevents 1-frame stock UI flash!). */
+ call fs_gate,[],0
+ cmp 1,d0
+ bne 12f
+ mov (MF_CFG_THEME),d0
+ cmp 0,d0
+ bne 13f
+12:
+ clr d0
+ mov d0,(HUD_ACTIVE_MODE)
+ mov d0,(HUD_PAINTED_KEY)
+ mov d0,(HUD_BASE_ID)
+ mov d0,(UI_MATRIX_OPEN)
+13:
  call fs_clear,[d2,d3,a2,a3],24
 fs_stop_native:
  mov (4,sp),d0
@@ -191,25 +219,58 @@ fs_th: /* original TH frame [d2,d3,a2,a3],76 */
  mov (8,sp),a1
  mov (12,sp),d1
  /* Process a private request through the same stock handler. Its documented
-  * inputs include colour settings, source coordinates and the live bank. */
+  * inputs include colour settings, source coordinates and the live bank.
+  * SDK Invariant 3: Darkroom / Shift / Windlock ALWAYS get full 900x600 IMG1! */
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ bne fs_th_original
+ .endif
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ cmp 0,d0
+ bne fs_th_original
+ .endif
+ mov (WL_NEED),d0
+ cmp 0,d0
+ bne fs_th_original
  mov (FB_SLOT),d0
  cmp 0,d0
+ bne 196f
+ mov (MF_CFG_THEME),d0
+ cmp 0,d0
  beq fs_th_original
+ movbu (UI_PSW),d0
+ cmp 2,d0
+ bne fs_th_original
+196:
  mov (a0),d0
  cmp 1,d0
  bne fs_th_original
  movhu (LG_GUI),d0
  cmp 0x0801,d0
  bne fs_th_original
- mov (12,a0),d0
- cmp 1,d0
- bne fs_th_original
  mov (16,a0),d0
  cmp 0,d0
  bne fs_th_original
+ mov (12,a0),d0
+ cmp 1,d0
+ beq 198f                            /* Live View TH request (layer_format == 1) */
+ cmp 0,d0
+ bne fs_th_original
+ /* Post-shot 1s RecView request (`rec_misc`, layer_format == 0): align to exact same custom HUD framing! */
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ bne fs_th_original
+ bra 199f
+198:
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ beq 199f
  mov (CC_REVIEW),d0
  cmp 0,d0
  bne fs_th_original
+199:
  jmp fb_inset_request
 fs_th_original:
  mov a0,a3
@@ -358,6 +419,11 @@ fs_arm_ready:
  call mf_ld,[d2,d3,a2,a3],20
  mov 1,d0
  mov d0,(FS_ON)
+ mov (MF_CFG_THEME),d0
+ cmp 0,d0
+ beq fs_arm_out
+ call fb_pages_init,[d2,d3,a2,a3],24
+ call ui_snap_update,[d2,d3,a2,a3],32
 fs_arm_out:
  ret [d2,d3,a2,a3],24
 
@@ -423,7 +489,13 @@ fs_release: /* caller holds LOCK; no source reads */
  mov 0,a1
  call overlay_native,[d2,d3,a2,a3],40
 fs_release_out:
+ mov (HUD_ACTIVE_MODE),d0
+ mov (FB_SLOT),d1
+ or d1,d0
+ cmp 0,d0
+ bne 1f
  call fb_osd_restore,[d2,d3],12
+1:
  ret [d2,d3,a2,a3],20
 
 fs_tick:
@@ -483,6 +555,16 @@ fs_tft:
 fs_channel:
  mov d0,(4,sp)
  mov d0,(FS_D+24)
+ /* Only drive custom HUD when this histogram tick matches the real hardware active channel! */
+ call sdk_vsc_active_ch,[],0
+ cmp 0,d0
+ beq 529f
+ mov (4,sp),d1
+ cmp d1,d0
+ bne 529f
+ call ui_hud_tick,[d2,d3,a2,a3],36
+529:
+ mov (4,sp),d0
  clr d0
  call LOCK,[d2],8
  mov d0,(20,sp)
@@ -1379,6 +1461,10 @@ fs_leave_shooting:
 1:
  call fb_close,[d2,d3,a2,a3],24
 fs_tick_clear:
+ clr d0
+ mov d0,(HUD_ACTIVE_MODE)
+ mov d0,(HUD_PAINTED_KEY)
+ mov d0,(UI_MATRIX_OPEN)
  call fs_clear,[d2,d3,a2,a3],24
 fs_tick_out:
  ret [d2,d3,a2,a3],48
@@ -1503,7 +1589,8 @@ fs_req: .space 52,0
 fs_src: .space 32768,0
 fs_dst: .space 65536,0
 fs_shape: .space 4096
-fs_map_dirty: .long 0
+fs_shape_leica: .space 4096
+fs_map_dirty: .long 1
 fs_strength: .long 4
  .balign 128
 fs_map:

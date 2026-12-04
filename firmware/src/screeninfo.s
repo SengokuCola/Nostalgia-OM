@@ -69,6 +69,10 @@ si_upd:
  call mf_wr,[d2,d3,a2,a3],20
 11:
  call mf_ld,[d2,d3,a2,a3],20
+ mov sp,a0
+ call si_min_apply,[d2,d3,a2,a3],24
+ mov sp,a0
+ call ui_snap_from_si,[d2,d3,a2,a3],24
  mov (SI_FR + 12,sp),a2           /* the updater's `this` */
  mov (6916,a2),d0
  cmp 5,d0

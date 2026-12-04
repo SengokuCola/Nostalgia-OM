@@ -9,10 +9,13 @@ Stream format: OSD type 11 (header 4 B: h-1 | w-1 << 12 | 11 << 24, then 64-bit 
 token = index << 4 | run - 1).
 GUIDES.BIN v4: 'OM3G' | u32 total | u32 crc32(bytes 12..) | u16 w | u16 h | u32 len1..len4 | streams, each padded to 4 B.
 usage: mkguides.py OUT.BIN [--preview PNG]"""
-import argparse, struct, zlib
+import argparse, struct, sys, zlib
+from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'firmware'))
+from om3_sdk.icons import encode_type11
 
 W, H, BOX = 175, 50, 109
 CAP, OW, DESC = 31, 15, 6
@@ -116,17 +119,7 @@ def build(txt):
 
 
 def encode11(px, w, h):
-    toks = []; i = 0
-    while i < len(px):
-        v = px[i]; r = 1
-        while r < 16 and i + r < len(px) and px[i + r] == v: r += 1
-        toks.append(v << 4 | (r - 1)); i += r
-    out = bytearray([(h - 1) & 255, ((h - 1) >> 8 & 3) | (((w - 1) & 15) << 4), ((w - 1) >> 4) & 63, 11])
-    for k in range(0, len(toks), 5):
-        word = 0
-        for s, t in enumerate(toks[k:k + 5]): word |= t << (12 * s)
-        out += word.to_bytes(8, 'little')
-    return bytes(out)
+    return encode_type11(px, w, h, clamp_rows=False)
 
 
 PAGES = ['Hue', 'Luminance', 'Extras', 'Film']           # streams 1..4 = pages Hue, Luminance (v0.24 film test 10; before: Light), Extras (v0.20; before: WB/BW), Film (v0.20; before: Looks, Profiles)

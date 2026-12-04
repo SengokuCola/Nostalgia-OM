@@ -80,6 +80,9 @@ const packaging: Partial<Record<string, NonNullable<Look['boxLabel']>>> = {
   'Vision3 250D': { style: 23, paper: '#1b1d20', ink: '#f7be16', accent: '#df6b1d', title: '250D', caption: '' },
   'Vision3 500T': { style: 23, paper: '#1b1d20', ink: '#f7be16', accent: '#1f5cb8', title: '500T', caption: '' },
   'Roland Violet': { style: 24, paper: '#27193f', ink: '#f5e8ff', accent: '#9b6be0', title: 'VIOLET', caption: '' },
+  'Eterna': { style: 25, paper: '#142b52', ink: '#ffd280', accent: '#e57c23', title: 'ETERNA', caption: '' },
+  'Reala Ace': { style: 26, paper: '#eef0eb', ink: '#17211c', accent: '#108a43', title: 'REALA', caption: '' },
+  'Fuji 160C': { style: 27, paper: '#129648', ink: '#1a201d', accent: '#d9483b', title: 'PRO 160C', caption: '' },
 };
 
 export function applyStockLabel(look: Look, firstStyle = 0) {

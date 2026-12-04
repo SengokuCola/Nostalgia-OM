@@ -4,6 +4,20 @@ What changed in each version of Caduceus for OM-3, newest first. To install or u
 [install guide](docs/INSTALL.md). When you update, always copy the new `GUIDES.BIN` with the firmware, and keep your
 `LOOKS.BIN`, `EDITS.BIN` and `BUNDLES.BIN` (from v0.29 only the firmware: the rest is built in or kept in the camera).
 
+## Nostalgia-OM v0.7.0 - 2026-12-04
+
+- **全新双风格自定义机内 UI（风格一「经典红黑」 / 风格二「拟物胶片机」 / 原厂「标准配色」）**：
+  - 完整覆盖机背屏幕（TFT）与电子取景器（EVF）实时取景 HUD，支持光圈、快门、ISO、曝光补偿、M 档实时测光尺、胶片名称、画幅标尺、电量及 INFO 四档布局（全显 / 精简 / 极简 / 纯光学亮线取景框）切换。
+  - 新增自定义超级控制面板（SCP 触控 + 实体拨轮/方向键），支持点击或按键直接调节白平衡、测光、对焦模式、过片锁、防抖、画幅比例与 HUD 样式，点击左上胶卷位直达走片窗胶卷盒。
+  - 新增相机菜单「界面风格」开关（支持风格一、风格二与原厂标准配色随时无损切换并持久保存），并将「胶片滤镜」开关与胶卷盒长按 OK 双向实时同步。
+- **硬件显示管线与稳定性加固**：
+  - 底层重构双通道（TFT + EVF）VSC OSD1 硬件绑定与双调色板同步机制，兼容真机 EVF 实际寄存器值，并保持 `TFT <-> EVF` 切换、进出菜单及首次开机稳定无重启。
+  - 修复原厂 UI 模式下打开胶卷盒时右侧残留自定义红黑 HUD 像素的问题，切入胶卷盒时强制刷新干净边框。
+  - 引入 OM-3 UI SDK（`devkit/ui-sdk/`、`firmware/om3_sdk/`）及严格模拟器硬件护栏校验，覆盖冷启动、EVF/TFT 切换、胶卷盒、暗房显影与滤镜同步等全链路回归测试。
+- **LookLab 暗房工作台 v0.7.0（一体化桌面端 & 默认物理胶卷库）**：
+  - 桌面端内置「固件安装」工作区，合并原独立安装向导为单一便携版 `LookLab-windows-x64.exe`（免安装、免 Python），支持本地补丁包自动校验、安全写入 SD 卡（自动保留个人配方）并备份原厂恢复固件。
+  - 改用纯 WASM LibRaw 进行本地 `.ORF` 解码，彻底修复图片加载偶发卡死问题；新增配方「恢复默认设置」入口并更新默认 20 卷物理胶片标准卡包（含 `PHYS.BIN` 与 `Pxx.PHF/Y33`）。
+
 ## Nostalgia-OM v0.6.1 · 2026-12-02
 
 - **物理胶片暗房全链路大幅提速（热拍端到端从 `~16 s` 降至 `~4.8 s`，零画质损失）**：

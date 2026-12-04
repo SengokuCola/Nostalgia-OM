@@ -210,6 +210,16 @@ cr_gvf:
  beq 9f
  mov (8,sp),a0
  mov (a0),d1
+ cmp 1,d1                         /* 4:3 + custom theme + 取景显示 == 3 (光学亮线) -> 4-sided Brightline frame */
+ bne 0f
+ mov (MF_CFG_THEME),d3
+ cmp 0,d3
+ beq 9f
+ mov (MF_CFG_HUD),d3
+ cmp 3,d3
+ beq 2f
+ bra 9f
+0:
  cmp 5,d1
  bcs 9f
  cmp 8,d1
@@ -220,6 +230,7 @@ cr_gvf:
  mov 3,d3
 1:
  mov d3,(a0)
+2:
  mov (cr_fra),d1
  cmp 0,d1
  bne 9f
@@ -236,9 +247,10 @@ cr_gvf:
  ret [d2,d3,a2,a3],28
 
 /* cr_fst <- 0x6123853c's `ret [d2,d3,a2,a3],52` when cr_gvf sent it here: its caller's registers and sp. The style
- * it wrote -> the crop's (crop.py 4b): rear 16:9 (10) -> XPan 26, 21:9 27; rear 4:3 (8) -> 5:4 29; viewfinder 16:9
- * (16) -> XPan 30, 21:9 31; viewfinder 4:3 (32, no frame; (6916,this) 5) -> 5:4 22; any other style as it is. Back
- * to the caller through MDR (free after a call): d0, d1, a0, a1 as the function left them. */
+ * it wrote -> the crop's (crop.py 4b): rear 16:9 (10) -> XPan 26, 21:9 27; rear 4:3 (8) -> 5:4 29 (or 9 for 4:3 Optical
+ * Brightline); viewfinder 16:9 (16) -> XPan 30, 21:9 31; viewfinder 4:3 (32, no frame; (6916,this) 5) -> 5:4 22 (or 14
+ * for 4:3 Optical Brightline); any other style as it is. Back to the caller through MDR (free after a call): d0, d1,
+ * a0, a1 as the function left them. */
 cr_fst:
  mov d0,(cr_fsv)
  mov d1,(cr_fsv + 4)
@@ -247,6 +259,29 @@ cr_fst:
  mov (cr_fsp),a0
  movhu (a0),d0
  movbu (CR_A1),d1
+ cmp 1,d1
+ bne 0f
+ mov (MF_CFG_THEME),d1
+ cmp 0,d1
+ beq 8f
+ mov (MF_CFG_HUD),d1
+ cmp 3,d1
+ bne 8f
+ cmp 8,d0                         /* Rear LCD 4:3 Optical Brightline -> sid 9 */
+ bne 1f
+ mov 9,d0
+ bra 7f
+1:
+ cmp 32,d0                        /* EVF 4:3 Optical Brightline -> sid 14 */
+ bne 8f
+ mov a0,a1
+ add -2962,a1
+ mov (6916,a1),d1
+ cmp 5,d1
+ bne 8f
+ mov 14,d0
+ bra 7f
+0:
  cmp 5,d1
  beq 5f
  cmp 6,d1

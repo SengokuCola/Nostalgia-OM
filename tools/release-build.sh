@@ -45,7 +45,8 @@ cp -p LICENSE NOTICE README.md 'Make SD card files (Mac).command' 'Make SD card 
 cp CHANGELOG.md "$bundle/"
 cp firmware/{patch,frames}.py "$bundle/firmware/"
 cp "$build/"{GUIDES,LABELS,TONES}.BIN "$release/"
-cp "$build/"{LOOKS.BIN,CURVES.BIN} "$release/"
+cp "$build/"{LOOKS.BIN,CURVES.BIN,PHYS.BIN} "$release/"
+cp "$build/"P[0-9][0-9].{PHF,Y33} "$release/"
 cp tools/a53_bench/A53BENCH.DAT "$release/"
 cp tools/a53_shift/S2SHIFT.DAT "$release/"
 cp releases/v0.40.2/DEBUG.TXT "$release/"
@@ -54,8 +55,12 @@ cp releases/v0.40.2/DEBUG.TXT "$release/"
 reconstructed="$work/reconstructed"
 python3 -B "$bundle/firmware/patch.py" --release "$version" --stock "$stock" --out "$reconstructed"
 cmp "$build/E1479999.BIN" "$reconstructed/DCOLYMP/E1479999.BIN"
-for card_file in GUIDES.BIN LABELS.BIN TONES.BIN LOOKS.BIN CURVES.BIN; do
+for card_file in GUIDES.BIN LABELS.BIN TONES.BIN LOOKS.BIN CURVES.BIN PHYS.BIN; do
     cmp "$build/$card_file" "$reconstructed/OM3MOD/$card_file"
+done
+for phys_file in "$build"/P[0-9][0-9].PHF "$build"/P[0-9][0-9].Y33; do
+    base=$(basename "$phys_file")
+    cmp "$phys_file" "$reconstructed/OM3MOD/$base"
 done
 cmp tools/a53_bench/A53BENCH.DAT "$reconstructed/OM3MOD/A53BENCH.DAT"
 cmp tools/a53_shift/S2SHIFT.DAT "$reconstructed/OM3MOD/S2SHIFT.DAT"

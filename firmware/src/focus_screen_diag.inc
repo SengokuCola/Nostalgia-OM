@@ -141,6 +141,33 @@ fs_diag_text:
  LGS fs_diag_evf_label
  mov 1,d0
  call fs_diag_display,[d2,d3,a2,a3],24
+ /* Compact EVF OSD1 diagnostic line (0x39c, 0x3b4, 0x40c, 0x62c, 0x450, 0x454, RIM_CH, HUD_ACTIVE_MODE) */
+ LGS hud_evf_osd_label
+ mov 0x9bb88000,a3
+ mov hud_evf_osd_regs,a2
+ mov 6,d3
+11:
+ mov (a2),d1
+ mov a3,a0
+ add d1,a0
+ mov (a0),d0
+ call lg_h,[],0
+ LGS fs_diag_space
+ add 4,a2
+ add -1,d3
+ bne 11b
+ mov (RIM_CH),d0
+ call lg_h,[],0
+ LGS fs_diag_space
+ mov (HUD_ACTIVE_MODE),d0
+ call lg_h,[],0
+ LGS fs_diag_space
+ mov (HUD_PAINTED_CH),d0
+ call lg_h,[],0
+ LGS fs_diag_space
+ mov (EYE_WORD),d0
+ call lg_h,[],0
+ LGN
  /* Take a consistent copy of all four last-active snapshots. Limit the lock
   * to the copy; CADLOG formatting runs outside the critical section. */
  clr d0
@@ -306,6 +333,9 @@ fs_diag_counts_label: .asciz "SD update tick stop th gate mask ch cap why pub ca
 fs_diag_last_label: .asciz "SL last capture regs: "
 fs_diag_tft_label: .asciz "STFT current regs: "
 fs_diag_evf_label: .asciz "SEVF current regs: "
+hud_evf_osd_label: .asciz "EVF_OSD1 39c 3b4 40c 62c 450 454 rim hud pch eye: "
+.balign 4
+hud_evf_osd_regs: .long 0x39c,0x3b4,0x40c,0x62c,0x450,0x454
 fs_diag_space: .asciz " "
 
 /* d0 = channel, d1 = 0 before capture / 1 after publish attempt. Caller

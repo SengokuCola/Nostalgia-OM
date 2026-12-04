@@ -6550,6 +6550,13 @@ fl_set:
  mov (12,sp),a1
  call fw_apply,[d2,d3,a2,a3],32
 41:
+ mov (SEC_READY),d0
+ and 32,d0
+ beq 42f
+ mov (16,sp),d0                   /* k = 0..3 */
+ mov (20,sp),d1                   /* n = 0..5 (0 = plain COLOR, 1..5 = film) */
+ call mf_on_flset,[d2,d3,a2,a3],24
+42:
  mov (16,sp),d0
  mov fl_cvt,a0
  add d0,a0
@@ -11892,9 +11899,8 @@ sb_arm_return:
  mov d0,(16,sp)
 99:
  .endif
- .ifdef OM3_A53_BENCH
- /* Block duplicate shutter presses while A53 20MP film render is active! */
- mov (A53_PROG),d0
+ /* Block duplicate physical shutter presses while A53 darkroom or Shift stitch is active (SDK primitive)! */
+ call sdk_darkroom_busy,[],0
  cmp 0,d0
  beq 92f
  mov (16,sp),d0
@@ -11906,7 +11912,6 @@ sb_arm_return:
  clr d0
  mov d0,(16,sp)
 92:
- .endif
  jmp trig_resume
 lg_pre:                         /* edits waiting before ed_trig (it saves them and clears DIRTY) */
  clr d0

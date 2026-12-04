@@ -19,5 +19,16 @@ export async function desktopHelp() {
     const text = await readFile(new URL('../' + path, import.meta.url), 'utf8');
     return '<details><summary>' + title + '</summary><pre>' + escapeHtml(text) + '</pre></details>';
   }));
-  return '<details class="desktop-help"><summary>使用帮助与许可</summary>' + sections.join('\n') + '</details>';
+  return (
+    '<button id="desktop-help-btn" class="desktop-help-btn" type="button">使用帮助与许可</button>' +
+    '<dialog id="desktop-help-dialog" class="modal desktop-help-dlg" aria-labelledby="desktop-help-title">' +
+      '<div class="desktop-help-shell">' +
+        '<header class="desktop-help-head">' +
+          '<h2 id="desktop-help-title">使用帮助与许可</h2>' +
+          '<button type="button" class="desktop-help-close" data-help-close aria-label="关闭">✕</button>' +
+        '</header>' +
+        '<div class="desktop-help-body">' + sections.join('\n') + '</div>' +
+      '</div>' +
+    '</dialog>'
+  );
 }

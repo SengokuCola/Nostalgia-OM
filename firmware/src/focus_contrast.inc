@@ -192,6 +192,11 @@ fs_set_strength:
  add d0,d1
  mov d1,(8,sp)
  mov fs_shape+0x40000000,a2
+ mov (MF_CFG_THEME),d1
+ cmp 1,d1
+ bne 0f
+ mov fs_shape_leica+0x40000000,a2
+0:
  mov FS_MAP,a3
  clr d3
 fs_shape_pair:

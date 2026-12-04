@@ -244,8 +244,13 @@ def main():
     # Source checkout: current defaults. Standalone or historical release: its bundled defaults.
     if rel != rels[-1] or not template.is_dir() or not (rdir / 'CURVES.BIN').is_file():
         template = rdir
-    film_files = [name for name in ('CURVES.BIN', 'LOOKS.BIN') if (template / name).is_file()]
-    if any((out / 'OM3MOD' / name).exists() for name in ('LOOKS.BIN', 'CURVES.BIN', 'PROFILES.BIN')):
+    film_files = [name for name in ('CURVES.BIN', 'LOOKS.BIN', 'PHYS.BIN') if (template / name).is_file()]
+    film_files += sorted(
+        p.name for p in template.iterdir()
+        if p.is_file() and len(p.name) == 7 and p.name[0] == 'P' and p.name[1:3].isdigit()
+        and p.suffix.upper() in ('.PHF', '.Y33')
+    )
+    if any((out / 'OM3MOD' / name).exists() for name in ('LOOKS.BIN', 'CURVES.BIN', 'PROFILES.BIN', 'PHYS.BIN')):
         film_files = []
     cards = [n for n in ('GUIDES.BIN', 'LABELS.BIN', 'TONES.BIN', 'A53BENCH.DAT', 'S2SHIFT.DAT') if (rdir / n).is_file()]   # built-in UI guides + A53 darkroom & shift stitcher engines
     for sub in ('DCOLYMP', 'restore') + (('OM3MOD',) if cards or film_files else ()):

@@ -282,12 +282,18 @@ async function startInstall() {
     el('result-heading').textContent =
       state.mode === 'restore' ? '原厂 1.1 恢复固件已写入' : `刷机卡制作完成（${report.version}）`;
 
+    const formatOm3Files = (files: string[]): string => {
+      const phf = files.filter((f) => /^P\d{2}\.PHF$/i.test(f));
+      const rest = files.filter((f) => !/^P\d{2}\.(PHF|Y33)$/i.test(f));
+      if (phf.length > 0) rest.push(`${phf.length} 卷物理胶片（Pxx.PHF/Y33）`);
+      return rest.join('、') || '无';
+    };
     const om3Note =
       state.mode === 'restore'
         ? '已将原厂 1.1 固件写入 DCOLYMP/E1479999.BIN。'
         : report.preserved_user_profiles
-          ? `已更新系统模块（${report.written_om3mod_files.join('、') || '无'}），并自动保留了您原有的个人胶片配方。`
-          : `已写入 DCOLYMP 固件与 OM3MOD 模块（${report.written_om3mod_files.join('、') || '无'}）。`;
+          ? `已更新系统模块（${formatOm3Files(report.written_om3mod_files)}），并自动保留了您原有的个人胶片配方。`
+          : `已写入 DCOLYMP 固件与 OM3MOD 默认胶片模块（${formatOm3Files(report.written_om3mod_files)}）。`;
     el('result-summary').textContent = `目标位置：${report.target_dir}。${om3Note}`;
   } catch (err) {
     showError(String(err));

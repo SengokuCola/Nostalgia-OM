@@ -121,7 +121,8 @@ SECTIONS {
   .hook_rev     0x611b21e8 : { *(.hook_rev) }
   .hook_stp     0x611b201b : { *(.hook_stp) }
   .hook_ic      0x610f5611 : { *(.hook_ic) }
-  .hook_fb_osd 0x6021111f : { *(.hook_fb_osd) }
+  .hook_vsc_osd_adr 0x60211083 : { *(.hook_vsc_osd_adr) }
+  .hook_vsc_dma     0x6020e7ff : { *(.hook_vsc_dma) }
   .hook_gx      0x610f6016 : { *(.hook_gx) }
   .hook_pme     0x6125becc : { *(.hook_pme) }
   .hook_sc      0x610cdf05 : { *(.hook_sc) }
@@ -337,7 +338,11 @@ scw_set       = 0x6128abe0;
 stw_set       = 0x6128ab86;
 stw_back      = 0x6128b2c6;
 fb_gui_send = 0x611998ec;           /* native sendEvent(a0, message), CALLS entry */
-fb_stock_dma = 0x6020e7ff;
+fb_stock_dma     = 0x6020e7ff;
+vsc_dma_back     = 0x6020e807;
+vsc_osd_adr_back = 0x60211088;
+vsc_osd_adr_skip = 0x6021111f;
+EYE_WORD         = 0xa32c1c30;
 fb_switch_service = 0x610c86ae;     /* service used by the stock creative dial position reader */
 fb_dial_delta = 0x61084332;         /* native main/sub dial signed displacement */
 fb_setting    = 0x603f0111;         /* stock setting read, without entering the Picture Mode facade */

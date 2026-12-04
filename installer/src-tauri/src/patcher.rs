@@ -24,8 +24,17 @@ const CARD_SYSTEM_FILES: [&str; 5] = [
     "A53BENCH.DAT",
     "S2SHIFT.DAT",
 ];
-const FILM_DEFAULT_FILES: [&str; 2] = ["CURVES.BIN", "LOOKS.BIN"];
-const EXISTING_PROFILE_FILES: [&str; 3] = ["LOOKS.BIN", "CURVES.BIN", "PROFILES.BIN"];
+const FILM_DEFAULT_FILES: [&str; 3] = ["CURVES.BIN", "LOOKS.BIN", "PHYS.BIN"];
+const EXISTING_PROFILE_FILES: [&str; 4] = ["LOOKS.BIN", "CURVES.BIN", "PROFILES.BIN", "PHYS.BIN"];
+
+fn is_physical_slot_file(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'P' || !bytes[1].is_ascii_digit() || !bytes[2].is_ascii_digit() || bytes[3] != b'.' {
+        return false;
+    }
+    let ext = &name[4..];
+    ext.eq_ignore_ascii_case("PHF") || ext.eq_ignore_ascii_case("Y33")
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FramesSpec {
@@ -610,14 +619,25 @@ pub fn write_sd_output(
         .iter()
         .any(|name| om3mod_dir.join(name).exists());
 
-    let film_files: Vec<&str> = if has_existing_profiles {
+    let film_files: Vec<String> = if has_existing_profiles {
         Vec::new()
     } else {
-        FILM_DEFAULT_FILES
+        let mut files: Vec<String> = FILM_DEFAULT_FILES
             .iter()
-            .copied()
             .filter(|name| template_dir.join(name).is_file())
-            .collect()
+            .map(|name| (*name).to_string())
+            .collect();
+        if let Ok(entries) = fs::read_dir(&template_dir) {
+            let mut phys: Vec<String> = entries
+                .flatten()
+                .filter(|e| e.path().is_file())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|name| is_physical_slot_file(name))
+                .collect();
+            phys.sort();
+            files.extend(phys);
+        }
+        files
     };
 
     let card_files: Vec<&str> = CARD_SYSTEM_FILES
@@ -644,7 +664,7 @@ pub fn write_sd_output(
         for name in &film_files {
             fs::copy(template_dir.join(name), om3mod_dir.join(name))
                 .map_err(|e| format!("复制 OM3MOD/{name} 失败：{e}"))?;
-            written_om3mod.push((*name).to_string());
+            written_om3mod.push(name.clone());
         }
     }
 

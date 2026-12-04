@@ -7,10 +7,14 @@ bits, MSB first, 1 = letter fill). The camera draws the label from its bitmap (f
 dark edge 7 (8 neighbours), then grey 8 out to 2 px, and encodes it as an OSD type-11 stream (render() below is the
 same rule, for the preview and the tests).
 usage: mklabels.py OUT.BIN [--preview PNG]"""
-import argparse, struct, zlib
+import argparse, struct, sys, zlib
+from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'firmware'))
+from om3_sdk.display import pack_1bit_msb_rows
+from om3_sdk.icons import encode_type11
 
 W, H, BASE, CAP = 70, 30, 26, 24
 FONTS = ['/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf', '/Library/Fonts/Arial Narrow.ttf']
@@ -82,17 +86,7 @@ def build(txt, maxw=62):
 
 
 def encode11(px, w, h):
-    toks, i = [], 0
-    while i < len(px):
-        v, r = px[i], 1
-        while r < 16 and i + r < len(px) and px[i + r] == v: r += 1
-        toks.append(v << 4 | (r - 1)); i += r
-    out = bytearray([(h - 1) & 255, ((h - 1) >> 8 & 3) | (((w - 1) & 15) << 4), ((w - 1) >> 4) & 63, 11])
-    for k in range(0, len(toks), 5):
-        word = 0
-        for s, t in enumerate(toks[k:k + 5]): word |= t << (12 * s)
-        out += word.to_bytes(8, 'little')
-    return bytes(out)
+    return encode_type11(px, w, h, clamp_rows=False)
 
 
 def bitmap(txt):
@@ -112,14 +106,7 @@ def render(fill):
 
 
 def pack(fill):
-    b = bytearray()
-    for y in range(H):
-        bits = list(fill[y]) + [False, False]
-        for k in range(0, 72, 8):
-            v = 0
-            for i in range(8): v = v << 1 | int(bits[k + i])
-            b.append(v)
-    return bytes(b)
+    return pack_1bit_msb_rows([int(v) for v in fill.flatten()], W, H)
 
 
 def wb_glyphs(at):

@@ -8,8 +8,8 @@ import './theme.css';
 import libraryJson from './data/library.json';
 import { type Problem } from './format';
 import {
-  KELVIN, NOTE_MAX, PACK_SCHEMA,
-  parsePack, toneLimit, type FilmWb, type Look, type Pack, type Tone,
+  KELVIN, NOTE_MAX,
+  parsePack, toneLimit, type FilmWb, type Look, type Tone,
 } from './pack';
 import { History } from './history';
 import { RollCabinet } from './cabinet';
@@ -17,11 +17,10 @@ import { fromLibrary, libraryOrigin, resetLook } from './reset';
 import { ASPECTS, cropRect, lastHalation, renderLook } from './preview';
 import { makeZip } from './zip';
 import { curvesBin } from './curvesbin';
-import { rrpreset } from './rapidraw';
 import { previewToneLut } from './tone';
 import {
   BANK_SCHEMA, PHOTO_RE, COLORS, OM3, OM3_NAME_MAX, PER, lookFromPhotoCode, om3NameProblem, blankProfile, defaultBank, emptyBank, fromOldLookLab, parseBank, profilesBin, readProfiles,
-  SHARP, sharpLabel, slowGrain, monoGrain, grainStrength, setGrainStrength, toOm3, validateBank, type Bank, type Fw, FW_NAME, bankMinFw, exportLook, minFw, v28Parts, recipeText,
+  SHARP, sharpLabel, slowGrain, monoGrain, grainStrength, setGrainStrength, toOm3, validateBank, type Bank, type Fw, FW_NAME, bankMinFw, exportLook, minFw, recipeText,
 } from './om3';
 import { namesBin } from './om3names';
 import { SPLIT_COLOURS, SPLIT_STEPS, fromSteps, toSteps, type Split } from './split';
@@ -42,6 +41,7 @@ import {
 } from './physical/types';
 import { renderPhysicalFilmAsync } from './physical/engine';
 import { bankHasPhysical, buildPhysicalCardFiles, buildPhysicalCardFilesAsync, makePhysicalLook } from './physical/physbin';
+import { initInstallerTabs, isTauriRuntime, switchToInstallerTab } from './installer-modal';
 import {
   bindPhysicalLook,
   consumePhysicalRenderRequest,
@@ -76,8 +76,7 @@ interface LookLabView {
 let view: LookLabView = {};
 const sampleUrl = (id: string) => view.sampleUrl?.(id) ?? `${import.meta.env.BASE_URL}samples/${id}.jpg?v=${SAMPLE_REV}`;
 const USER_RAW_IDS = [
-  'P1288264', 'P2991796', 'P2991798', 'P2991808', 'P2991814', 'P2991829',
-  'P2991892', 'P2991894', 'P2991956', 'P2991963', 'P2992049', 'P2992050', 'P2992053', 'P2992054',
+  'P1288264', 'P2991796', 'P2991956', 'P2991963',
 ];
 const OM3_SAMPLES: GalleryPhoto[] = USER_RAW_IDS.map((id) => ({
   id,
@@ -180,7 +179,8 @@ function seedBuiltinFilms() {
   }
   let added = 0;
   for (const f of FILMS) {
-    if (!existing.has(f)) { cabinet.register(filmLook(f)); added++; }
+    const keep = Boolean(defaultPhysicalStockForFilm(f.name)) || CAMERA_FILMS.includes(f) || f.group === 'effect';
+    if (keep && !existing.has(f)) { cabinet.register(filmLook(f)); added++; }
   }
   try {
     localStorage.setItem(STORE_SEEDED_FILMS, '1');
@@ -1204,32 +1204,13 @@ function wbModeRow(l: Look, changed: () => void): HTMLElement {
 /** The firmware chosen under Export › Firmware on the camera (v0.28 or later by default, from the v0.28 release). Settings a firmware can't
  *  take are left out of the preview as they are left out of its LOOKS.BIN: split toning before v0.26; Halation, Tone
  *  Balance, the film's WB mode and Blacks / Whites past ±5 before v0.28 (split toning then in whole v0.26 steps). */
-// Export targets describe actual firmware families. The numeric format level
-// still drives the compatible LOOKS.BIN fields and the preview.
-const exportTargets = [
-  { id: 'nostalgia-sunlit', name: 'Nostalgia-OM · 按卷 Sunlit', fw: 28, labels: true, curves: true },
-  { id: 'nostalgia-effects', name: 'Nostalgia-OM · 胶卷效果实验版', fw: 28, labels: true, curves: true },
-  { id: 'nostalgia', name: 'Nostalgia-OM v0.1.1', fw: 28, labels: true, curves: true },
-  { id: 'caduceus-40', name: 'v0.40.2 / v0.40 系列', fw: 28, curves: true },
-  { id: 'caduceus-30', name: 'v0.30–v0.39', fw: 28, curves: true },
-  { id: '28', name: 'v0.28–v0.29', fw: 28 },
-  { id: '26', name: 'v0.26.1–v0.27.1', fw: 26 },
-  { id: '25', name: 'v0.26', fw: 25 },
-  { id: '24', name: 'v0.25', fw: 24 },
-  { id: '23', name: 'v0.24.1', fw: 23 },
-  { id: '22', name: 'v0.22–v0.24', fw: 22 },
-  { id: '21', name: 'v0.21', fw: 21 },
-  { id: '20', name: 'v0.19–v0.20', fw: 20 },
-  { id: 'profiles', name: 'v0.17–v0.18（PROFILES.BIN）', fw: 20 },
-] satisfies { id: string; name: string; fw: Fw; labels?: boolean; curves?: boolean }[];
-function savedExportTarget() {
-  try {
-    const selected = localStorage.getItem('caduceus.om3.export-target');
-    const old = localStorage.getItem('caduceus.om3.fw');
-    return exportTargets.find(t => t.id === selected || (!selected && old !== '28' && t.id === old)) ?? exportTargets[0];
-  } catch { return exportTargets[0]; }
-}
-let exportTarget = savedExportTarget();
+const exportTarget: { id: string; name: string; fw: Fw; labels: boolean; curves: boolean } = {
+  id: 'nostalgia-sunlit',
+  name: 'Nostalgia-OM',
+  fw: 28,
+  labels: true,
+  curves: true,
+};
 const fwSetting = (): Fw => exportTarget.fw;
 const om3Fw25 = () => fwSetting() >= 25;
 const om3Fw28 = () => fwSetting() >= 28;
@@ -1408,14 +1389,48 @@ function buildPreview() {
         const original = $('#preview').dataset.view === 'original';
         const look = cur();
         const variant = !original && goldDaylight && canUseGoldDaylight(look) ? '-daylight' : '';
-        const name = photo.label.replace(/\.orf$/i, '') + '-' + rrName(original ? 'neutral' : look?.name ?? 'neutral') + variant + '-preview.png';
+        const name = photo.label.replace(/\.orf$/i, '') + '-' + safeFileName(original ? 'neutral' : look?.name ?? 'neutral') + variant + '-preview.png';
         (original ? beforeCv : canvas).toBlob(blob => { if (blob) download(name, blob, 'image/png'); }, 'image/png');
       } }, '保存预览 PNG')),
     aspectHelp.box);
   void restoreGallery();
 }
 
-async function fetchOrfBlob(url: string): Promise<Blob> {
+function toChunkBytes(part: unknown): Uint8Array<ArrayBuffer> | null {
+  if (part instanceof ArrayBuffer) return new Uint8Array(part);
+  if (ArrayBuffer.isView(part)) {
+    const out = new Uint8Array(part.byteLength);
+    out.set(new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
+    return out;
+  }
+  if (Array.isArray(part)) return new Uint8Array(part);
+  return null;
+}
+
+async function fetchOrfBlob(url: string, sampleId?: string): Promise<Blob> {
+  if (sampleId && isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      // Read in 2 MiB IPC chunks to stay well below WebView2's ~16 MiB custom-protocol response limit.
+      const CHUNK = 2 * 1024 * 1024;
+      const MAX_BYTES = 128 * 1024 * 1024;
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      for (let offset = 0; offset < MAX_BYTES; offset += CHUNK) {
+        const raw = await invoke<unknown>('read_embedded_raw', {
+          id: sampleId,
+          offset,
+          length: CHUNK,
+        });
+        const part = toChunkBytes(raw);
+        if (!part || part.byteLength === 0) break;
+        chunks.push(part);
+        if (part.byteLength < CHUNK) break;
+      }
+      if (chunks.length > 0) {
+        return new Blob(chunks, { type: 'image/x-olympus-orf' });
+      }
+    } catch { /* fall through to fetch */ }
+  }
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1464,7 +1479,7 @@ async function pickImage(id: string) {
     if (!photo.orf && photo.orfUrl) {
       view.photoChanged?.('正在读取 ' + photo.label);
       try {
-        const blob = await fetchOrfBlob(photo.orfUrl);
+        const blob = await fetchOrfBlob(photo.orfUrl, photo.id);
         if (request !== photoRequest) return;
         photo.orf = new File([blob], `${photo.id}.ORF`, { type: 'image/x-olympus-orf' });
       } catch (orfErr) {
@@ -1830,7 +1845,7 @@ function pasteDialog() {
 }
 let importCodeMsg: (m: string) => void = (m) => toast(m, 'err');
 
-const rrName = (n: string) => n.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'look';
+const safeFileName = (n: string) => n.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'look';
 // ---------------------------------------------------------------- OM-3 (Caduceus for OM-3)
 // The OM-3 has no look list: each of COLOR 1-4 holds five numbered looks (the camera's Film page, dial 1-5).
 const OB_PREFIX = 'ob1_', OP_PREFIX = 'op1_';
@@ -1843,6 +1858,52 @@ function newBank(kind: 'library' | 'empty') {
   selectSlot(0, 0);
   save(); renderAll();
   toast(kind === 'library' ? 'Reset to the 20 films (FILM 1–20)' : 'All films emptied');
+}
+
+function resetLibrary() {
+  if (!confirm('将「所有胶卷」库与当前胶片盒恢复为内置默认配置（含全部默认物理胶卷）？可按 Ctrl+Z 撤销。')) return;
+  const freshBank = defaultBank(LIBRARY, fromLibrary);
+  O.bank = freshBank;
+  LISTS.lists[LISTS.current] = freshBank;
+  const nextCabinet = new RollCabinet();
+  const seenFilms = new Set<Film>();
+  for (const bank of Object.values(LISTS.lists)) {
+    for (const row of bank) {
+      for (const look of row) {
+        if (!look) continue;
+        applyStockLabel(look);
+        nextCabinet.register(look);
+        const f = filmOf(look);
+        if (f) seenFilms.add(f);
+      }
+    }
+  }
+  for (const f of FILMS) {
+    const keep = Boolean(defaultPhysicalStockForFilm(f.name)) || CAMERA_FILMS.includes(f) || f.group === 'effect';
+    if (keep && !seenFilms.has(f)) {
+      const look = filmLook(f);
+      applyStockLabel(look);
+      nextCabinet.register(look);
+    }
+  }
+  const has500T = [...nextCabinet.rolls.keys()].some((l) => l.origin === 'physical:vision3_500t_2383');
+  if (!has500T) {
+    const v500t = makePhysicalLook('vision3_500t_2383');
+    applyStockLabel(v500t);
+    nextCabinet.register(v500t);
+  }
+  const tierOf = (l: Look) => (isPhysicalActive(l) ? 0 : hasRollIcon(l) ? 1 : 2);
+  const sorted = [...nextCabinet.rolls.entries()]
+    .map((entry, idx) => ({ entry, tier: tierOf(entry[0]), idx }))
+    .sort((a, b) => (a.tier - b.tier) || (a.idx - b.idx))
+    .map((item) => item.entry);
+  nextCabinet.rolls.clear();
+  for (const [look, id] of sorted) nextCabinet.rolls.set(look, id);
+  cabinet = nextCabinet;
+  looseRoll = undefined;
+  selectSlot(0, 0);
+  save(); renderAll();
+  toast('已恢复默认胶卷库与当前胶片盒');
 }
 
 let bankDrag: [number, number] | null = null;
@@ -2823,12 +2884,8 @@ async function om3ShareProfile(l: Look) {
     fwNote(minFw(l)) ? h('p', { class: 'help' }, fwNote(minFw(l))) : null,
     h('div', { class: 'code-box link' }, h('input', { type: 'text', readonly: true, value: link, onfocus: (e: Event) => (e.target as HTMLInputElement).select() }),
       h('button', { onclick: () => copy(link, '已复制链接') }, '复制链接')),
-    ...recipeCodes(l),
-    h('div', { class: 'ex-row' },
-      h('div', {}, h('b', {}, 'RapidRAW preset'), h('p', { class: 'help' }, 'This look as a .rrpreset for RapidRAW (Presets › Import), for ORF files. An approximation of the camera look.')),
-      h('button', { onclick: () => download(`${rrName(l.name)}.rrpreset`, rrpreset(bankPack([l]), 0), 'application/json') }, '下载'))));
+    ...recipeCodes(l)));
 }
-const bankPack = (looks: Look[]): Pack => ({ schema: PACK_SCHEMA, name: O.name, looks, slots: {} });
 
 async function licensesDialog() {
   const { licences } = await import('./raw-licenses');
@@ -2836,6 +2893,10 @@ async function licensesDialog() {
 }
 
 function om3InstallDialog() {
+  if (isTauriRuntime()) {
+    switchToInstallerTab();
+    return;
+  }
   const project = 'https://github.com/SengokuCola/Nostalgia-OM';
   modal('固件与安装', h('div', { class: 'install' },
     h('p', {}, 'Nostalgia 适用于运行原厂固件 1.1 的 OM SYSTEM OM-3。首次安装和恢复原厂固件请按安装指南操作。'),
@@ -2963,34 +3024,7 @@ function om3ExportDialog(cardOnly = false) {
   const fname = (O.name || 'om3-looks').replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'om3-looks';
   const n = O.bank.flat().filter(Boolean).length;
   const bankJson = () => JSON.stringify(exportBank(), null, 1) + '\n';
-  const targetOptions = exportTargets.map(t => h('option', { value: t.id, selected: t === exportTarget }, t.name));
-  const fwSel = h('select', { 'aria-label': '机身固件', onchange: (e: Event) => {
-    const id = (e.target as HTMLSelectElement).value;
-    exportTarget = exportTargets.find(t => t.id === id) ?? exportTargets[0];
-    try { localStorage.setItem('caduceus.om3.export-target', id); } catch { /* storage blocked */ }
-    renderEditor(); schedulePreview(); wbNote(); updateFiles();
-  } }, h('optgroup', { label: '本项目' }, ...targetOptions.slice(0, 3)),
-      h('optgroup', { label: '上游 Caduceus for OM-3' }, ...targetOptions.slice(3)));
-  const wbBig = O.bank.flat().filter((l) => l?.wb && Math.max(Math.abs(l.wb.a_b), Math.abs(l.wb.g_m)) > 5).map((l) => l!.name);
-  const wbBox = h('p', { class: 'warn' });
-  const v28 = O.bank.flat().filter((l) => l && v28Parts(l).length).map((l) => `${l!.name} (${v28Parts(l!).join(', ')})`);
-  const wbNote = () => {
-    const big = wbBig.length && exportTarget.fw < 26;
-    const limited = v28.length && exportTarget.fw < 28;
-    const labels = O.bank.flat().some(l => l?.boxLabel) && !exportTarget.labels;
-    const effects = O.bank.flat().some(l => l?.filmEffects?.some(effect => !supportedEffects(l)?.includes(effect)));
-    const curves = O.bank.flat().some(l => l && (hasCurves(l) || hasMix(l))) && !exportTarget.curves;
-    wbBox.hidden = !big && !limited && !labels && !curves && !effects;
-    wbBox.replaceChildren(
-      ...(big ? [h('div', {}, '白平衡偏移将限制在 ±5：', wbBig.join('、'))] : []),
-      ...(limited ? [h('div', {}, '所选固件会略过 v0.28 新增参数，并使用旧版色调范围。')] : []),
-      ...(labels ? [h('div', {}, '自定义盒签与机身短句会保留在 JSON 配方中。')] : []),
-      ...(effects ? [h('div', {}, '当前目标固件会略过部分成片效果。导出 Sunlit 请选择「按卷 Sunlit」。')] : []),
-      ...(curves ? [h('div', {}, '通道曲线与色彩混合会保留在 JSON 配方中。')] : []));
-  };
   const busy = async (b: HTMLButtonElement, f: () => Promise<void>) => { b.disabled = true; try { await f(); } catch (e) { toast((e as Error).message, 'err'); } finally { b.disabled = probs.length > 0; } };
-  const looks = O.bank.flat().filter(Boolean) as Look[];
-  const rrAll = () => makeZip(looks.map((l, i) => ({ name: `${String(i + 1).padStart(2, '0')}-${rrName(l.name)}.rrpreset`, data: new TextEncoder().encode(rrpreset(bankPack(looks), i)) })));
   const fmt = (p: Problem) => (p.look !== undefined ? `${at(Math.floor(p.look / PER), p.look % PER)} (${O.bank[Math.floor(p.look / PER)][p.look % PER]?.name || 'no name'}): ` : '') + p.message;
   const cardStatus = h('div', { class: 'card-status', role: 'status' });
   const toCard: HTMLButtonElement = h('button', { class: 'primary', disabled: probs.length > 0, onclick: () => busy(toCard, () => om3ToCard(cardStatus)) }, '选择 SD 卡…');
@@ -3001,8 +3035,7 @@ function om3ExportDialog(cardOnly = false) {
       download(`${fname}-card.zip`, makeZip(files), 'application/zip');
     }),
   }, '下载');
-  const names: HTMLButtonElement = h('button', { disabled: probs.length > 0, onclick: () => busy(names, async () => download('NAMES.BIN', await namesBin(compactBank(O.bank), view.labelFont) as Uint8Array)) }, 'NAMES.BIN');
-  const profileDownload = h('button', { disabled: probs.length > 0, onclick: () => download(profileName(), looksBin()) });
+  const profileDownload = h('button', { disabled: probs.length > 0, onclick: () => download(profileName(), looksBin()) }, profileName());
   const curveDownload = h('button', { disabled: probs.length > 0, onclick: () => download('CURVES.BIN', curvesBin(looksBin(), cardBank())) }, 'CURVES.BIN');
   const physCount = O.bank.flat().filter((l) => isPhysicalActive(l)).length;
   const physDownload = h('button', {
@@ -3013,27 +3046,15 @@ function om3ExportDialog(cardOnly = false) {
       download('PHYS.BIN', pf[0].data);
     },
   }, 'PHYS.BIN');
-  const filesNote = h('p', { class: 'help' });
-  function updateFiles() {
-    profileDownload.textContent = profileName();
-    names.hidden = exportTarget.id === 'profiles';
-    curveDownload.hidden = !exportTarget.curves;
-    filesNote.textContent = (exportTarget.labels ? '包含自定义盒签与机身短句。' : '使用所选固件支持的文件格式。')
-      + (physCount > 0 ? ` 本盒含 ${physCount} 卷物理胶卷，将自动附带 PHYS.BIN、多卷 81 波段引擎包（Pxx.PHF / A53BENCH.DAT）与实时预览包（Pxx.Y33）。` : '');
-  }
-  wbNote(); updateFiles();
+  const filesNote = h('p', { class: 'help' },
+    '按 Nostalgia-OM 当前标准格式导出（含自定义盒签与机身短句）。'
+    + (physCount > 0 ? `本盒含 ${physCount} 卷物理胶卷，将自动附带 PHYS.BIN、多卷 81 波段引擎包（Pxx.PHF / A53BENCH.DAT）与实时预览包（Pxx.Y33）。` : ''));
   const canWrite = typeof (window as unknown as {showDirectoryPicker?: unknown}).showDirectoryPicker === 'function';
   toCard.hidden = !canWrite;
   zip.textContent = '下载 SD 卡包';
-  const compatibility = h('details', { class: 'export-options' },
-    h('summary', {}, cardOnly ? '目标固件' : '固件兼容与单独文件'),
-    h('div', { class: 'ex-row' }, h('div', {}, h('b', {}, '目标固件'), filesNote), fwSel),
-    cardOnly ? null : h('div', { class: 'ex-row' }, h('b', {}, '单独下载'), h('div', { class: 'ex-btns' }, profileDownload, curveDownload, physDownload, names)));
-  const other = h('details', { class: 'export-options' },
-    h('summary', {}, '其他格式'),
-    h('div', { class: 'ex-row' },
-      h('div', {}, h('b', {}, 'RapidRAW 预设'), h('p', { class: 'help' }, '用于 ORF 的近似配方。')),
-      h('button', { disabled: !looks.length, onclick: () => download(`${fname}-rapidraw.zip`, rrAll(), 'application/zip') }, '下载 ZIP')));
+  const singleFiles = cardOnly ? null : h('details', { class: 'export-options' },
+    h('summary', {}, '单独下载文件'),
+    h('div', { class: 'ex-row' }, h('b', {}, '单独下载'), h('div', { class: 'ex-btns' }, profileDownload, curveDownload, physDownload)));
   modal((cardOnly ? '写入 SD 卡' : '导出胶片盒') + ' · ' + O.name, h('div', { class: 'export' },
     h('p', { class: 'export-count' }, `${n} / ${COLORS * PER} 卷`),
     probs.length
@@ -3042,16 +3063,16 @@ function om3ExportDialog(cardOnly = false) {
     cardOnly
       ? h('section', { class: 'card-export' },
           h('p', {}, canWrite ? '选 SD 卡根目录，配方将写入 OM3MOD。也可以直接选 OM3MOD 文件夹。' : '当前浏览器不支持直接写入文件夹，请下载 SD 卡包并解压到 SD 卡根目录。'),
+          filesNote,
           h('p', { class: 'help' }, '插回机身后，开机半按快门载入胶片。'),
           h('div', { class: 'ex-btns' }, canWrite ? toCard : zip), cardStatus)
       : h('div', { class: 'ex-row' },
-          h('div', {}, h('b', {}, 'SD 卡包'), h('p', { class: 'help' }, '包含 OM3MOD 配方文件与 JSON 备份，解压到 SD 卡根目录即可。')),
+          h('div', {}, h('b', {}, 'SD 卡包'), filesNote),
           zip),
-    wbBox,
     cardOnly ? null : h('div', { class: 'ex-row' },
       h('div', {}, h('b', {}, '配方备份'), h('p', { class: 'help' }, '保存当前盒的配方，之后可重新导入编辑。')),
       h('button', { onclick: () => download(`${fname}.om3.json`, bankJson(), 'application/json') }, '下载 JSON')),
-    compatibility, cardOnly ? null : other));
+    singleFiles));
 }
 
 // ---------------------------------------------------------------- start
@@ -3108,6 +3129,24 @@ export function startLookLab(options: LookLabView, mount: () => void) {
       cabinetChanged = true;
     }
   }
+  // One-time prune: remove un-physicalized legacy upstream rolls (generic FILM 35mm icons) from All Rolls
+  try {
+    const PRUNE_KEY = 'caduceus.om3.prune-nonphys.v1';
+    if (!localStorage.getItem(PRUNE_KEY)) {
+      for (const l of [...cabinet.rolls.keys()]) {
+        if (placedLooks.has(l) || isPhysicalActive(l)) continue;
+        const f = filmOf(l);
+        if (!f) continue;
+        const keep = Boolean(defaultPhysicalStockForFilm(f.name)) || CAMERA_FILMS.includes(f) || f.group === 'effect';
+        if (!keep) {
+          cabinet.rolls.delete(l);
+          if (looseRoll === l) looseRoll = undefined;
+          cabinetChanged = true;
+        }
+      }
+      localStorage.setItem(PRUNE_KEY, '1');
+    }
+  } catch { /* localStorage blocked */ }
   // Ensure standalone Vision3 500T cinema stock is available in the unified library
   const existingOrigins = new Set([...cabinet.rolls.keys()].map((l) => l.origin));
   if (!existingOrigins.has('physical:vision3_500t_2383')) {
@@ -3116,18 +3155,18 @@ export function startLookLab(options: LookLabView, mount: () => void) {
   }
   // One-time stock label refresh for newly added real-packaging icons (physical rolls + Roland Violet)
   try {
-    const LABEL_V4_KEY = 'caduceus.om3.stock-labels.v4';
-    if (!localStorage.getItem(LABEL_V4_KEY)) {
+    const LABEL_V5_KEY = 'caduceus.om3.stock-labels.v5';
+    if (!localStorage.getItem(LABEL_V5_KEY)) {
       for (const look of cabinet.rolls.keys()) {
         if (applyStockLabel(look)) cabinetChanged = true;
       }
-      localStorage.setItem(LABEL_V4_KEY, '1');
+      localStorage.setItem(LABEL_V5_KEY, '1');
     }
   } catch { /* localStorage blocked */ }
   // One-time upgrade: enable exact official Datasheet (真实模拟) as default on untouched built-in rolls,
   // upgrade any previously fallback-assigned stockId, and migrate legacy defaults ('full' -> 'isp_equiv', 'layer_sep' -> 'usgs')
   try {
-    const PHYS_DFLT_KEY = 'caduceus.om3.physical-defaults.v4';
+    const PHYS_DFLT_KEY = 'caduceus.om3.physical-defaults.v5';
     if (!localStorage.getItem(PHYS_DFLT_KEY)) {
       const seen = new Set<Look>();
       const upgrade = (l: Look | null | undefined) => {
@@ -3193,15 +3232,45 @@ export function startLookLab(options: LookLabView, mount: () => void) {
 
   const currentRollsStrip = document.getElementById('current-rolls');
   if (currentRollsStrip) {
-    const scrollStripBy = (dir: -1 | 1) => {
-      const step = Math.max(180, Math.floor(currentRollsStrip.clientWidth * 0.78));
-      currentRollsStrip.scrollBy({ left: dir * step, behavior: 'smooth' });
+    const currentBox = currentRollsStrip.closest('.current-box') as HTMLElement | null;
+    const expandBtn = document.getElementById('current-rolls-expand') as HTMLButtonElement | null;
+    const setExpanded = (open: boolean) => {
+      if (!currentBox || !expandBtn) return;
+      currentBox.classList.toggle('is-expanded', open);
+      expandBtn.setAttribute('aria-expanded', String(open));
+      expandBtn.textContent = open ? '‹ 收起' : '展开 ›';
+      expandBtn.title = open ? '收起胶卷预览' : '向右展开全部胶卷预览';
+      if (open) {
+        const rect = currentBox.getBoundingClientRect();
+        currentRollsStrip.style.setProperty('--expand-top', `${Math.round(rect.top)}px`);
+        currentRollsStrip.style.setProperty('--expand-left', `${Math.round(rect.right + 4)}px`);
+      } else {
+        currentRollsStrip.style.removeProperty('--expand-top');
+        currentRollsStrip.style.removeProperty('--expand-left');
+      }
     };
-    document.getElementById('current-rolls-prev')?.addEventListener('click', () => scrollStripBy(-1));
-    document.getElementById('current-rolls-next')?.addEventListener('click', () => scrollStripBy(1));
+    expandBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setExpanded(!currentBox?.classList.contains('is-expanded'));
+    });
+    const rollColumns = currentBox?.closest('.roll-columns') as HTMLElement | null;
+    document.addEventListener('click', (e) => {
+      if (!currentBox?.classList.contains('is-expanded')) return;
+      const target = e.target as Node | null;
+      if (!target || !target.isConnected) return;
+      if (currentBox.contains(target) || rollColumns?.contains(target)) return;
+      setExpanded(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && currentBox?.classList.contains('is-expanded')) setExpanded(false);
+    });
+    window.addEventListener('resize', () => {
+      if (currentBox?.classList.contains('is-expanded')) setExpanded(true);
+    });
     currentRollsStrip.addEventListener('scroll', updateCurrentRollsNav, { passive: true });
     currentRollsStrip.addEventListener('scrollend', updateCurrentRollsNav, { passive: true });
     currentRollsStrip.addEventListener('wheel', (e) => {
+      if (currentBox?.classList.contains('is-expanded')) return;
       if (currentRollsStrip.scrollWidth <= currentRollsStrip.clientWidth) return;
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
@@ -3263,11 +3332,12 @@ export function startLookLab(options: LookLabView, mount: () => void) {
   undoUi();
   handleHash();
   window.addEventListener('hashchange', handleHash);
+  initInstallerTabs(licensesDialog);
 }
 
 /** Compact workbench controls operate on the same selected slot as the full editor. */
 export const workbench = {
-  renderShelf, newRoll, deleteRoll, editStockLabel,
+  renderShelf, newRoll, deleteRoll, resetLibrary, editStockLabel,
   selected: cur,
   slot: () => looseRoll ? -1 : O.k * PER + O.v,
   setTone(key: keyof Tone, value: number, continuous: boolean) {

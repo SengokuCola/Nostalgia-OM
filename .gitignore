@@ -18,6 +18,7 @@ __pycache__/
 !releases/*/LABELS.BIN
 !card/standard/LOOKS.BIN
 !card/standard/CURVES.BIN
+!card/standard/PHYS.BIN
 
 # web app (build output is published as looklab/)
 webapp/node_modules/

@@ -119,7 +119,7 @@ jobs:
             --notes-file "$RUNNER_TEMP/notes.md"
 
   build-looklab:
-    name: Build Windows apps (LookLab & Installer)
+    name: Build LookLab (Windows x64 portable exe)
     needs: publish
     # GitHub does not dispatch release events for releases created with GITHUB_TOKEN.
     if: >-
@@ -138,32 +138,22 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: |
-            webapp/package-lock.json
-            installer/package-lock.json
+          cache-dependency-path: webapp/package-lock.json
       - name: Set up Rust
         run: rustup default stable
       - name: Install LookLab dependencies
         run: npm ci
-      - name: Build the LookLab app and installer
+      - name: Build LookLab portable executable
         run: npm run package:win
-      - name: Install Nostalgia Installer dependencies
-        working-directory: installer
-        run: npm ci
-      - name: Build Nostalgia Installer (Windows x64)
-        working-directory: installer
-        run: npm run package:win
-      - name: Collect the Windows executables
+      - name: Collect the Windows executable
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*_x64-setup.exe' -File)
-          if ($installers.Count -ne 1) {
-            throw "Expected one LookLab x64 installer, found $($installers.Count)."
+          $exe = 'src-tauri/target/release/looklab.exe'
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "Expected LookLab portable executable at $exe"
           }
           $assets = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'looklab-assets')
-          Copy-Item -LiteralPath $installers[0].FullName -Destination $assets.FullName
-          Copy-Item -LiteralPath src-tauri/target/release/looklab.exe -Destination (Join-Path $assets.FullName 'LookLab-windows-x64.exe')
-          Copy-Item -LiteralPath ../installer/src-tauri/target/release/nostalgia-installer.exe -Destination (Join-Path $assets.FullName 'Nostalgia-Installer-windows-x64.exe')
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $assets.FullName 'LookLab-windows-x64.exe')
       - uses: actions/upload-artifact@v6
         with:
           name: looklab-windows-x64
@@ -172,7 +162,7 @@ jobs:
           compression-level: 0
 
   attach-looklab:
-    name: Attach Windows apps to the release
+    name: Attach LookLab executable to the release
     needs: build-looklab
     runs-on: ubuntu-24.04
     permissions:
@@ -182,7 +172,7 @@ jobs:
         with:
           name: looklab-windows-x64
           path: looklab-assets
-      - name: Upload missing Windows assets
+      - name: Upload LookLab Windows executable
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

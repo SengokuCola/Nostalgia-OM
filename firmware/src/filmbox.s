@@ -5,7 +5,7 @@
 /* Film box. The shooting event task owns the cursor; DISPLAY only reads it.
  * Zero denotes closed, 1..20 are the LOOKS.BIN slots. */
 .set FB_CODE, 4201
-.set FB_TITLE, 0x7fa0
+.set FB_TITLE, 0x7fb0
 .section .hook_fb_key,"ax"
  jmp fb_dispatch
 
@@ -46,6 +46,7 @@ fb_handled:
  ret [d2,d3,a2,a3],36
 
 fb_event:
+ mov a0,(4,sp)
  mov d0,d2
  cmp 0x1010007,d2
  beq fb_front_turn
@@ -59,6 +60,43 @@ fb_event:
  movbu (UI_PSW),d1
  cmp 2,d1
  bne fb_pass
+ /* While A53 physical film developing or Shift Mode DNG stitching is active (SDK primitive):
+  *   - Swallow ALL Live View touch events (0x03000070..0x0300007f) so Touch Shutter / Touch AF
+  *     NEVER fires a duplicate capture while Pool-3 / SD card are busy (prevents "writing to card" hang!).
+  *   - Swallow physical shutter S1/S2 (0x01000000..0x01000007), OK (0x0100001a..1d), PLAY (0x01000022..23).
+  *   - Still PASS MENU (0x0100001e..21) so user can enter Settings while A53 develops in background! */
+ call sdk_darkroom_busy,[],0
+ cmp 0,d0
+ beq 100f
+ mov d2,d0
+ call sdk_touch_in_range,[],0
+ cmp 0,d0
+ bne fb_take                         /* block ALL touch events (Touch Shutter / Touch AF) during darkroom! */
+ mov d2,d0
+ add -0x01000000,d0
+ cmp 7,d0
+ bls fb_take                         /* block S1/S2 shutter during darkroom */
+ mov d2,d0
+ add -0x0100001a,d0
+ cmp 3,d0
+ bls fb_take                         /* block OK / SCP during darkroom */
+ mov d2,d0
+ add -0x01000022,d0
+ cmp 1,d0
+ bls fb_take                         /* block PLAY during darkroom (prevent DCF/SD card race) */
+ mov d2,d0
+ bra fb_pass
+100:
+ /* Also swallow Live View touch events whenever any modal overlay (SCP, Film Box, Wind Lock) is active! */
+ mov d2,d0
+ call sdk_touch_in_range,[],0
+ cmp 0,d0
+ beq 1001f
+ call sdk_overlay_active,[],0
+ cmp 0,d0
+ bne fb_take
+1001:
+ mov d2,d0
  mov (MF_CFG_WIND),d1
  cmp 0,d1
  beq 101f
@@ -90,7 +128,15 @@ fb_event:
 1:
  mov (FB_SLOT),d0
  cmp 0,d0
- beq fb_key_open
+ bne 102f
+ mov d2,d0
+ mov (4,sp),a0
+ call ui_hud_event,[d2,d3,a2,a3],32
+ cmp 0,d0
+ bne fb_take
+ mov (4,sp),a0
+ jmp fb_key_open
+102:
  /* Opening-key repeats are already consumed by FB_RELEASE above. */
  mov d2,d1
  add -0x100000a,d1
@@ -203,6 +249,37 @@ fb_gui_clock:
 1001:
  call lg_mkw,[d2,d3,a2,a3],32
 100:
+ /* Once full camera boot + card + live view are settled, auto-arm custom HUD so user sees their
+  * chosen UI immediately after boot without needing an extra half-press first (zero start-up work!). */
+ mov (FS_ON),d0
+ cmp 0,d0
+ bne 1002f
+ mov (SECBITS),d0
+ and 0x3ff,d0
+ cmp 0x3ff,d0
+ bne 1002f
+ mov (SEC_READY),d0
+ and 35,d0                           /* bits 0,1 (mm ready) + bit 5 (ext13 ready) */
+ cmp 35,d0
+ bne 1002f
+ movhu (LG_GUI),d0
+ cmp 0x0801,d0
+ bne 1002f
+ movbu (UI_PSW),d0
+ cmp 2,d0
+ bne 1002f
+ mov (MS_A),d0
+ cmp 61440,d0
+ beq 1003f
+ mov (MS_B),d0
+ cmp 61440,d0
+ beq 1003f
+ mov (MS_C),d0
+ cmp 61440,d0
+ bne 1002f
+1003:
+ call fs_arm_ready,[d2,d3,a2,a3],24
+1002:
  .ifdef OM3_A53_BENCH
  mov (A53_PROG),d0
  mov (a53_armed+0x40000000),d1
@@ -217,8 +294,15 @@ fb_gui_clock:
  .endif
  mov (MF_CFG_WIND),d0
  cmp 0,d0
- beq 102f
+ beq 1005f
  mov (WL_NEED),d0
+ cmp 0,d0
+ bne 101f
+1005:
+ mov (FS_ON),d0
+ cmp 1,d0
+ bne 102f
+ mov (MF_CFG_THEME),d0
  cmp 0,d0
  beq 102f
 101:
@@ -255,8 +339,20 @@ fb_gui_clock:
  mov d0,(FB_LV_RESTORE)
  call fb_neutral_lv,[d2,d3,a2,a3],40
 103:
+ call ui_hud_gui_poll,[d2,d3,a2,a3],28
  mov (396,sp),d0
 2:
+ /* Instant 0ms dispatch for M11 Super Control Panel touchscreen taps (cold-boot safe!) */
+ mov (UI_MAT_TOUCH_CMD),d1
+ cmp 0,d1
+ beq 21f
+ mov (SEC_READY),d1
+ and 32,d1
+ cmp 0,d1
+ beq 21f
+ call ui_hud_gui_poll,[d2,d3,a2,a3],28
+ mov (396,sp),d0
+21:
  call fb_gui_message,[],4
  jmp fb_gui_resume
 
@@ -365,57 +461,22 @@ fb_apply:
  jmp fb_take
 1:
  mov (FB_OFF),d3
- .ifdef OM3_IS_CENTER_SHIFT
- /* V18.1: Explicit mutual-exclusion mode switch! Selecting an active film in Filmbox
-  * cleanly exits Shift Mode and restores normal Single/S-IS/Silent settings. */
- cmp 0,d3
- bne 15f
- mov (MF_CFG_SHIFT),d0
- cmp 0,d0
- beq 15f
- clr d1
- mov d1,(MF_CFG_SHIFT)
- mov d1,(mf_ram + 36)
- call mf_shift_apply,[d2,d3,a2,a3],20
- call mf_wr,[d2,d3,a2,a3],20
- mov (FB_SLOT),d2
- mov (FB_OFF),d3
-15:
- .endif
- mov (rc_in),a0
- cmp 0,a0
- beq fb_take
- mov 897,d0
- call ar_getv,[d2,a2],24
- cmp 901,d0
- bne fb_take
- mov d2,(FB_LAST)
- mov d2,d1
- add FV0-1,d1
- cmp 0,d3
- beq 5f
- /* Leave the film through the native COLOR setting for the candidate's bank. */
- add -1,d2
- mov fl_cvt,a1
-6:
- cmp 5,d2
- bcs 7f
- add -5,d2
- inc a1
- bra 6b
-7:
- movbu (a1),d1
-5:
  mov 3,d0
  mov d0,(FB_CRUMB)
- mov d1,(FB_CRUMB+4)
+ mov d2,(FB_CRUMB+4)
  mov (FB_CRUMB+8),d0
  inc d0
  mov d0,(FB_CRUMB+8)
- mov (rc_in),a0
- mov 0,a1
- mov 901,d0
- call sx_set,[d2,d3,a2,a3],68
+ cmp 0,d3
+ bne 2f
+ mov d2,d0
+ call mf_film_set_on,[d2,d3,a2,a3],28
+ bra 3f
+2:
+ mov d2,(FB_LAST)
+ mov d2,(mf_ram + 84)
+ call mf_film_set_off,[d2,d3,a2,a3],28
+3:
  mov 4,d0
  mov d0,(FB_CRUMB)
  mov (FB_CRUMB+8),d0
@@ -571,39 +632,36 @@ fb_open_color:
  mov (FB_OPENS),d0
  inc d0
  mov d0,(FB_OPENS)
- mov (rc_in),d0
- cmp 0,d0
- beq 1f
- mov 897,d0
- call ar_getv,[d2,a2],24
- cmp 901,d0
- beq 1f
- mov (rc_in),a0
- mov 0,a1
- mov 897,d0
- mov 901,d1
- call sx_set,[d2,d3,a2,a3],68
-1:
  call mf_ld,[d2,d3,a2,a3],20
- mov 901,d0
+ mov 897,d0
+ call fb_setting,[],4
+ mov d0,d2
+ cmp 901,d2
+ beq 1f
+ /* Currently in a non-COLOR stock Picture Mode (e.g. Natural/Vivid):
+  * NEVER clobber 897=901 on open; snapshot stock mode and browse in B&W (FB_OFF=32). */
+ cmp 898,d2
+ beq 10f
+ cmp 899,d2
+ beq 10f
+ cmp 900,d2
+ beq 10f
+ cmp 988,d2
+ bne fb_open_nonfilm
+10:
+ mov 111,d0
+ call fb_setting,[],4
+ cmp 11,d0
+ beq fb_open_nonfilm
+ mov d2,(mf_ram + 76)
+ mov d0,(mf_ram + 80)
+ bra fb_open_nonfilm
+1:
+ mov 111,d0
  call fb_setting,[],4
  call fl_k,[],0
  cmp 0,d0
- bge 1f
- /* Non-profile picture modes have no COLOR bank. Browse from the last roll
-  * (or the first enabled roll); the first detent applies through fb_apply. */
- mov 32,d0
- mov d0,(FB_OFF)
- mov (FB_LAST),d0
- cmp NF,d0
- bls 2f
- clr d0
-2:
- cmp 0,d0
- beq 4f
- add -1,d0
- bra 4f
-1:
+ blt fb_open_nonfilm
  mov d0,d2
  PVAL fb_take
  mov a2,a0
@@ -612,25 +670,41 @@ fb_open_color:
  mov d2,d0
  asl2 d0
  add d2,d0
+ cmp 1,d1
+ bcs fb_open_nonfilm
+ cmp 5,d1
+ bhi fb_open_nonfilm
  clr d3
  mov d3,(FB_OFF)
- cmp 1,d1
- bcs fb_open_off
- cmp 5,d1
- bhi fb_open_off
+ mov 1,d3
+ mov d3,(mf_ram + 72)
+ mov d3,(MF_CFG_FILMEN)
  add d1,d0
+ mov d0,(FB_LAST)
+ mov d0,(mf_ram + 84)
  add -1,d0
  bra 4f
-fb_open_off:
- mov 32,d3
- mov d3,(FB_OFF)
- mov (FB_LAST),d1
- add -1,d1
- mov d1,d3
- sub d0,d3
- cmp 5,d3
- bcc 4f
- mov d1,d0
+fb_open_nonfilm:
+ mov 32,d0
+ mov d0,(FB_OFF)
+ clr d0
+ mov d0,(mf_ram + 72)
+ mov d0,(MF_CFG_FILMEN)
+ mov (FB_LAST),d0
+ cmp 1,d0
+ bcs 20f
+ cmp NF,d0
+ bls 21f
+20:
+ mov (mf_ram + 84),d0
+ cmp 1,d0
+ bcs 22f
+ cmp NF,d0
+ bls 21f
+22:
+ mov 1,d0
+21:
+ add -1,d0
 4:
  mov 1,d2
  call fb_find,[d2,d3,a2,a3],24
@@ -643,7 +717,15 @@ fb_open_off:
  mov d3,d0
  movhu (LG_GUI),d1                 /* SCP/dial can open during the native return to shooting. */
  mov d1,(FB_OPEN_GUI)
- mov d0,(FB_SLOT)
+ mov d0,(FB_SLOT)                  /* Publish FB_SLOT FIRST so DISPLAY ui_hud_tick NEVER races to repaint Live View HUD! */
+ clr d0
+ mov d0,(UI_MATRIX_OPEN)
+ mov d0,(UI_MAT_TOUCH_DOWN)
+ mov d0,(UI_MAT_TOUCH_CMD)
+ mov d0,(HUD_ACTIVE_MODE)
+ mov d0,(HUD_PAINTED_CH)
+ mov d0,(HUD_PAINTED_KEY)
+ mov d0,(HUD_BASE_ID)              /* Force ui_ht_fb_stock (under atomic HUD_BUSY) to unpack clean Film Box surround! */
  mov (FB_OPENED),d1
  inc d1
  mov d1,(FB_OPENED)
@@ -729,7 +811,11 @@ fb_close:
  mov d1,(FB_Q_READ)
  mov d0,(FB_Q_ACTIVE)
  mov 1,d1
+ mov (MF_CFG_THEME),d0
+ cmp 0,d0
+ bne 752f
  mov d1,(FB_RETIRE)
+752:
  mov d1,(FB_LV_RESTORE)           /* restore pure stock neutral Live View once Film Box closes! */
  mov (4,sp),d0
  call UNLOCK,[d2],8
@@ -766,41 +852,38 @@ fb_armed: .long 0
 .set FB_RELEASE, fb_release+0x40000000
 .set FB_ARMED, fb_armed+0x40000000
 
-/* Preserve the stock GUI request; mask only the OSD planes and IMG3 focus graphics while the picker owns IMG2. */
-.section .hook_fb_osd,"ax"
- call fb_mask_entry,[d2,d3],12
-.section .ext1,"ax"
-.balign 4
-fb_osd_channel: .long 0
-.set FB_OSD_CHANNEL,fb_osd_channel+0x40000000
-fb_mask_entry:
- mov (20,sp),d0
- mov (FB_OSD_CHANNEL),d2
- cmp 0,d2
- beq 1f
- cmp d2,d0
- bne 1f
- jmp fb_rim_mask
-1:
- jmp fb_stock_dma
+/* VSC hardware hooks (`.hook_vsc_osd_adr`, `.hook_vsc_dma`, `FB_OSD_CHANNEL`) live in
+ * `.fb_runtime` (`film_gate_frame.inc`, Section 1 cold-boot safe). */
 .section .ext13,"ax"
 .balign 4
 fb_osd_bits: .long 0
 .set FB_OSD_BITS,fb_osd_bits+0x40000000
 fb_osd_hide:
+ mov d0,d3
+ call fb_vsc_ch_safe,[],0
+ cmp 0,d0
+ beq 1f                              /* channel closed/clock-gated: NEVER claim FB_OSD_CHANNEL or touch DMAEN! */
+ mov d3,d0
  mov (FB_OSD_CHANNEL),d1
  cmp d0,d1
  beq fb_rim_refresh
+ cmp 0,d1
+ beq 10f
+ call fb_osd_restore,[d2,d3],12
+ mov d3,d0
+10:
  mov d0,(FB_OSD_CHANNEL)
- asl 15,d0
- add 0x9bb80060,d0
- mov d0,a0
+ mov d0,d1
+ asl 15,d1
+ add 0x9bb80060,d1
+ mov d1,a0
  mov (a0),d1
- mov d1,d2
- and 15,d2
- mov d2,(FB_OSD_BITS)
- and -16,d1
- mov d1,(a0)
+ and 15,d1
+ cmp 0,d1
+ bne 11f
+ mov 4,d1                            /* never record 0 as restore mask: stock OSD1 (0x04) must always recover! */
+11:
+ mov d1,(FB_OSD_BITS)
  jmp fb_rim_refresh
 1:
  ret [d2,d3],12
@@ -811,6 +894,11 @@ fb_osd_restore:
  beq 1f
  clr d1
  mov d1,(FB_OSD_CHANNEL)
+ mov d0,d3
+ call fb_vsc_ch_safe,[],0
+ cmp 0,d0
+ beq 1f                              /* channel closed/inactive: NEVER touch DMAEN! */
+ mov d3,d0
  asl 15,d0
  add 0x9bb80060,d0
  mov d0,a0
@@ -838,6 +926,15 @@ fb_draw:
  mov d1,d3                        /* nonzero when page geometry is reusable */
  mov fb_surround,a0
  mov fb_surround_palette,a3
+ mov (MF_CFG_THEME),d0
+ cmp 0,d0
+ bne 0f
+ mov fb_surround_palette_stock,a3
+ bra 1f
+0:
+ cmp 2,d0
+ bne 1f
+ mov fb_surround_palette_film,a3
 1:
  movhu (a0),d2
  cmp 0,d2
@@ -2215,6 +2312,10 @@ fb_scp_touch:
  cmp 109,d0
  bne fb_scp_touch_stock
  movhu (LG_GUI),d0
+ cmp 0x0801,d0
+ bne 0f
+ jmp fb_m11_touch
+0:
  cmp 0x0304,d0
  bne fb_scp_touch_stock
  movbu (UI_PSW),d0
@@ -2253,6 +2354,111 @@ fb_scp_touch_outside:
 fb_scp_touch_stock:
  mov 0x615022b4,d0
  jmp fb_touch_stock
+
+/* Leica M11 Super Control Panel (Screen 1B) Touchscreen Hit-Tester (cold-boot safe .fb_runtime):
+ *   Runs on touch producer task; preserves a0/a1/a2/a3/d2/d3/mdr, clobbers only d0/d1.
+ *   Publishes completed tap hit code to UI_MAT_TOUCH_CMD (1..12 = tiles 0..11, 13 = top close bar)
+ *   and rewrites (x,y) -> (999,999) so stock GUI still replies 0x0400001f (zero hang) without
+ *   ever hitting stock edge icons (e.g. Touch Shutter at 35,465) or triggering Touch-AF! */
+.section .fb_runtime,"ax"
+fb_m11_touch:
+ movbu (UI_PSW),d0
+ cmp 2,d0
+ bne 99f
+ mov (SEC_READY),d0
+ and 32,d0
+ beq 99f                             /* cold-boot guard before reading .ext13 mirrors */
+ /* Block ALL Live View GUI edge-icon taps during A53 darkroom / Shift stitch / Film Box / Wind Lock:
+  * rewrite (x,y) -> (999,999) so stock GUI still replies 0x0400001f cleanly (zero hang) without
+  * activating Touch Shutter toggle or any Live View touch button! */
+ clr d1
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ or d0,d1
+ mov (a53_job_ready+0x40000000),d0
+ or d0,d1
+ .endif
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (S2_DNG_PROG),d0
+ or d0,d1
+ .endif
+ mov (FB_SLOT),d0
+ or d0,d1
+ cmp 0,d1
+ bne 25f
+ mov (MF_CFG_WIND),d0
+ cmp 0,d0
+ beq 1f
+ mov (WL_NEED),d0
+ cmp 0,d0
+ bne 25f
+1:
+ mov (MF_CFG_THEME),d0
+ cmp 0,d0
+ beq 99f                             /* enabled for BOTH Style 1 (Leica) & Style 2 (Skeuomorphic Film) SCP! */
+ mov (UI_MATRIX_OPEN),d0
+ cmp 0,d0
+ beq 99f
+ clr d1
+ mov (16,a2),d0                      /* y: 0..599 */
+ cmp 64,d0
+ bcc 10f
+ mov 13,d1                           /* top jet-black bar -> close M11 SCP */
+ bra 20f
+10:
+ cmp 364,d0
+ bcs 20f
+ cmp 569,d0
+ bcc 20f
+ mov 1,d1                            /* row 0 (tiles 0..5 -> hit 1..6) */
+ cmp 463,d0
+ bcs 11f
+ mov 7,d1                            /* row 1 (tiles 6..11 -> hit 7..12) */
+11:
+ mov (12,a2),d0                      /* x: 0..899 */
+ cmp 30,d0
+ bcs 19f
+ cmp 870,d0
+ bcc 19f
+ add -30,d0
+12:
+ cmp 140,d0
+ bcs 20f
+ add -140,d0
+ inc d1
+ bra 12b
+19:
+ clr d1
+20:
+ mov (8,a2),d0                       /* kind: 1=TOUCH, 3=RELEASE, 4=TAP, 5=DOUBLE TAP */
+ cmp 1,d0
+ bne 21f
+ mov d1,(UI_MAT_TOUCH_DOWN)
+ bra 25f
+21:
+ cmp 3,d0
+ beq 22f
+ cmp 4,d0
+ beq 22f
+ cmp 5,d0
+ bne 25f
+22:
+ mov (UI_MAT_TOUCH_DOWN),d0
+ cmp 0,d0
+ beq 25f
+ cmp d0,d1
+ bne 24f
+ mov d1,(UI_MAT_TOUCH_CMD)
+24:
+ clr d0
+ mov d0,(UI_MAT_TOUCH_DOWN)
+25:
+ mov 999,d0
+ mov d0,(12,a2)
+ mov d0,(16,a2)
+99:
+ jmp fb_scp_touch_stock
+.section .ext12,"ax"
 .balign 4
 /* Touch state: 1 = pressed inside, 2 = completed tap, 3 = awaiting live view. */
 fb_scp_flags: .long 0,0
@@ -2302,3 +2508,5 @@ fb_has_binding:
  .include "film_native_view.inc"
 
  .include "film_gate_frame.inc"
+
+ .include "ui_hud.inc"

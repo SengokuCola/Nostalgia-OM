@@ -6,7 +6,8 @@ import nativeLabels from './data/camera-labels.json';
 export const styles = ['横带', '波浪', '斜分', '竖脊', '三道杠', '反转片框', '电影票根',
   '800T 红圆', 'Gold 双色', 'Portra 紫金', 'Velvia 绿标', 'E100 黄蓝', '600 彩带',
   'Provia 蓝带', '400H 黑金', '160S 灰阶', 'NHG 金标', 'Superia X-TRA', 'C200 斜标', '200 紫标', 'Natura 虹边',
-  'UltraMax 蓝黄', 'Instax 拍立得', 'Vision3 电影罐', '罗兰紫暮光'] as const;
+  'UltraMax 蓝黄', 'Instax 拍立得', 'Vision3 电影罐', '罗兰紫暮光',
+  'Eterna 电影罐', 'Reala 银白', '160C 翠绿'] as const;
 export interface BoxLabel { style: number; paper: string; ink: string; accent: string; title: string; caption: string }
 export function parseLabel(value: unknown): BoxLabel {
   const l = value as BoxLabel;
@@ -190,6 +191,49 @@ function paintLabel(l: BoxLabel, size = 48) {
         text('ROLAND', l.ink, 3, 14, 'bold 7.5px sans-serif', 30);
         text(l.title, white, 3, 27, 'italic bold 12px serif', 42);
         text('3600K · BLOOM', l.ink, 3, 43, 'bold 5.8px sans-serif', 42);
+        break;
+      }
+      case 25: {
+        // Fujifilm Eterna 500T motion picture tin can: deep navy blue + warm orange-amber cinema band + sprockets
+        const bg = c.createLinearGradient(0, 0, 0, 48);
+        bg.addColorStop(0, l.paper);
+        bg.addColorStop(1, '#0b1830');
+        c.fillStyle = bg; c.fillRect(0, 0, 48, 48);
+        text('FUJIFILM', white, 2, 10, 'bold 7.5px sans-serif', 36);
+        block(l.accent, 0, 14, 41, 18);
+        text(l.title, white, 2, 27, 'italic bold 11px sans-serif', 37);
+        text('500T', l.ink, 3, 41, 'bold 11px sans-serif', 24);
+        text('8573', '#9bb5d8', 25, 41, 'bold 6.5px monospace', 15);
+        block('#1c2a42', 41, 0, 7, 48);
+        for (let y = 4; y < 46; y += 7) block(l.paper, 43, y, 3, 4);
+        break;
+      }
+      case 26: {
+        // Fujicolor Superia Reala 100: pearl-silver box + emerald green Fujicolor band + 4th-color stripe
+        const silver = c.createLinearGradient(0, 0, 48, 48);
+        silver.addColorStop(0, l.paper);
+        silver.addColorStop(1, '#d4d8d2');
+        c.fillStyle = silver; c.fillRect(0, 0, 48, 48);
+        block(l.accent, 0, 0, 48, 13);
+        text('FUJICOLOR', white, 2, 9.5, 'bold 7.5px sans-serif', 44);
+        // 4th color layer signature stripe
+        block('#1ca3c7', 0, 13, 16, 2.5);
+        block('#22a055', 16, 13, 16, 2.5);
+        block('#e2a528', 32, 13, 16, 2.5);
+        text('SUPERIA', '#5a605b', 3, 24, 'bold 7px sans-serif', 42);
+        text(l.title, l.ink, 3, 37, 'bold 12px sans-serif', 42);
+        text('100 · 4TH LAYER', l.accent, 3, 45, 'bold 5.6px sans-serif', 42);
+        break;
+      }
+      case 27: {
+        // Fujicolor Pro 160C: bright Fuji Pro green + crisp charcoal PRO band + bold C badge
+        block(l.ink, 0, 0, 48, 13);
+        text('FUJICOLOR', white, 2, 9.5, 'bold 7.5px sans-serif', 44);
+        block(l.accent, 0, 13, 48, 3);
+        text('PRO', l.ink, 3, 28, 'bold 9.5px sans-serif', 22);
+        text('160', white, 3, 42, 'bold 13px sans-serif', 25);
+        block(l.accent, 30, 16, 18, 32);
+        text('C', white, 33, 41, 'bold 23px sans-serif', 14);
         break;
       }
     }

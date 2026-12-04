@@ -72,13 +72,39 @@ screen_map:
 3:
  movhu (a2),d0
  add 2,a2
- cmp 65534,d0
+ cmp 65533,d0
  bcc 4f
  cmp d1,d0
  bcc sm_bad
 4:
  add -1,d3
  bne 3b
+ /* Resolve theme-specific YC422 reticle colors: d1=ring(65535), d2=tick(65533), a3=seam(65534) */
+ mov 0x80eb80eb,d1
+ mov 0x80eb80eb,d2
+ mov 0x80108010,a3
+ mov (MF_CFG_THEME),d0
+ cmp 1,d0
+ bne sm_chk_film
+ mov 0x80f280f2,d1                 /* Leica brightline crisp white (#F2F2F2) */
+ mov 0x80128012,a3                 /* Matte optical contrast shadow (#121212) */
+ mov 0xef476747,d2                 /* Out-of-focus coincidence tick: Leica Red (#E2001A) */
+ mov (fs_strength+0x40000000),d0
+ cmp 0,d0
+ bne sm_loop_init
+ mov 0x19905a90,d2                 /* In-focus coincidence tick: Emerald Green (#00E74D) */
+ bra sm_loop_init
+sm_chk_film:
+ cmp 2,d0
+ bne sm_loop_init
+ mov 0x8bf06ef0,d1                 /* Film: 2700K incandescent tungsten ring (#FFEED0) */
+ mov 0x80128012,a3                 /* Dark etched optical prism seam */
+ mov 0xa0b74cb7,d2                 /* Out-of-focus cardinal tick: Seasoned Brass (#E4B25B) */
+ mov (fs_strength+0x40000000),d0
+ cmp 0,d0
+ bne sm_loop_init
+ mov 0xa2cf3bcf,d2                 /* In-focus cardinal tick: Bright Tungsten Gold (#FFCE55) */
+sm_loop_init:
  mov (12,sp),a2
  mov (16,sp),d3
 5:
@@ -88,16 +114,21 @@ screen_map:
  beq white
  cmp 65534,d0
  beq sm_black
+ cmp 65533,d0
+ beq sm_accent
  asl2 d0
  mov (4,sp),a0
  add d0,a0
  mov (a0),d0
  bra sm_store
 white:
- mov 0x80eb80eb,d0
+ mov d1,d0
  bra sm_store
 sm_black:
- mov 0x80108010,d0
+ mov a3,d0
+ bra sm_store
+sm_accent:
+ mov d2,d0
 sm_store:
  mov d0,(a1)
  inc4 a1

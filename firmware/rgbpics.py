@@ -20,10 +20,15 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mkicons
+from om3_sdk.icons import PmPaletteIndex, encode_type11
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'card'))
 import mkguides
 
-RED, GREEN, BLUE, WHITE, EDGE = 122, 40, 53, 10, 7   # test 2: blue 53 (105 / 125 do not show blue: camera, om-emu)
+RED   = PmPaletteIndex.RED
+GREEN = PmPaletteIndex.GREEN_BRIGHT
+BLUE  = PmPaletteIndex.BLUE
+WHITE = PmPaletteIndex.WHITE
+EDGE  = PmPaletteIndex.OUTLINE_BLACK
 
 
 def letters(parts, w, h, cap, base, gap=1, maxw=None, sx=1.0):
@@ -59,7 +64,7 @@ def guide():
     return g
 
 
-ORANGE = 34                   # colour menu (test 7): the cells' red-orange (the left column's 34, as the page's red dot)
+ORANGE = PmPaletteIndex.ORANGE   # colour menu (test 7): the cells' red-orange (the left column's 34, as the page's red dot)
 
 
 def _disc(px, cx, cy, r, c):
@@ -90,7 +95,7 @@ def cell():
     px[y0:y0 + s, x0:x0 + s] = 10
     px[y0 + 3:y0 + s - 3, x0 + 3:x0 + s - 3] = 0
     a, b = (x0 + 2, y0 + s - 2), (x0 + s - 2, y0 + 2)
-    _line(px, _bez(a, (x0 + 16, y0 + 29), (x0 + 29, y0 + 11), b), ORANGE, 2.6)
+    _line(px, _bez(a, (x0 + 16, y0 + 29), (x0 + 29, y0 + 11), b), RED, 2.6)
     _line(px, [a, b], GREEN, 2.6)
     _line(px, _bez(a, (x0 + 23, y0 + 41), (x0 + 36, y0 + 23), b), BLUE, 2.6)
     return px
@@ -131,7 +136,7 @@ def mixcell():
         for x in range(100):
             if abs(math.hypot(x + 0.5 - cx, y + 0.5 - cy) - R) <= 1.0:
                 px[y, x] = 97
-    for ang, c, r in ((-90, ORANGE, 6.0), (30, GREEN, 4.6), (150, BLUE, 4.6)):
+    for ang, c, r in ((-90, RED, 6.0), (30, GREEN, 4.6), (150, BLUE, 4.6)):
         ex, ey = cx + R * math.cos(math.radians(ang)), cy + R * math.sin(math.radians(ang))
         _line(px, [(cx, cy), (ex, ey)], c, 2.0)
         _disc(px, ex, ey, r + 1.3, 7)
@@ -158,7 +163,7 @@ def streams():
     out = []
     for name, a in pictures():
         h, w = a.shape
-        out.append((name, w, h, mkicons.encode11(bytes(a.flatten().tolist()), w, h)))   # no run past a row's end
+        out.append((name, w, h, encode_type11(bytes(a.flatten().tolist()), w, h, clamp_rows=True)))
     return out
 
 

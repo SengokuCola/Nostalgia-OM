@@ -224,7 +224,7 @@ describe('Physical Film Engine (3-Stage Datasheet + Instant)', () => {
       expect(isPhysicalActive(l)).toBe(true);
       expect(l.physical?.stockId).toBe(stockId);
     }
-    for (const fastName of ['Velvia 50', 'ColorPlus 200', 'Natura 1600', 'Polaroid 600']) {
+    for (const fastName of ['ColorPlus 200', 'NPS 160', 'NHG II 800', 'Polaroid 600']) {
       const f = filmByName(fastName);
       expect(f).toBeDefined();
       const l = filmLook(f!);
@@ -235,7 +235,11 @@ describe('Physical Film Engine (3-Stage Datasheet + Instant)', () => {
 
   it('renders imported spektrafilm negative & reversal slide stocks across full, 1D+33^3, and H10 fast modes', () => {
     const src = makeTestImage(32, 24);
-    for (const stockId of ['portra160_portra', 'fuji_pro400h_ca', 'ektachrome100_slide', 'kodachrome64_slide', 'provia100f_slide', 'velvia100_slide']) {
+    for (const stockId of [
+      'portra160_portra', 'fuji_pro400h_ca', 'ektachrome100_slide', 'kodachrome64_slide',
+      'provia100f_slide', 'velvia100_slide', 'velvia50_slide', 'fuji_pro160s_ca',
+      'fuji_pro160c_ca', 'fuji_natura1600_ca', 'fuji_reala_ca', 'fuji_eterna500_3513',
+    ]) {
       for (const computeMode of ['full', 'isp_equiv', 'om3_h10_fast'] as const) {
         const out = makeTestImage(32, 24);
         const ms = renderPhysicalFilm(src, out, { ...defaultPhysicalParams(stockId), computeMode, enableGrain: false });

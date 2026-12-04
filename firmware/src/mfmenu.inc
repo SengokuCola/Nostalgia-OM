@@ -9,14 +9,17 @@
  *     MFB + 5 (0x7d85): Film Filter       ("滤镜选择") 0 = 全部开, 1..20 = toggle FILM 1..20
  *     MFB + 6 (0x7d86): Shift Mosaic      ("位移扩幅") 0 = 关, 1 = 3张XPan, 2 = 4张APS-C (default 0)
  *     MFB + 7 (0x7d87): Manual Wind       ("手动过片") 0 = 关, 1 = 开 (default 0)
+ *     MFB + 8 (0x7d88): UI Theme          ("显示风格") 0 = 标准配色, 1 = 经典黑红, 2 = 拟物胶片 (default 1)
+ *     MFB + 9 (0x7d89): Viewfinder HUD    ("取景显示") 0 = 标准, 1 = 曝光+张数, 2 = 仅曝光, 3 = 光学亮线 (default 0)
+ *     MFB + 10(0x7d8a): Film Filter       ("胶卷滤镜") 0 = 关, 1 = 开 (default 1; synced with Film Box & Picture Mode)
  * Persisted in unused tail of settings store M at M + 0x3C100 ('OM3M', CRC-32). */
  .set MFB, 0x7d80
- .set MF_N, 8
+ .set MF_N, 11
  .set MF_C, 0x6295c800            /* M image 0x62920700 + 0x3C100 */
  .set MF_U, 0xa295c800
  .set MF_MAGIC, 0x4d334d4f        /* "OM3M" */
- .set MF_VER, 10
- .set MF_LEN, 64                  /* +0..+40 settings, +44 sh_saved, +48 sh_is, +52 sh_drv, +56 sh_silent(1222), +60 sh_pic(111) */
+ .set MF_VER, 12
+ .set MF_LEN, 88                  /* +0..+48 settings, +52..+68 shift snap, +72 filmen, +76 prev_fam(897), +80 prev_pm(111), +84 last_slot(1..20) */
 
  .set ST_MF_SPLIT, 0x7f70         /* "分像对焦" */
  .set ST_MF_OFS,   0x7f71         /* "合焦微调" */
@@ -32,10 +35,20 @@
  .set ST_MF_SX3,   0x7f8b         /* "3张XPan" */
  .set ST_MF_SX4,   0x7f8c         /* "4张APS-C" */
  .set ST_MF_WIND,  0x7f8d         /* "手动过片" */
- .set ST_MF_S_END, 0x7f8e         /* end of static table mf_strs */
- .set ST_MF_FLCNT, 0x7f8e         /* dynamic "NN/20" enabled count */
- .set ST_MF_FL0,   0x7f8f         /* dynamic "[开] 1:Name" .. "[关] 20:Name" (20 strings: 0x7f8f .. 0x7fa2) */
- .set ST_MF_END,   0x7fa3
+ .set ST_MF_THEME, 0x7f8e         /* "显示风格" */
+ .set ST_MF_TH0,   0x7f8f         /* "标准配色" */
+ .set ST_MF_TH1,   0x7f90         /* "经典黑红" */
+ .set ST_MF_TH2,   0x7f91         /* "拟物胶片" */
+ .set ST_MF_HUD,   0x7f92         /* "取景显示" */
+ .set ST_MF_HUD0,  0x7f93         /* "标准" */
+ .set ST_MF_HUD1,  0x7f94         /* "曝光+张数" */
+ .set ST_MF_HUD2,  0x7f95         /* "仅曝光" */
+ .set ST_MF_HUD3,  0x7f96         /* "光学亮线" */
+ .set ST_MF_FILMEN,0x7f97         /* "胶片滤镜" */
+ .set ST_MF_S_END, 0x7f98         /* end of static table mf_strs */
+ .set ST_MF_FLCNT, 0x7f98         /* dynamic "NN/20" enabled count */
+ .set ST_MF_FL0,   0x7f99         /* dynamic "[开] 1:Name" .. "[关] 20:Name" (20 strings: 0x7f99 .. 0x7fac) */
+ .set ST_MF_END,   0x7fad
 
  .macro MFCHK to                  /* d0 in MFB..MFB+MF_N-1 -> jmp \to (flags only) */
  cmp MFB,d0

@@ -10,9 +10,13 @@ are copied.
 Output: OSD type-11 streams, patched into the firmware by build.py (in PICTURES order; ids 0x7f80 + index).
 usage: mkicons.py [--preview PNG]"""
 import argparse
+from pathlib import Path
+import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from om3_sdk.icons import encode_type11, pack_nibble4
 import zh_cn
 
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf'
@@ -376,10 +380,8 @@ def hsl_labels():
 
 
 def pack4(a):
-    """palette rows, two pixels a byte (low nibble first)"""
-    f = a.flatten().tolist()
-    if len(f) % 2: f.append(0)
-    return bytes(f[i] | f[i + 1] << 4 for i in range(0, len(f), 2))
+    """palette rows, two pixels a byte (low nibble first) — delegated to `om3_sdk.icons`."""
+    return pack_nibble4(a.flatten().tolist())
 
 
 # v0.28 Blacks / Whites grid (owner, look D): our pictures in place of the camera's WB grid pictures while that grid
@@ -435,18 +437,8 @@ def bwg_pictures():
 
 
 def encode11(px, w, h):
-    """OSD type-11 stream; as the stock pictures, no run crosses a row's end."""
-    toks, i = [], 0
-    while i < len(px):
-        v, r = px[i], 1
-        while r < 16 and (i + r) % w and px[i + r] == v: r += 1
-        toks.append(v << 4 | (r - 1)); i += r
-    out = bytearray([(h - 1) & 255, ((h - 1) >> 8 & 3) | (((w - 1) & 15) << 4), ((w - 1) >> 4) & 63, 11])
-    for k in range(0, len(toks), 5):
-        word_ = 0
-        for s, t in enumerate(toks[k:k + 5]): word_ |= t << (12 * s)
-        out += word_.to_bytes(8, 'little')
-    return bytes(out)
+    """OSD type-11 stream; as the stock pictures, no run crosses a row's end — delegated to `om3_sdk.icons`."""
+    return encode_type11(px, w, h, clamp_rows=True)
 
 
 # colour menu (test 7, owner-approved spec color-menu-design/SPEC.md): drawings instead of words for four cells. The

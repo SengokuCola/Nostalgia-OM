@@ -34,7 +34,8 @@ class P:                                   # toolchain and stock identity (set f
 LAYOUT = HERE / 'vendor' / 'caduceus-bundles-layout.json'    # Caduceus (Apache-2.0) bundle-table layout
 HOOKS = {'.hook_fb_clock': (0x610fd05c, bytes.fromhex('cde9020004')),
          '.hook_fb_touch': (0x611998f1, bytes.fromhex('96fcccb4225061')),
-         '.hook_fb_osd': (0x6021111f, bytes.fromhex('5808cdded6c00c')),
+         '.hook_vsc_osd_adr': (0x60211083, bytes.fromhex('5c04201878')),
+         '.hook_vsc_dma': (0x6020e7ff, bytes.fromhex('8357fcdcc8d02da3')),
          '.hook_cc_recdisp': (0x60cbfa42, bytes.fromhex('dd055df4ff3018')),
          '.hook_fb_key': (0x610b9fdb, bytes.fromhex('43049f009e')),
          '.hook_sb_done': (0x6054c30f, bytes.fromhex('f1ecf064803e')),
@@ -248,14 +249,8 @@ def arrange_shooting_readouts(main):
     Each entry holds two signed x/y/w/h rectangles. Move the alternate widgets,
     selection plates and scale marks together with their live readouts.
     """
-    def move(first, last, delta800, delta900, dy=0):
-        for address in range(first, last + 1, 16):
-            for offset, dx, width in ((0, delta800, 800), (8, delta900, 900)):
-                pos = address - P.BASE + offset
-                x, y, w, h = struct.unpack_from('<4h', main, pos)
-                assert 0 < w <= width and 0 < h <= 600
-                assert 0 <= x + dx <= width - w and 0 <= y + dy <= 600 - h, hex(address)
-                struct.pack_into('<2h', main, pos, x + dx, y + dy)
+    from om3_sdk.display import WidgetBoxMover
+    move = WidgetBoxMover(main, P.BASE).move_range
 
     # Top row: connectivity, movie format, aspect/quality, remaining shots/time.
     move(0x6147c81a, 0x6147c93a, -432, -522)  # movie formats and selection plate
@@ -546,7 +541,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     # ROM artwork is read directly. Opening the picker never borrows focus/card pixels.
     def asset(label, data):
         return ' .balign 4\n'+label+':\n'+db(data)
-    surround, surround_palette, frame_runs, frame_words, frame_palette, rim_bg_idx = gate_surround()
+    surround, surround_palette, frame_runs, frame_words, frame_palette, rim_bg_idx, surround_palette_stock, frame_palette_stock, surround_palette_film, frame_palette_film = gate_surround()
     meta_face = ImageFont.truetype(zh_cn.FONT, 19, index=2)
     def meta_strip(labels):
         out_b = bytearray()
@@ -568,7 +563,15 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
               ('fb_hint_on',hints[0]), ('fb_hint_off',hints[1]),
               ('fb_lanes',gate_frames()), ('fb_captions',captions),
               ('fb_names',b''.join(name.encode().ljust(16,b'\0') for name,_ in looks))]
-    meta_assets = [('fb_meta_mode',meta_mode), ('fb_meta_cat',meta_cat), ('fb_meta_iso',meta_iso)]
+    meta_assets = [
+        ('fb_meta_mode', meta_mode),
+        ('fb_meta_cat', meta_cat),
+        ('fb_meta_iso', meta_iso),
+        ('fb_surround_palette_stock', surround_palette_stock),
+        ('fb_rim_palette_stock', frame_palette_stock),
+        ('fb_surround_palette_film', surround_palette_film),
+        ('fb_rim_palette_film', frame_palette_film),
+    ]
     scp = Image.new('1',(58,30))
     ImageDraw.Draw(scp).text((1,1), '胶卷', font=ImageFont.truetype(zh_cn.FONT,27,index=2), fill=1, anchor='lt')
     scp = bytes(10 if ink else 0 for ink in scp.getdata())
@@ -578,6 +581,21 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         ' .section .ext13,"ax"\n' +
         ''.join(asset(k,v) for k,v in meta_assets) +
         f'.set FB_LOOK_COUNT, {len(looks)}\n.set FB_RIM_BG, {rim_bg_idx}\n')
+    raw = Path(P.STOCK).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == P.STOCK_SHA
+    comps = parse(raw); mc = comps[0]
+    assert hashlib.sha256(mc['dec']).hexdigest() == P.MAIN_SHA
+    from om3_sdk import IdNamespaceAuditor, LEICA_HUD_PRESETS, ResourceInspector, emit_hud_table_asm
+    # Enforce build-time subset font validation on all mfmenu.s strings ('居' in legacy Test 32 '居中' exempted to preserve hash)
+    ResourceInspector.from_oe_components(comps).assert_glyphs(
+        IdNamespaceAuditor.scan_mfmenu_strings(HERE / 'src' / 'mfmenu.s'),
+        lang='zh-CN', ignore_chars=frozenset({'居'}))
+    m = bytearray(mc['dec']); o = lambda a: a - P.BASE
+    from ui_hud_gen import generate_hud_assets_inc
+    # Custom OSD1 HUD owns its private 32-entry hardware palette (48..79); leave stock Genifa CLUTs untouched
+    # so cold boot and `标准配色` remain 100% stock OM-3 without flashing red-recolored stock UI.
+    (out / 'ui_hud_assets.inc').write_text(generate_hud_assets_inc(zh_cn.FONT))
+    (out / 'si_min_tab.inc').write_text(emit_hud_table_asm(LEICA_HUD_PRESETS))
     subprocess.run([P.AS, *assembler_flags, '-I', out, '-I', HERE / 'src', '-o', out / 'p.o', HERE / 'src' / 'editor.s'], check=True)
     objects = [out / 'p.o']
     if shift_mosaic_lab:
@@ -587,20 +605,17 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
                             HERE / 'experimental' / 'shift-mosaic' / f'{name}.s'], check=True)
             objects.append(obj)
     subprocess.run([P.LD, '-T', HERE / 'src' / 'editor.ld', '-o', out / 'p.elf', *objects], check=True)
-    # Guard 1: Reject bare-numeric `call 0x...` / `jmp 0x...` in assembly sources (GAS encodes them PC-relative!).
+    # Guard 1: Static MN103E assembly safety audit via om3_sdk.memory.AssemblySafetyAuditor.
     import re
-    bad_src = []
-    for src_file in list((HERE / 'src').glob('*')) + list((HERE / 'experimental').rglob('*')):
-        if src_file.suffix not in ('.s', '.inc'):
-            continue
-        text = re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group(0).count('\n'),
-                      src_file.read_text(encoding='utf-8', errors='ignore'), flags=re.S)
-        for ln_no, ln in enumerate(text.splitlines(), 1):
-            code = ln.split('#')[0]
-            if re.search(r'\b(?:call|jmp)\s+0x[0-9a-fA-F]+\b', code):
-                bad_src.append(f'{src_file.relative_to(HERE)}:{ln_no}: {ln.strip()}')
-    if bad_src:
-        raise RuntimeError('Bare numeric call/jmp in assembly (declare a symbol in editor.ld instead!):\n  ' + '\n  '.join(bad_src[:10]))
+    from om3_sdk.memory import AssemblySafetyAuditor
+    asm_errs = [
+        f'{iss.file}:{iss.line}: {iss.snippet}'
+        for d_ in (HERE / 'src', HERE / 'experimental')
+        for iss in AssemblySafetyAuditor.scan_directory(d_)
+        if iss.severity == 'ERROR'
+    ]
+    if asm_errs:
+        raise RuntimeError('Bare numeric call/jmp in assembly (declare a symbol in editor.ld instead!):\n  ' + '\n  '.join(asm_errs[:10]))
     # Guard 2: Verify every .hook_* section's call/jmp target lands inside valid OM-3 firmware code.
     dis = subprocess.run([P.TC / 'binutils/objdump', '-d', *[a for s in hooks for a in ('-j', s)], out / 'p.elf'],
                          capture_output=True, text=True, check=True).stdout
@@ -617,17 +632,15 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     for s in list(hooks) + ['.fb_runtime', '.ext1', '.ext4', '.ext10', '.ext6', '.ext5', '.ext3', '.ext8', '.ext9', '.ext2', '.ext7', '.ext11', '.ext12', '.ext13']:
         subprocess.run([P.OBJCOPY, '-O', 'binary', '-j', s, out / 'p.elf', out / (s[1:] + '.bin')], check=True)
         blobs[s] = (out / (s[1:] + '.bin')).read_bytes()
-    raw = Path(P.STOCK).read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == P.STOCK_SHA
-    comps = parse(raw); mc = comps[0]
-    assert hashlib.sha256(mc['dec']).hexdigest() == P.MAIN_SHA
-    m = bytearray(mc['dec']); o = lambda a: a - P.BASE
     a, ctx = SHUTTER_CONTEXT
     assert m[o(a):o(a) + len(ctx) // 2].hex() == ctx
-    for s, (addr, stock) in hooks.items():
-        assert bytes(m[o(addr):o(addr) + len(stock)]) == stock and len(blobs[s]) == len(stock), (s, blobs[s].hex())
+    hook_errs = AssemblySafetyAuditor.verify_hooks_against_main(hooks, m, P.BASE)
+    assert not hook_errs, hook_errs
+    for s, (_addr, stock) in hooks.items():
+        assert len(blobs[s]) == len(stock), (s, blobs[s].hex())
     nm0 = subprocess.run([P.TC / 'binutils/nm-new', out / 'p.elf'], capture_output=True, text=True).stdout
     sy = {l.split()[2]: int(l.split()[0], 16) for l in nm0.splitlines() if len(l.split()) == 3}
+    IdNamespaceAuditor.assert_no_collisions(sy)
     arrange_shooting_readouts(m)
     for a, k in RECORD_KEYS.items():
         assert struct.unpack_from('<H', m, o(a))[0] == k
@@ -671,13 +684,14 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         back = bytes(m[o(a) - 30:o(a)])
         assert any(b'\x2c' + struct.pack('<H', k) in back for k in (7401, 7417, 7433, 7449)), hex(a)
         m[o(a) + 1:o(a) + 5] = struct.pack('<i', sy['wb_get'] - a)
-    # v0.21 VigFix: the seven reads of Shading Comp. (key 0x8c21, sid 61: the setting-ID table 0x6062555c matches the
-    # E-P7's for its first 252 entries) -> s_nr, which passes the key on to the block (+32) or the getter
+    # v0.21 VigFix: the seven reads of Shading Comp. (key 0x8c21, sid 61) -> s_nr
+    from om3_sdk.settings import LOW_LEVEL_PROP_GETTER, SettingId, StockSettingsInspector
+    stock_settings = StockSettingsInspector(m, P.BASE)
+    assert stock_settings.nvram_prop_key(SettingId.SHADING_COMP) == 0x8c21
     SC_SITES = [0x603d4f84, 0x603dc2ed, 0x603eab70, 0x603eac45, 0x60457e83, 0x6070c6ce, 0x6070c855]
-    assert struct.unpack_from('<I', m, o(0x6062555c) + 4 * 61)[0] == 0x8c21
     for a in SC_SITES:
         assert m[o(a)] == 0xdd and m[o(a) + 5:o(a) + 7] == b'\xc0\x0c', hex(a)
-        assert (a + struct.unpack_from('<i', m, o(a) + 1)[0]) & 0xffffffff == 0x60063380, hex(a)
+        assert (a + struct.unpack_from('<i', m, o(a) + 1)[0]) & 0xffffffff == LOW_LEVEL_PROP_GETTER, hex(a)
         assert struct.pack('<I', 0x8c21) in bytes(m[o(a) - 14:o(a)]), hex(a)
         m[o(a) + 1:o(a) + 5] = struct.pack('<i', sy['s_nr'] - a)
     hits = [i for i in range(len(m) - 6) if m[i:i + 6] == b'\xfc\xcc\x21\x8c\x00\x00']
@@ -717,15 +731,46 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     print('SIZE .ext13', len(b13), EXT13[1] - EXT13[0], file=sys.stderr)
     assert EXT13[0] + len(b13) <= EXT13[1] and set(m[o(EXT13[0]):o(EXT13[1])]) <= {0xff}, len(b13)
     m[o(EXT13[0]):o(EXT13[0]) + len(b13)] = b13
-    # Populate the immutable class map after loading the split-screen section.
+    # Populate the dual-style class maps after loading the split-screen section:
+    #   - fs_shape:       Classic OM 1-13 Split-Image + Microprism Collar + 4 cardinal ticks (Film & Stock)
+    #   - fs_shape_leica: Leica M Rectangular Optical Rangefinder Coincidence Patch + Brightline Corners
     start = o(sy['fs_map'])
     offsets = {0:0, 4:1, -4:2, 132:3, -132:4}
-    shape = bytes(5 if v == 65535 else 6 if v == 65534 else offsets[v-i]
-                  for i,v in enumerate(struct.unpack_from('<8192H', m, start)))
-    shape = bytes(lo | hi << 4 for lo, hi in zip(shape[::2], shape[1::2]))
+    raw_shape = bytearray(5 if v == 65535 else 6 if v == 65534 else offsets[v-i]
+                          for i,v in enumerate(struct.unpack_from('<8192H', m, start)))
+    # Add 4 precision cardinal ticks (nibble 7 -> 65533) outside the OM microprism collar (r=51.2)
+    for y_t in range(5, 11):
+        raw_shape[y_t * 64 + 31] = 7; raw_shape[y_t * 64 + 32] = 7
+        raw_shape[(127 - y_t) * 64 + 31] = 7; raw_shape[(127 - y_t) * 64 + 32] = 7
+    for p_t in (3, 4, 5, 58, 59, 60):
+        raw_shape[63 * 64 + p_t] = 7; raw_shape[64 * 64 + p_t] = 7
+    shape = bytes(lo | hi << 4 for lo, hi in zip(raw_shape[::2], raw_shape[1::2]))
     start = o(sy['fs_shape'])
     assert m[start:start+len(shape)] == bytes(len(shape))
     m[start:start+len(shape)] = shape
+
+    leica_raw = bytearray(8192)
+    # Rectangular rangefinder coincidence patch (p=15..48 -> x=30..97, y=43..84)
+    for y_r in range(43, 85):
+        nib = 1 if y_r < 64 else 2
+        for p_r in range(15, 49):
+            leica_raw[y_r * 64 + p_r] = 6 if (y_r == 64 and (p_r & 1) == 0) else nib
+    # L-shaped optical brightline corner brackets around p=12..51 (x=24..103), y=38..89
+    for p_r in list(range(12, 19)) + list(range(45, 52)):
+        leica_raw[37 * 64 + p_r] = 6; leica_raw[38 * 64 + p_r] = 5
+        leica_raw[89 * 64 + p_r] = 5; leica_raw[90 * 64 + p_r] = 6
+    for y_r in list(range(38, 50)) + list(range(78, 90)):
+        leica_raw[y_r * 64 + 11] = 6; leica_raw[y_r * 64 + 12] = 5
+        leica_raw[y_r * 64 + 51] = 5; leica_raw[y_r * 64 + 52] = 6
+    # 4 Leica Red / Focus-Confirm Emerald coincidence alignment ticks (nibble 7 -> 65533)
+    for y_r in (*range(33, 39), *range(89, 95)):
+        leica_raw[y_r * 64 + 31] = 7; leica_raw[y_r * 64 + 32] = 7
+    for p_r in (9, 10, 53, 54):
+        leica_raw[63 * 64 + p_r] = 7; leica_raw[64 * 64 + p_r] = 7
+    shape_leica = bytes(lo | hi << 4 for lo, hi in zip(leica_raw[::2], leica_raw[1::2]))
+    start_l = o(sy['fs_shape_leica'])
+    assert m[start_l:start_l+len(shape_leica)] == bytes(len(shape_leica))
+    m[start_l:start_l+len(shape_leica)] = shape_leica
     # v0.23 new Picture Mode choice rows (Noise Filter, Shading Comp.): the item table (17 x 40 B at 0x6154c2a8) -> it_tab
     # (the stock 17, then our 4), at both lookups (mov table,a0 ... cmp 17,d1); the rows join the column's 9 row switches
     IT = 0x6154c2a8
@@ -848,14 +893,14 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     # 11389 -> our "HSL"
     assert struct.unpack_from('<HH', m, o(0x6154be9c)) == (3, 11389)
     struct.pack_into('<H', m, o(0x6154be9c) + 2, sy['IC_HSL'])
+    from om3_sdk.icons import PictureDesc
     at = sy['ic_pay']
     for k, (w, h, st) in enumerate(pics):
         assert at + len(st) <= sy['ic_pend']
         m[o(at):o(at) + len(st)] = st
         d = sy['ic_d%d' % k]
-        assert struct.unpack_from('<6H', m, o(d)) == (14, 0, 0, 8, 0, 0)
-        struct.pack_into('<6H', m, o(d), 14, w, h, 8, 0, 0)
-        struct.pack_into('<II', m, o(d) + 12, len(st), at + 0x40000000)   # 0x6.. -> uncached 0xa..
+        assert struct.unpack_from('<6H3I', m, o(d)) == (14, 0, 0, 8, 0, 0, 0, 0, 0)
+        m[o(d):o(d) + 24] = PictureDesc(w, h, len(st), at).to_bytes()
         at = (at + len(st) + 7) & ~7
     for a, (stock, name) in READOUT.items():
         assert m[o(a):o(a) + 2] == b'\xfc\xdc' and struct.unpack_from('<I', m, o(a) + 2)[0] == stock, hex(a)
@@ -867,8 +912,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         m[o(a) + 7] = 22
     # v0.27 arrow keys (editor.s "v0.27 arrow keys"; research/NOTES.md): all four in the stills Button Function menu
     u32 = lambda a, n=1: struct.unpack_from(f'<{n}I', m, o(a))
-    VAL = 0x6061912c
-    vrec = {struct.unpack_from('<H', m, o(VAL) + 20 * i)[0]: VAL + 20 * i for i in range(1712)}
+    vrec = {r.sid: r.record_addr for r in stock_settings.all_records}
     alist, alen = sy['ar_list'], (sy['ar_lend'] - sy['ar_list'])
     codes = list(struct.unpack_from(f'<{alen // 2}H', m, o(alist)))
     assert len(codes) == len(set(codes)) == 49 and codes[-2:] == [sy['FB_CODE'], 3200]
@@ -1138,154 +1182,66 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         put('si_ord%d' % pg, 'si_ord%d' % (pg + 1) if pg < 2 else 'si_end',
             struct.pack('<4H', *order) + struct.pack('<%dH' % SIK, *(SIB + 32 * pg + k for k in SI_ROWS)))
         struct.pack_into('<2I', m, o(mrec) + 4, sy['si_ord%d' % pg], 4 + SIK)
-    # MF Assist + Computational Modes (Cyber Card & Film Filter) custom menus (mfmenu.s, Test 32):
-    #   1) AF -> 7. MF -> MF Assist (mode 0x11a, 0x6158f15c): 3 stock + 2 ours (分像对焦, 合焦微调).
-    #   2) Cam2 -> 1. Computational Modes (0x61587bd0 / 0x61529544 / 0x6150fcb0): 6 stock + 4 ours
-    #      (图卡, 图卡位置, 图卡预览, 滤镜选择).
+    # Native-aligned custom menus (mfmenu.s / om3_sdk.menu):
+    #   1) AF -> 7. MF -> 手动辅助对焦 (0x11a):     分像对焦, 合焦微调
+    #   2) Cam1 -> 2. 影像风格/WB (0xcc):           胶卷滤镜, 滤镜选择
+    #   3) Cam1 -> 7. 驱动模式 (0xd1):              手动过片
+    #   4) Cam2 -> 1. 计算拍摄模式 (0xd3):          位移扩幅
+    #   5) Cam2 -> 2. 其它拍摄功能 (0xd4):          图卡, 图卡位置, 图卡预览
+    #   6) Gear -> 4. 信息 / EVF类型 (0xe9):        显示风格, 取景显示
     MFB, MFN = sy['MFB'], sy['MF_N']
-    MF_OBJ, MF_ONOFF = 0x6158aeb4, 0x6158b0c8
-    assert u32(0x6158f15c, 3) == (0x20, 0x6158ddf4, 3), hex(0x6158f15c)
-    assert u32(0x61529d24, 3) == (0x11a, 0x6152982a, 3) and struct.unpack_from('<3H', m, o(0x6152982a)) == (283, 566, 1892)
-    ofs_vals = b''.join(struct.pack('<3I', k, ((sy['ST_MF_V0'] + k) << 16) | 4, MF_OBJ) for k in range(11))
-    put('mf_ofs_vals', 'mf_ofs_vals_end', ofs_vals)
-    mf_stock = bytes(m[o(0x6158ddf4):o(0x6158ddf4) + 36 * 3])
-    mf_new = (
-        struct.pack('<9I', MFB + 0, (sy['ST_MF_SPLIT'] << 16) | 4, MF_OBJ, MF_ONOFF,          2,  0, MF_OBJ, 0, 0) +
-        struct.pack('<9I', MFB + 1, (sy['ST_MF_OFS']   << 16) | 4, MF_OBJ, sy['mf_ofs_vals'], 11, 0, MF_OBJ, 0, 0))
-    put('mf_recs', 'mf_recs_end', mf_stock + mf_new)
-    struct.pack_into('<2I', m, o(0x6158f15c) + 4, sy['mf_recs'], 5)
-    put('mf_ord', 'mf_ord_end', struct.pack('<5H', 283, 566, 1892, MFB + 0, MFB + 1))
-    struct.pack_into('<2I', m, o(0x61529d24) + 4, sy['mf_ord'], 5)
+    from om3_sdk.menu import (
+        CustomSettingSpec, MF_OBJ, MF_ONOFF, MF_POBJ, MF_PONOFF,
+        MenuPatcher, PAGE_CAM1_DRIVE, PAGE_CAM1_PICMODE, PAGE_CAM2_COMP,
+        PAGE_CAM2_OTHER, PAGE_GEAR_INFO, STOCK_OFF_REF, STOCK_ON_REF,
+        TAB_ROW_OBJ, pack_label_recs, str_ref,
+    )
+    put('mf_ofs_vals',   'mf_ofs_vals_end',   pack_label_recs([(k, str_ref(sy['ST_MF_V0'] + k)) for k in range(11)], MF_OBJ))
+    put('mf_pofs_vals',  'mf_pofs_vals_end',  pack_label_recs([(k, str_ref(sy['ST_MF_V0'] + k)) for k in range(11)], MF_POBJ))
+    card_pairs  = [(0, STOCK_OFF_REF), *((k + 1, str_ref(sy['ST_MF_C1'] + k)) for k in range(5))]
+    pos_pairs   = [(k, str_ref(sy['ST_MF_P0'] + k)) for k in range(3)]
+    shift_pairs = [(0, STOCK_OFF_REF), (1, str_ref(sy['ST_MF_SX3'])), (2, str_ref(sy['ST_MF_SX4']))]
+    theme_pairs = [(0, str_ref(sy['ST_MF_TH0'])),  (1, str_ref(sy['ST_MF_TH1'])),  (2, str_ref(sy['ST_MF_TH2']))]
+    hud_pairs   = [(0, str_ref(sy['ST_MF_HUD0'])), (1, str_ref(sy['ST_MF_HUD1'])), (2, str_ref(sy['ST_MF_HUD2'])), (3, str_ref(sy['ST_MF_HUD3']))]
+    fl_pairs    = [(0, str_ref(sy['ST_MF_FLALL'])), *((k + 1, str_ref(sy['ST_MF_FL0'] + k)) for k in range(20))]
 
-    # Cam2 -> 1. Computational Modes (6 stock + 6 ours = 12 rows):
-    CP_OBJ = 0x615806c4
-    assert u32(0x61529544, 2) == (6 << 16, 0x615293dc), hex(0x61529544)
-    assert u32(0x61587bd0, 7) == (6, 0x615873a0, 0x61586a10, 6, 0x615864c0, 6, 0x615864c0)
-    assert u32(0x6150fcb0, 2) == (0x6150d60c, 6)
-    cp_ord_stock = bytes(m[o(0x615293dc):o(0x615293dc) + 12])
-    put('cp_ord', 'cp_ord_end', cp_ord_stock + struct.pack('<6H', MFB + 2, MFB + 3, MFB + 4, MFB + 5, MFB + 6, MFB + 7))
-    struct.pack_into('<2I', m, o(0x61529544), 12 << 16, sy['cp_ord'])
-    cp_lbl_stock = bytes(m[o(0x615873a0):o(0x615873a0) + 12 * 6])
-    cp_lbl_new = (
-        struct.pack('<3I', MFB + 2, (sy['ST_MF_CARD']  << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 3, (sy['ST_MF_POS']   << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 4, (sy['ST_MF_PREV']  << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 5, (sy['ST_MF_FL']    << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 6, (sy['ST_MF_SHIFT'] << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', MFB + 7, (sy['ST_MF_WIND']  << 16) | 4, CP_OBJ))
-    put('cp_labels', 'cp_labels_end', cp_lbl_stock + cp_lbl_new)
-    cp_hlp_stock = bytes(m[o(0x61586a10):o(0x61586a10) + 12 * 6])
-    put('cp_helps', 'cp_helps_end', cp_hlp_stock + cp_lbl_new)
-    cp_card_vals = (
-        struct.pack('<3I', 0, 0x05b40004, CP_OBJ) +
-        b''.join(struct.pack('<3I', k + 1, ((sy['ST_MF_C1'] + k) << 16) | 4, CP_OBJ) for k in range(5)))
-    put('cp_card_vals', 'cp_card_vals_end', cp_card_vals)
-    cp_pos_vals = b''.join(struct.pack('<3I', k, ((sy['ST_MF_P0'] + k) << 16) | 4, CP_OBJ) for k in range(3))
-    put('cp_pos_vals', 'cp_pos_vals_end', cp_pos_vals)
-    cp_prev_vals = (
-        struct.pack('<3I', 0, 0x05b40004, CP_OBJ) +
-        struct.pack('<3I', 1, 0x00c60004, CP_OBJ))
-    put('cp_prev_vals', 'cp_prev_vals_end', cp_prev_vals)
-    put('cp_fl_vals', 'cp_fl_vals_end', struct.pack('<3I', 0, (sy['ST_MF_FLCNT'] << 16) | 4, CP_OBJ))
-    cp_shift_vals = (
-        struct.pack('<3I', 0, 0x05b40004, CP_OBJ) +
-        struct.pack('<3I', 1, (sy['ST_MF_SX3'] << 16) | 4, CP_OBJ) +
-        struct.pack('<3I', 2, (sy['ST_MF_SX4'] << 16) | 4, CP_OBJ))
-    put('cp_shift_vals', 'cp_shift_vals_end', cp_shift_vals)
-    cp_val_stock = bytes(m[o(0x615864c0):o(0x615864c0) + 8 * 6])
-    cp_val_new = (
-        struct.pack('<2HI', MFB + 2, 6, sy['cp_card_vals']) +
-        struct.pack('<2HI', MFB + 3, 3, sy['cp_pos_vals']) +
-        struct.pack('<2HI', MFB + 4, 2, sy['cp_prev_vals']) +
-        struct.pack('<2HI', MFB + 5, 1, sy['cp_fl_vals']) +
-        struct.pack('<2HI', MFB + 6, 3, sy['cp_shift_vals']) +
-        struct.pack('<2HI', MFB + 7, 2, sy['cp_prev_vals']))
-    put('cp_vals', 'cp_vals_end', cp_val_stock + cp_val_new)
-    struct.pack_into('<7I', m, o(0x61587bd0), 12, sy['cp_labels'], sy['cp_helps'], 12, sy['cp_vals'], 12, sy['cp_vals'])
-    cp_act_stock = bytes(m[o(0x6150d60c):o(0x6150d60c) + 24 * 6])
-    cp_act_new = (
-        struct.pack('<6I', 1, MFB + 2, 0, 8, 0x382, 0) +
-        struct.pack('<6I', 1, MFB + 3, 0, 8, 0x383, 0) +
-        struct.pack('<6I', 1, MFB + 4, 0, 8, 0x384, 0) +
-        struct.pack('<6I', 1, MFB + 5, 0, 8, 0x385, 0) +
-        struct.pack('<6I', 1, MFB + 6, 0, 8, 0x386, 0) +
-        struct.pack('<6I', 1, MFB + 7, 0, 8, 0x387, 0))
-    put('cp_acts', 'cp_acts_end', cp_act_stock + cp_act_new)
-    struct.pack_into('<2I', m, o(0x6150fcb0), sy['cp_acts'], 12)
+    put('cp_card_vals',   'cp_card_vals_end',   pack_label_recs(card_pairs, TAB_ROW_OBJ))
+    put('cp_pos_vals',    'cp_pos_vals_end',    pack_label_recs(pos_pairs, TAB_ROW_OBJ))
+    put('cp_prev_vals',   'cp_prev_vals_end',   pack_label_recs([(0, STOCK_OFF_REF), (1, STOCK_ON_REF)], TAB_ROW_OBJ))
+    put('cp_fl_vals',     'cp_fl_vals_end',     pack_label_recs([(0, str_ref(sy['ST_MF_FLCNT']))], TAB_ROW_OBJ))
+    put('cp_shift_vals',  'cp_shift_vals_end',  pack_label_recs(shift_pairs, TAB_ROW_OBJ))
+    put('cp_theme_vals',  'cp_theme_vals_end',  pack_label_recs(theme_pairs, TAB_ROW_OBJ))
+    put('cp_hud_vals',    'cp_hud_vals_end',    pack_label_recs(hud_pairs, TAB_ROW_OBJ))
 
-    # Picker screens (target 0x42, keys 0x63..0x6a) + G8 links (0x615cc938) + MF OK action table (0x6150f6a4):
-    MF_POBJ, MF_PLAY, MF_PONOFF = 0x61574870, 0x61576be4, 0x61574d9c
-    ptitles = (
-        struct.pack('<2I', (sy['ST_MF_SPLIT'] << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_OFS']   << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_CARD']  << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_POS']   << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_PREV']  << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_FL']    << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_SHIFT'] << 16) | 4, MF_POBJ) +
-        struct.pack('<2I', (sy['ST_MF_WIND']  << 16) | 4, MF_POBJ))
-    put('mf_ptitles', 'mf_ptitles_end', ptitles)
-    pofs_vals = b''.join(struct.pack('<3I', k, ((sy['ST_MF_V0'] + k) << 16) | 4, MF_POBJ) for k in range(11))
-    put('mf_pofs_vals', 'mf_pofs_vals_end', pofs_vals)
-    pcard_vals = (
-        struct.pack('<3I', 0, 0x05b40004, MF_POBJ) +
-        b''.join(struct.pack('<3I', k + 1, ((sy['ST_MF_C1'] + k) << 16) | 4, MF_POBJ) for k in range(5)))
-    put('mf_pcard_vals', 'mf_pcard_vals_end', pcard_vals)
-    ppos_vals = b''.join(struct.pack('<3I', k, ((sy['ST_MF_P0'] + k) << 16) | 4, MF_POBJ) for k in range(3))
-    put('mf_ppos_vals', 'mf_ppos_vals_end', ppos_vals)
-    pfl_vals = (
-        struct.pack('<3I', 0, (sy['ST_MF_FLALL'] << 16) | 4, MF_POBJ) +
-        b''.join(struct.pack('<3I', k + 1, ((sy['ST_MF_FL0'] + k) << 16) | 4, MF_POBJ) for k in range(20)))
-    put('mf_pfl_vals', 'mf_pfl_vals_end', pfl_vals)
-    pshift_vals = (
-        struct.pack('<3I', 0, 0x05b40004, MF_POBJ) +
-        struct.pack('<3I', 1, (sy['ST_MF_SX3'] << 16) | 4, MF_POBJ) +
-        struct.pack('<3I', 2, (sy['ST_MF_SX4'] << 16) | 4, MF_POBJ))
-    put('mf_pshift_vals', 'mf_pshift_vals_end', pshift_vals)
-    phelps = (
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_SPLIT'] << 16) | 4, MF_POBJ) for k in range(2)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_OFS']   << 16) | 4, MF_POBJ) for k in range(11)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_CARD']  << 16) | 4, MF_POBJ) for k in range(6)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_POS']   << 16) | 4, MF_POBJ) for k in range(3)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_PREV']  << 16) | 4, MF_POBJ) for k in range(2)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_FL']    << 16) | 4, MF_POBJ) for k in range(21)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_SHIFT'] << 16) | 4, MF_POBJ) for k in range(3)) +
-        b''.join(struct.pack('<3I', k, (sy['ST_MF_WIND']  << 16) | 4, MF_POBJ) for k in range(2)))
-    put('mf_phelps', 'mf_phelps_end', phelps)
-    assert struct.unpack_from('<I', m, o(0x611f7f37))[0] == 0x6037bedc and m[o(0x611f7f47):o(0x611f7f4a)] == b'\xaa\x60\xd4'
-    pk_stock = bytes(m[o(0x6037bedc):o(0x6037bedc) + 36 * 96])
-    pk_new = (
-        struct.pack('<9I', 0x63, sy['mf_ptitles'] + 0,  2,  MF_PONOFF,            sy['mf_phelps'] + 0,   MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x64, sy['mf_ptitles'] + 8,  11, sy['mf_pofs_vals'],   sy['mf_phelps'] + 24,  MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x65, sy['mf_ptitles'] + 16, 6,  sy['mf_pcard_vals'],  sy['mf_phelps'] + 156, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x66, sy['mf_ptitles'] + 24, 3,  sy['mf_ppos_vals'],   sy['mf_phelps'] + 228, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x67, sy['mf_ptitles'] + 32, 2,  MF_PONOFF,            sy['mf_phelps'] + 264, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x68, sy['mf_ptitles'] + 40, 21, sy['mf_pfl_vals'],    sy['mf_phelps'] + 288, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x69, sy['mf_ptitles'] + 48, 3,  sy['mf_pshift_vals'], sy['mf_phelps'] + 540, MF_PLAY, 0, 0, 0) +
-        struct.pack('<9I', 0x6a, sy['mf_ptitles'] + 56, 2,  MF_PONOFF,            sy['mf_phelps'] + 576, MF_PLAY, 0, 0, 0))
-    put('mf_pickers', 'mf_pickers_end', pk_stock + pk_new)
-    struct.pack_into('<I', m, o(0x611f7f37), sy['mf_pickers'])
-    m[o(0x611f7f48)] = 96 + MFN
-    assert u32(0x615cc934, 3) == (8, 0x615c540c, 416)
-    g8_stock = bytes(m[o(0x615c540c):o(0x615c540c) + 24 * 416])
-    g8_new = (
-        struct.pack('<6I', 0x380, 0x3b, MFB + 0, 0x42, 0x63, 0) +
-        struct.pack('<6I', 0x381, 0x3b, MFB + 1, 0x42, 0x64, 0) +
-        struct.pack('<6I', 0x382, 0x3b, MFB + 2, 0x42, 0x65, 0) +
-        struct.pack('<6I', 0x383, 0x3b, MFB + 3, 0x42, 0x66, 0) +
-        struct.pack('<6I', 0x384, 0x3b, MFB + 4, 0x42, 0x67, 0) +
-        struct.pack('<6I', 0x385, 0x3b, MFB + 5, 0x42, 0x68, 0) +
-        struct.pack('<6I', 0x386, 0x3b, MFB + 6, 0x42, 0x69, 0) +
-        struct.pack('<6I', 0x387, 0x3b, MFB + 7, 0x42, 0x6a, 0))
-    put('mf_g8', 'mf_g8_end', g8_stock + g8_new)
-    struct.pack_into('<2I', m, o(0x615cc938), sy['mf_g8'], 416 + MFN)
-    assert u32(0x6150f6a4, 2) == (0x6150c5bc, 3)
-    act_stock = bytes(m[o(0x6150c5bc):o(0x6150c5bc) + 24 * 3])
-    act_new = (
-        struct.pack('<6I', 1, MFB + 0, 0, 8, 0x380, 0) +
-        struct.pack('<6I', 1, MFB + 1, 0, 8, 0x381, 0))
-    put('mf_acts', 'mf_acts_end', act_stock + act_new)
-    struct.pack_into('<2I', m, o(0x6150f6a4), sy['mf_acts'], 5)
+    put('mf_pcard_vals',  'mf_pcard_vals_end',  pack_label_recs(card_pairs, MF_POBJ))
+    put('mf_ppos_vals',   'mf_ppos_vals_end',   pack_label_recs(pos_pairs, MF_POBJ))
+    put('mf_pfl_vals',    'mf_pfl_vals_end',    pack_label_recs(fl_pairs, MF_POBJ))
+    put('mf_pshift_vals', 'mf_pshift_vals_end', pack_label_recs(shift_pairs, MF_POBJ))
+    put('mf_ptheme_vals', 'mf_ptheme_vals_end', pack_label_recs(theme_pairs, MF_POBJ))
+    put('mf_phud_vals',   'mf_phud_vals_end',   pack_label_recs(hud_pairs, MF_POBJ))
+
+    mf_specs = [
+        CustomSettingSpec(MFB + 0, str_ref(sy['ST_MF_SPLIT']), 0x63, 0x380, 2,  MF_PONOFF),
+        CustomSettingSpec(MFB + 1, str_ref(sy['ST_MF_OFS']),   0x64, 0x381, 11, sy['mf_pofs_vals']),
+        CustomSettingSpec(MFB + 2, str_ref(sy['ST_MF_CARD']),  0x65, 0x382, 6,  sy['mf_pcard_vals'],  'cp_card_vals'),
+        CustomSettingSpec(MFB + 3, str_ref(sy['ST_MF_POS']),   0x66, 0x383, 3,  sy['mf_ppos_vals'],   'cp_pos_vals'),
+        CustomSettingSpec(MFB + 4, str_ref(sy['ST_MF_PREV']),  0x67, 0x384, 2,  MF_PONOFF,            'cp_prev_vals'),
+        CustomSettingSpec(MFB + 5, str_ref(sy['ST_MF_FL']),    0x68, 0x385, 21, sy['mf_pfl_vals'],    'cp_fl_vals', cp_val_count=1),
+        CustomSettingSpec(MFB + 6, str_ref(sy['ST_MF_SHIFT']), 0x69, 0x386, 3,  sy['mf_pshift_vals'], 'cp_shift_vals'),
+        CustomSettingSpec(MFB + 7, str_ref(sy['ST_MF_WIND']),  0x6a, 0x387, 2,  MF_PONOFF,            'cp_prev_vals'),
+        CustomSettingSpec(MFB + 8,  str_ref(sy['ST_MF_THEME']),  0x6b, 0x388, 3,  sy['mf_ptheme_vals'], 'cp_theme_vals'),
+        CustomSettingSpec(MFB + 9,  str_ref(sy['ST_MF_HUD']),    0x6c, 0x389, 4,  sy['mf_phud_vals'],   'cp_hud_vals'),
+        CustomSettingSpec(MFB + 10, str_ref(sy['ST_MF_FILMEN']), 0x6d, 0x38a, 2,  MF_PONOFF,            'cp_prev_vals'),
+    ]
+    assert len(mf_specs) == MFN
+    mp = MenuPatcher(m, o, sy, put)
+    mp.patch_mf_assist(mf_specs[0], mf_specs[1], 'mf_ofs_vals')
+    mp.patch_tab_page(PAGE_CAM1_PICMODE, [mf_specs[10], mf_specs[5]])
+    mp.patch_tab_page(PAGE_CAM1_DRIVE,   [mf_specs[7]])
+    mp.patch_tab_page(PAGE_CAM2_COMP,    [mf_specs[6]])
+    mp.patch_tab_page(PAGE_CAM2_OTHER,   [mf_specs[2], mf_specs[3], mf_specs[4]])
+    mp.patch_tab_page(PAGE_GEAR_INFO,    [mf_specs[8], mf_specs[9]])
+    mp.patch_pickers_and_g8(mf_specs)
     a = 0x6139e26c + 16 * 1                                         # picker title icon 1
     assert u32(a, 4) == (0xffff, 7, 7, 1), hex(a)
     struct.pack_into('<I', m, o(a) + 12, DEL_IC)
@@ -1297,7 +1253,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         assert at + len(st_) <= sy['ar_pend']
         m[o(at):o(at) + len(st_)] = st_
         d = sy['ar_d%d' % k]
-        struct.pack_into('<6H3I', m, o(d), 14, w, h, 8, 0, 0, len(st_), at + 0x40000000, 0)
+        m[o(d):o(d) + 24] = PictureDesc(w, h, len(st_), at).to_bytes()
         at = (at + len(st_) + 7) & ~7
     # v0.27 debug log: this build's LABELS.BIN / TONES.BIN header checksums, for the "card files match" check (lg_ft)
     subprocess.run([sys.executable, ROOT / 'card' / 'mkguides.py', out / 'pictures.bin', '--tones', out / 'TONES.BIN'], check=True)   # v0.26: TONES.BIN
@@ -1364,8 +1320,27 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     assert all(again[i]['dec'] == comps[i]['dec'] for i in range(1, len(comps)) if i != 2)
     (out / 'comp2.sha').write_text(hashlib.sha256(c2['dec']).hexdigest() + ' ' + hashlib.sha256(d2).hexdigest() + '\n')
     (out / 'main.bin').write_bytes(bytes(m)); (out / 'E1479999.BIN').write_bytes(pkg)
-    for name in ('LOOKS.BIN', 'CURVES.BIN'):
-        (out / name).write_bytes((ROOT / 'card' / 'standard' / name).read_bytes())
+    std_dir = ROOT / 'card' / 'standard'
+    std_files = [
+        p for p in sorted(std_dir.iterdir())
+        if p.is_file() and (
+            p.name in ('LOOKS.BIN', 'CURVES.BIN', 'PHYS.BIN')
+            or p.suffix.upper() in ('.PHF', '.Y33')
+        )
+    ]
+    for src in std_files:
+        (out / src.name).write_bytes(src.read_bytes())
+    from om3_sdk.containers_ipc import CardContainerInspector
+    from om3_sdk.memory import SectionBudgetAnalyzer
+    for cname in ('GUIDES.BIN', 'LABELS.BIN', 'TONES.BIN', 'BUNDLES.BIN', 'LOOKS.BIN', 'CURVES.BIN', 'PHYS.BIN'):
+        if cname == 'PHYS.BIN' and not (out / cname).is_file():
+            continue
+        crep = CardContainerInspector.inspect_file(out / cname)
+        assert crep.crc_valid is True, (cname, crep)
+        if cname == 'GUIDES.BIN':
+            assert crep.details.get('within_16448_malloc_pool') is True, crep
+    budget_rep = SectionBudgetAnalyzer.from_build_dir(out)
+    assert all(u.status != 'OVERFLOW' for u in budget_rep.usages), budget_rep.format_table()
     nm = subprocess.run([P.TC / 'binutils/nm-new', out / 'p.elf'], capture_output=True, text=True).stdout
     syms = {l.split()[2]: int(l.split()[0], 16) for l in nm.splitlines() if len(l.split()) == 3}
     rep = dict(source_sha256=source_digest(ROOT), package_sha256=hashlib.sha256(pkg).hexdigest(), main_sha256=hashlib.sha256(bytes(m)).hexdigest(),

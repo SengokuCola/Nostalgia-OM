@@ -1,15 +1,16 @@
 {
   "name": "caduceus-looks",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Caduceus for OM-3 Control Panel: make and share OM3MOD/LOOKS.BIN film looks (static site)",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "gen-library": "node scripts/gen-library.mjs",
+    "gen-standard-card": "node -e \"import('vite').then(async ({createServer})=>{const s=await createServer({server:{middlewareMode:true},appType:'custom',logLevel:'error'});try{await s.ssrLoadModule('/scripts/gen-standard-card.ts')}finally{await s.close()}})\"",
     "build": "tsc --noEmit && vite build",
-    "package:win": "tauri build --bundles nsis -- --locked",
+    "package:win": "tauri build --no-bundle -- --locked",
     "preview": "vite preview",
     "test": "vitest run",
     "package:edge": "node design/build.mjs && node desktop/package.mjs",
@@ -23,6 +24,7 @@
     "vitest": "^3.2.4"
   },
   "dependencies": {
-    "@colorhythm/libraw-wasm": "1.1.1"
+    "@colorhythm/libraw-wasm": "1.1.1",
+    "@tauri-apps/api": "2.12.5"
   }
 }

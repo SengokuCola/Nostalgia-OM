@@ -146,6 +146,7 @@ function syncWorkbench() {
 
 get("new-roll").onclick = workbench.newRoll;
 get("browse-films").onclick = workbench.films;
+get("reset-library").onclick = workbench.resetLibrary;
 get("delete-roll").onclick = workbench.deleteRoll;
 get("choose").onclick = () => {
   get("film-dialog").showModal();
@@ -171,7 +172,8 @@ get("firmware-help").onclick = workbench.install;
 get("file").onchange = workbench.onFile;
 get("photo").onchange = workbench.onPhoto;
 get("grade").onchange = workbench.onGrade;
-get("import-grade").onclick = () => get("grade").click();
+const importGradeBtn = get("import-grade");
+if (importGradeBtn) importGradeBtn.onclick = () => get("grade").click();
 const menu = get("tools-menu");
 menu.querySelectorAll("[data-command]").forEach(button => {
   button.onclick = () => workbench[button.dataset.command]();

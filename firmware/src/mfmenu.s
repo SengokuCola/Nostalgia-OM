@@ -1,17 +1,26 @@
-/* ---- MF Assist + Computational Modes (Cyber Card & Film Filter) custom menu (Test 32) ----
- * Virtual setting IDs MFB+0..MFB+5:
- *   AF -> 7. MF -> MF Assist (mode 0x11a):
+/* ---- Native-aligned custom menu tables (MFB+0..MFB+9) ----
+ * Virtual setting IDs MFB+0..MFB+9 placed in their native OM-3 stock menu homes:
+ *   AF -> 7. MF -> 手动辅助对焦 (mode 0x11a):
  *     MFB+0 (0x7d80): 分像对焦 (0=关, 1=开)
  *     MFB+1 (0x7d81): 合焦微调 (0..10 -> -5..+5)
- *   Cam2 -> 1. Computational Modes (0x61587bd0 / 0x61529544 / 0x6150fcb0):
+ *   Cam1 -> 2. 影像风格/WB (page 0xcc):
+ *     MFB+10(0x7d8a): 胶卷滤镜 (0=关, 1=开; 双向联动胶卷盒开关与原厂照片模式)
+ *     MFB+5 (0x7d85): 滤镜选择 (0=全部开, 1..20=toggle FILM 1..20 in MF_CFG_FLMASK)
+ *   Cam1 -> 7. 驱动模式 (page 0xd1):
+ *     MFB+7 (0x7d87): 手动过片 (0=关, 1=开)
+ *   Cam2 -> 1. 计算拍摄模式 (page 0xd3):
+ *     MFB+6 (0x7d86): 位移扩幅 (0=关, 1=3张XPan, 2=4张APS-C)
+ *   Cam2 -> 2. 其它拍摄功能 (page 0xd4):
  *     MFB+2 (0x7d82): 图卡     (0=关, 1..5=卡1..卡5)
  *     MFB+3 (0x7d83): 图卡位置 (0=左下, 1=居中, 2=右下)
  *     MFB+4 (0x7d84): 图卡预览 (0=关, 1=开)
- *     MFB+5 (0x7d85): 滤镜选择 (0=全部开, 1..20=toggle FILM 1..20 in MF_CFG_FLMASK) */
+ *   Gear -> 4. 信息 (page 0xe9, alongside EVF类型 / 信息设定):
+ *     MFB+8 (0x7d88): 显示风格 (0=标准配色, 1=经典黑红, 2=拟物胶片)
+ *     MFB+9 (0x7d89): 取景显示 (0=标准, 1=曝光+张数, 2=仅曝光, 3=光学亮线) */
 
 .section .ext13,"ax"
 
-/* mf_sync: copy mf_ram[12..35] -> uncached MF_CFG_* mirrors (leaf, uses d0). */
+/* mf_sync: copy mf_ram[12..48] -> uncached MF_CFG_* mirrors + sync UI CLUT theme (leaf, uses d0,d1,a0,a1). */
 mf_sync:
  mov (mf_ram + 12),d0
  mov d0,(MF_CFG_SPLIT)
@@ -35,10 +44,48 @@ mf_sync:
  mov d0,(WL_NEED)
  mov d0,(WL_TICKS)
 1:
+ mov (mf_ram + 44),d0
+ mov d0,(MF_CFG_THEME)
+ mov (mf_ram + 48),d0
+ mov d0,(MF_CFG_HUD)
+ mov (mf_ram + 72),d0
+ mov d0,(MF_CFG_FILMEN)
+ mov (FB_LAST),d0
+ cmp 0,d0
+ bne 11f
+ mov (mf_ram + 84),d0
+ cmp 1,d0
+ bcs 11f
+ cmp 21,d0
+ bcc 11f
+ mov d0,(FB_LAST)
+11:
+ mov (MF_CFG_THEME),d0
+ mov (UI_PAL_CUR),d1
+ cmp d1,d0
+ beq 9f
+ cmp 3,d0
+ bcs 2f
+ mov 1,d0
+2:
+ mov d0,(UI_PAL_CUR)
+ /* Custom OSD1 HUD owns its own private 32-entry hardware palette; never recolor stock Genifa CLUT
+  * (eliminates boot-time "green-turned-red stock UI" before custom HUD activates). */
+ clr d0
+ mov d0,(FB_CACHE)
+ mov d0,(FB_CACHE + 4)
+ mov d0,(FB_CACHE + 12)
+ mov d0,(FB_CACHE + 16)
+ mov d0,(HUD_PAINTED_KEY)
+ mov d0,(HUD_BASE_ID)
+ mov d0,(UI_MATRIX_OPEN)
+ mov 1,d0
+ mov d0,(fs_map_dirty + 0x40000000)
+9:
  ret [],0
 
 /* mf_ld: `call mf_ld,[d2,d3,a2,a3],20`: load 'OM3M' record from M into mf_ram once
- * per power-on (missing/bad record -> defaults: split=1, ofs=5, card=0, pos=2, prev=1, flmask=0xfffff). */
+ * per power-on (supports seamless v11->v12 migration; missing/bad record -> defaults). */
 mf_ld:
  movbu (mf_ok),d0
  cmp 0,d0
@@ -50,10 +97,10 @@ mf_ld:
  cmp MF_MAGIC,d0
  bne 8f
  movhu (4,a3),d0
+ movhu (6,a3),d1
  cmp MF_VER,d0
- bne 8f
- movhu (6,a3),d0
- cmp MF_LEN,d0
+ bne 80f
+ cmp MF_LEN,d1
  bne 8f
  mov -1,d0
  mov a3,a0
@@ -68,6 +115,38 @@ mf_ld:
  mov a3,a1
  mov MF_LEN,d1
  call ub_cpy,[],0
+ bra 81f
+80:
+ /* Seamless v11 (72 B) -> v12 (88 B) migration: preserve all 10 existing settings! */
+ cmp 11,d0
+ bne 8f
+ cmp 72,d1
+ bne 8f
+ mov -1,d0
+ mov a3,a0
+ add 12,a0
+ mov 60,d1
+ call sd_crc,[d2,d3],12
+ not d0
+ mov (8,a3),d1
+ cmp d1,d0
+ bne 8f
+ mov mf_ram,a0
+ mov MF_LEN,d1
+ call ub_zero,[],0
+ mov mf_ram,a0
+ mov a3,a1
+ mov 72,d1
+ call ub_cpy,[],0
+ mov 1,d0
+ mov d0,(mf_ram + 72)             /* filmen = 1 */
+ mov 898,d0
+ mov d0,(mf_ram + 76)             /* prev_fam = 898 (Standard) */
+ mov 2,d0
+ mov d0,(mf_ram + 80)             /* prev_pm = 2 (Natural) */
+ mov 1,d0
+ mov d0,(mf_ram + 84)             /* last_slot = 1 */
+81:
  mov (mf_ram + 12),d0
  cmp 2,d0
  bcs 1f
@@ -113,9 +192,50 @@ mf_ld:
 70:
  mov (mf_ram + 40),d0
  cmp 2,d0
- bcs 7f
+ bcs 71f
  clr d0
  mov d0,(mf_ram + 40)
+71:
+ mov (mf_ram + 44),d0
+ cmp 3,d0
+ bcs 72f
+ mov 1,d0
+ mov d0,(mf_ram + 44)
+72:
+ mov (mf_ram + 48),d0
+ cmp 4,d0
+ bcs 73f
+ clr d0
+ mov d0,(mf_ram + 48)
+73:
+ mov (mf_ram + 72),d0
+ cmp 2,d0
+ bcs 74f
+ mov 1,d0
+ mov d0,(mf_ram + 72)
+74:
+ mov (mf_ram + 76),d0
+ cmp 898,d0
+ beq 75f
+ cmp 899,d0
+ beq 75f
+ cmp 900,d0
+ beq 75f
+ cmp 988,d0
+ beq 75f
+ mov 898,d0
+ mov d0,(mf_ram + 76)
+ mov 2,d0
+ mov d0,(mf_ram + 80)
+75:
+ mov (mf_ram + 84),d0
+ cmp 1,d0
+ bcs 76f
+ cmp 21,d0
+ bcs 7f
+76:
+ mov 1,d0
+ mov d0,(mf_ram + 84)
  bra 7f
 8:
  mov mf_ram,a0
@@ -136,8 +256,54 @@ mf_ld:
  clr d0
  mov d0,(mf_ram + 36)             /* shift  = 0 (关) */
  mov d0,(mf_ram + 40)             /* wind   = 0 (关) */
+ mov d0,(mf_ram + 48)             /* hud    = 0 (标准) */
+ mov 1,d0
+ mov d0,(mf_ram + 44)             /* theme  = 1 (经典黑红) */
+ mov d0,(mf_ram + 72)             /* filmen = 1 (开) */
+ mov 898,d0
+ mov d0,(mf_ram + 76)             /* prev_fam = 898 (Standard) */
+ mov 2,d0
+ mov d0,(mf_ram + 80)             /* prev_pm  = 2 (Natural) */
+ mov 1,d0
+ mov d0,(mf_ram + 84)             /* last_slot = 1 */
 7:
  call mf_sync,[],0
+ /* Reconcile initial FB_OFF with live Picture Mode family on boot */
+ mov (MF_CFG_FILMEN),d0
+ cmp 0,d0
+ bne 77f
+ mov 32,d0
+ mov d0,(FB_OFF)
+ bra 78f
+77:
+ clr d0
+ mov d0,(FB_OFF)
+78:
+ mov 897,d0
+ call fb_setting,[],4
+ cmp 901,d0
+ beq 9f
+ mov d0,d2
+ cmp 898,d2
+ beq 79f
+ cmp 899,d2
+ beq 79f
+ cmp 900,d2
+ beq 79f
+ cmp 988,d2
+ bne 9f
+79:
+ mov d2,(mf_ram + 76)
+ mov 111,d0
+ call fb_setting,[],4
+ cmp 11,d0
+ beq 9f
+ mov d0,(mf_ram + 80)
+ mov 32,d0
+ mov d0,(FB_OFF)
+ clr d0
+ mov d0,(mf_ram + 72)
+ mov d0,(MF_CFG_FILMEN)
 9:
  ret [d2,d3,a2,a3],20
 
@@ -196,8 +362,13 @@ mf_get:
  exthu d0
  add -MFB,d0
  cmp 5,d0                         /* MFB+5 (滤镜选择): always report 0 so CP row shows ST_MF_FLCNT ("NN/20") */
- bne 1f
+ bne 10f
  clr d0
+ bra 2f
+10:
+ cmp 10,d0                        /* MFB+10 (胶卷滤镜): live sync with Picture Mode & Film Box */
+ bne 1f
+ call mf_film_live_get,[d2,d3,a2,a3],24
  bra 2f
 1:
  asl2 d0
@@ -240,9 +411,11 @@ mf_put:
  mov d3,d0
  exthu d0
  add -MFB,d0
- mov d0,d3                        /* idx: 0=split, 1=ofs, 2=card, 3=pos, 4=prev, 5=flmask */
+ mov d0,d3                        /* idx: 0..9 + 10=filmen */
  cmp 5,d3
  beq mf_put_fl
+ cmp 10,d3
+ beq mf_put_filmen
  mov mf_max_tab,a0
  add d0,a0
  movbu (a0),d1
@@ -315,35 +488,35 @@ mf_shift_apply:
 0:
  /* Only snapshot user's prior S-IS (157), Drive (3265), Silent (1222) & PicMode (111) if not already saved!
   * Also guard against snapshotting Shift Mode's own ♥L (32) after a firmware upgrade. */
- mov (mf_ram + 44),d0
+ mov (mf_ram + 52),d0
  cmp 1,d0
  beq 1f
  mov 3265,d0
  call ar_getv,[d2,a2],24
  cmp 32,d0
  beq 10f                           /* already in ♥L -> save clean defaults (S-IS 1, Single 0, Silent 0, Natural 2) */
- mov d0,(mf_ram + 52)
+ mov d0,(mf_ram + 60)
  mov 157,d0
  call ar_getv,[d2,a2],24
- mov d0,(mf_ram + 48)
+ mov d0,(mf_ram + 56)
  mov 1222,d0
  call ar_getv,[d2,a2],24
- mov d0,(mf_ram + 56)
+ mov d0,(mf_ram + 64)
  mov 111,d0
  call ar_getv,[d2,a2],24
- mov d0,(mf_ram + 60)
+ mov d0,(mf_ram + 68)
  bra 11f
 10:
  mov 1,d0
- mov d0,(mf_ram + 48)              /* default S-IS 1 */
+ mov d0,(mf_ram + 56)              /* default S-IS 1 */
  clr d0
- mov d0,(mf_ram + 52)              /* default Single Shot (0) */
- mov d0,(mf_ram + 56)              /* default Silent Off (0) */
+ mov d0,(mf_ram + 60)              /* default Single Shot (0) */
+ mov d0,(mf_ram + 64)              /* default Silent Off (0) */
  mov 2,d0
- mov d0,(mf_ram + 60)              /* default Picture Mode Natural (2) */
+ mov d0,(mf_ram + 68)              /* default Picture Mode Natural (2) */
 11:
  mov 1,d0
- mov d0,(mf_ram + 44)
+ mov d0,(mf_ram + 52)
  call mf_wr,[d2,d3,a2,a3],20
 1:
  /* Explicitly switch Picture Mode to Natural (2) so Shift Mode runs clean without film filters */
@@ -373,11 +546,11 @@ mf_shift_apply:
  mov d1,(a0)
  mov d2,(4,a0)
  mov d0,(8,a0)
- mov (mf_ram + 52),d1
+ mov (mf_ram + 60),d1
  mov d1,(12,a0)
  mov (4,sp),d1
  mov d1,(16,a0)
- mov (mf_ram + 56),d1
+ mov (mf_ram + 64),d1
  mov d1,(20,a0)
  mov 25,d0
  mov 9,d1
@@ -389,24 +562,24 @@ mf_shift_apply:
  clr d0
  mov d0,(s2_drv_synced+0x40000000)
  .endif
- mov (mf_ram + 44),d0
+ mov (mf_ram + 52),d0
  cmp 1,d0
  bne .Lmf_sh_fallback
  clr d0
- mov d0,(mf_ram + 44)
+ mov d0,(mf_ram + 52)
  call mf_wr,[d2,d3,a2,a3],20
  /* Restore Silent (1222) FIRST so mechanical Single (3265=0) is accepted by OM-3! */
  mov 1222,d0
- mov (mf_ram + 56),d1
+ mov (mf_ram + 64),d1
  call ar_setv,[d2,a2],20
  mov 157,d0
- mov (mf_ram + 48),d1
+ mov (mf_ram + 56),d1
  call ar_setv,[d2,a2],20
  mov 3265,d0
- mov (mf_ram + 52),d1
+ mov (mf_ram + 60),d1
  call ar_setv,[d2,a2],20
  /* Restore prior Picture Mode (111) if not physical Creative Dial COLOR (11) */
- mov (mf_ram + 60),d1
+ mov (mf_ram + 68),d1
  cmp 11,d1
  beq 9f
  mov 111,d0
@@ -455,6 +628,401 @@ mf_put_fl:
  call mf_sync,[],0
  call mf_wr,[d2,d3,a2,a3],20
  ret [d2,d3,a2,a3],20
+
+/* MFB+10 (胶卷滤镜): d2 = mode (0=set raw a3, 1=next, 2=prev). Bidirectional sync with Film Box & Picture Mode. */
+mf_put_filmen:
+ call mf_film_live_get,[d2,d3,a2,a3],24
+ cmp 0,d2
+ bne 1f
+ mov a3,d1
+ cmp 2,d1
+ bcs 2f
+ clr d1
+ bra 2f
+1:
+ mov d0,d1
+ xor 1,d1
+2:
+ cmp 0,d1
+ beq 3f
+ clr d0                           /* 0 = use remembered last_slot */
+ call mf_film_set_on,[d2,d3,a2,a3],28
+ ret [d2,d3,a2,a3],20
+3:
+ call mf_film_set_off,[d2,d3,a2,a3],28
+ ret [d2,d3,a2,a3],20
+
+/* mf_film_live_get: `call mf_film_live_get,[d2,d3,a2,a3],24` -> d0 = 1 if Film Filter active, 0 otherwise.
+ * Also snapshots non-COLOR stock Picture Mode (897/111) and keeps FB_OFF / MF_CFG_FILMEN synced. */
+mf_film_live_get:
+ mov 897,d0
+ call fb_setting,[],4
+ mov d0,d2                        /* cur_897 */
+ mov 111,d0
+ call fb_setting,[],4
+ mov d0,d3                        /* cur_111 */
+ cmp 901,d2
+ beq 1f
+ /* Non-COLOR family (Standard 898 / ART 899 / CRT 900 / MONO 988): snapshot stock mode & report OFF */
+ cmp 898,d2
+ beq 10f
+ cmp 899,d2
+ beq 10f
+ cmp 900,d2
+ beq 10f
+ cmp 988,d2
+ bne 8f
+10:
+ cmp 11,d3
+ beq 8f
+ mov d2,(mf_ram + 76)
+ mov d3,(mf_ram + 80)
+ bra 8f
+1:
+ mov d3,d0
+ call fl_k,[],0
+ cmp 0,d0
+ blt 8f
+ mov d0,d2                        /* k = 0..3 */
+ PVAL 7f
+ mov a2,a0
+ add d2,a0
+ movbu (LIDX,a0),d1
+ extb d1
+ cmp 1,d1
+ blt 8f
+ cmp 5,d1
+ bgt 8f
+ /* Active film on COLOR k, look n (1..5): slot = 5*k + n */
+ mov d2,d0
+ asl2 d0
+ add d2,d0
+ add d1,d0
+ mov d0,(mf_ram + 84)
+ mov d0,(FB_LAST)
+ mov (FB_OFF),d0
+ cmp 0,d0
+ bne 8f
+ mov 1,d0
+ mov d0,(mf_ram + 72)
+ mov d0,(MF_CFG_FILMEN)
+ ret [d2,d3,a2,a3],24
+7:
+ /* P not loaded yet: return persisted MF_CFG_FILMEN */
+ mov (MF_CFG_FILMEN),d0
+ ret [d2,d3,a2,a3],24
+8:
+ mov 32,d0
+ mov d0,(FB_OFF)
+ clr d0
+ mov d0,(mf_ram + 72)
+ mov d0,(MF_CFG_FILMEN)
+ ret [d2,d3,a2,a3],24
+
+/* mf_film_set_on: `call mf_film_set_on,[d2,d3,a2,a3],28`, d0 = explicit_slot (1..20) or 0 (use saved).
+ * Snapshots non-COLOR stock mode, exits Shift Mode if active, activates 897=901 & 901=FV0-1+slot, persists OM3M. */
+mf_film_set_on:
+ mov d0,(4,sp)
+ call mf_ld,[d2,d3,a2,a3],20
+ mov 1,d0
+ movbu d0,(mf_film_busy)
+ /* 1) Snapshot current non-COLOR stock mode before switching to COLOR (901) */
+ mov 897,d0
+ call fb_setting,[],4
+ mov d0,d2
+ cmp 901,d2
+ beq 1f
+ cmp 898,d2
+ beq 10f
+ cmp 899,d2
+ beq 10f
+ cmp 900,d2
+ beq 10f
+ cmp 988,d2
+ bne 1f
+10:
+ mov 111,d0
+ call fb_setting,[],4
+ cmp 11,d0
+ beq 1f
+ mov d2,(mf_ram + 76)
+ mov d0,(mf_ram + 80)
+1:
+ /* 2) Mutual exclusion: exit Shift Mode cleanly if currently active */
+ .ifdef OM3_IS_CENTER_SHIFT
+ mov (MF_CFG_SHIFT),d0
+ cmp 0,d0
+ beq 2f
+ clr d1
+ mov d1,(MF_CFG_SHIFT)
+ mov d1,(mf_ram + 36)
+ call mf_shift_apply,[d2,d3,a2,a3],20
+2:
+ .endif
+ /* 3) Resolve target film slot (1..20): explicit -> mf_ram+84 -> FB_LAST -> 1; verify enabled in FLMASK */
+ mov (4,sp),d2
+ cmp 1,d2
+ bcs 30f
+ cmp 21,d2
+ bcs 32f
+30:
+ mov (mf_ram + 84),d2
+ cmp 1,d2
+ bcs 31f
+ cmp 21,d2
+ bcs 32f
+31:
+ mov (FB_LAST),d2
+ cmp 1,d2
+ bcs 310f
+ cmp 21,d2
+ bcs 32f
+310:
+ mov 1,d2
+32:
+ /* Verify target slot is enabled in FLMASK AND present in LOOKS.BIN (fl_has);
+  * if not, scan 1..20 for the first enabled, non-empty film roll. */
+ PVAL 35f
+ mov (LPTR,a2),a3
+ cmp 0,a3
+ beq 35f
+ mov d2,d0
+ add -1,d0
+ mov a3,a0
+ call fl_has,[],0
+ cmp 0,d0
+ bne 35f
+ clr d2
+33:
+ mov d2,d0
+ mov a3,a0
+ call fl_has,[],0
+ cmp 0,d0
+ bne 34f
+ inc d2
+ cmp 20,d2
+ bcs 33b
+ clr d2
+34:
+ inc d2
+35:
+ mov d2,(4,sp)
+ /* 4) Update runtime mirrors + persist OM3M */
+ clr d0
+ mov d0,(FB_OFF)
+ mov d2,(FB_LAST)
+ mov d2,(mf_ram + 84)
+ mov 1,d0
+ mov d0,(mf_ram + 72)
+ mov d0,(MF_CFG_FILMEN)
+ call mf_wr,[d2,d3,a2,a3],20
+ /* 5) Apply 897=901 (bypassing dm_turn) and 901=FV0-1+slot if settings facade is ready */
+ mov (SEC_READY),d0
+ btst 0x40,d0
+ beq 9f
+ mov 897,d0
+ call fb_setting,[],4
+ cmp 901,d0
+ beq 4f
+ mov (rc_in),a0
+ cmp 0,a0
+ beq 40f
+ mov 0,a1
+ mov 897,d0
+ mov 901,d1
+ call manager,[d2,d3,a2,a3],68
+ bra 4f
+40:
+ mov 897,d0
+ mov 901,d1
+ call ar_setv,[d2,a2],20
+4:
+ mov (4,sp),d1
+ add FV0 - 1,d1
+ mov (rc_in),a0
+ cmp 0,a0
+ beq 41f
+ mov 0,a1
+ mov 901,d0
+ call sx_set,[d2,d3,a2,a3],68
+ bra 9f
+41:
+ mov 901,d0
+ call ar_setv,[d2,a2],20
+9:
+ clr d0
+ movbu d0,(mf_film_busy)
+ mov (4,sp),d0
+ ret [d2,d3,a2,a3],28
+
+/* mf_film_set_off: `call mf_film_set_off,[d2,d3,a2,a3],28`.
+ * Remembers active film slot, sets FB_OFF=32 & MF_CFG_FILMEN=0, disables physical film,
+ * persists OM3M, and restores prior non-COLOR stock Picture Mode (default 898 + Natural 2). */
+mf_film_set_off:
+ call mf_ld,[d2,d3,a2,a3],20
+ mov 1,d0
+ movbu d0,(mf_film_busy)
+ /* 1) If not called from Film Box browse, remember current active film slot before leaving COLOR */
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ bne 1f
+ mov 897,d0
+ call fb_setting,[],4
+ cmp 901,d0
+ bne 1f
+ mov 111,d0
+ call fb_setting,[],4
+ call fl_k,[],0
+ cmp 0,d0
+ blt 1f
+ mov d0,d2
+ PVAL 1f
+ mov a2,a0
+ add d2,a0
+ movbu (LIDX,a0),d1
+ extb d1
+ cmp 1,d1
+ blt 1f
+ cmp 5,d1
+ bgt 1f
+ mov d2,d0
+ asl2 d0
+ add d2,d0
+ add d1,d0
+ mov d0,(mf_ram + 84)
+ mov d0,(FB_LAST)
+1:
+ /* 2) Update runtime mirrors, disable physical film, persist OM3M */
+ mov 32,d0
+ mov d0,(FB_OFF)
+ clr d0
+ mov d0,(mf_ram + 72)
+ mov d0,(MF_CFG_FILMEN)
+ mov -1,d0
+ mov d0,(ph_cur_slot)
+ call mf_wr,[d2,d3,a2,a3],20
+ /* 3) If camera is currently in COLOR (897==901), restore remembered non-COLOR stock Picture Mode */
+ mov (SEC_READY),d0
+ btst 0x40,d0
+ beq 9f
+ mov 897,d0
+ call fb_setting,[],4
+ cmp 901,d0
+ bne 9f                           /* already in non-COLOR stock mode: keep user's choice untouched! */
+ mov (mf_ram + 76),d2             /* saved_fam */
+ mov (mf_ram + 80),d3             /* saved_pm */
+ cmp 898,d2
+ beq 2f
+ cmp 899,d2
+ beq 20f
+ cmp 900,d2
+ beq 20f
+ cmp 988,d2
+ beq 20f
+ mov 898,d2
+ mov 2,d3
+ bra 21f
+2:
+ /* Standard family (898): ensure pm is a valid standard Picture Mode (default Natural=2) */
+ cmp 21,d3
+ bcc 22f
+ cmp 11,d3
+ beq 22f
+ mov d3,d0
+ call fl_k,[],0
+ cmp 0,d0
+ blt 21f
+22:
+ mov 2,d3                         /* Natural */
+ bra 21f
+20:
+ /* ART/CRT/MONO: ensure non-zero or fall back to Standard Natural */
+ cmp 0,d3
+ bne 21f
+ mov 898,d2
+ mov 2,d3
+21:
+ mov d2,(4,sp)                    /* target fam */
+ mov d3,(8,sp)                    /* target pm */
+ mov (rc_in),a0
+ cmp 0,a0
+ beq 30f
+ mov 0,a1
+ mov 897,d0
+ mov d2,d1
+ call manager,[d2,d3,a2,a3],68    /* set 897 = saved_fam directly (bypassing dm_turn) */
+ bra 31f
+30:
+ mov 897,d0
+ mov d2,d1
+ call ar_setv,[d2,a2],20
+31:
+ mov (4,sp),d0                    /* target sub-setting (898/899/900/988) */
+ mov (8,sp),d1                    /* target pm */
+ call ar_setv,[d2,a2],20
+ mov 111,d0
+ call fb_setting,[],4
+ mov (8,sp),d1
+ cmp d1,d0
+ beq 9f
+ mov 111,d0
+ call ar_setv,[d2,a2],20
+9:
+ clr d0
+ movbu d0,(mf_film_busy)
+ ret [d2,d3,a2,a3],28
+
+/* mf_on_flset: `call mf_on_flset,[d2,d3,a2,a3],24`, d0 = k (0..3), d1 = n (0=plain COLOR, 1..5=film).
+ * Called from fl_set (editor.s) so direct stock Picture Mode picks sync FB_OFF / MF_CFG_FILMEN / OM3M. */
+mf_on_flset:
+ cmp 0,d1
+ beq 2f
+ mov d0,d2
+ asl2 d2
+ add d0,d2
+ add d1,d2                        /* slot = 5*k + n (1..20) */
+ clr d0
+ mov d0,(FB_OFF)
+ mov d2,(FB_LAST)
+ mov 1,d0
+ mov d0,(MF_CFG_FILMEN)
+ movbu (mf_ok),d0
+ cmp 0,d0
+ beq 9f
+ movbu (mf_film_busy),d0
+ cmp 0,d0
+ bne 9f
+ mov (mf_ram + 72),d0
+ cmp 1,d0
+ bne 1f
+ mov (mf_ram + 84),d0
+ cmp d2,d0
+ beq 9f
+1:
+ mov 1,d0
+ mov d0,(mf_ram + 72)
+ mov d2,(mf_ram + 84)
+ call mf_wr,[d2,d3,a2,a3],20
+ ret [d2,d3,a2,a3],24
+2:
+ mov 32,d0
+ mov d0,(FB_OFF)
+ clr d0
+ mov d0,(MF_CFG_FILMEN)
+ movbu (mf_ok),d0
+ cmp 0,d0
+ beq 9f
+ movbu (mf_film_busy),d0
+ cmp 0,d0
+ bne 9f
+ mov (mf_ram + 72),d0
+ cmp 0,d0
+ beq 9f
+ clr d0
+ mov d0,(mf_ram + 72)
+ call mf_wr,[d2,d3,a2,a3],20
+9:
+ ret [d2,d3,a2,a3],24
 
 /* mf_cnt / mf_vbi / mf_sel / mf_def: CALLS facade handlers. */
 mf_cnt:
@@ -671,10 +1239,10 @@ mf_fl_done:
  movhu d0,(a1)
  ret [d2,d3,a2,a3],20
 
-mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2
-mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0
+mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2, 3, 4, 2
+mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0, 1, 0, 1
 
-/* ---- UTF-16LE strings for st_get (0x7f70 .. 0x7f8d) ---- */
+/* ---- UTF-16LE strings for st_get (0x7f70 .. 0x7f97) ---- */
  .balign 4
 mf_strs:
  .long mf_s_split, mf_s_ofs
@@ -686,6 +1254,9 @@ mf_strs:
  .long mf_s_prev, mf_s_fl, mf_s_flall
  .long mf_s_shift, mf_s_sx3, mf_s_sx4
  .long mf_s_wind
+ .long mf_s_theme, mf_s_th0, mf_s_th1, mf_s_th2
+ .long mf_s_hud, mf_s_hud0, mf_s_hud1, mf_s_hud2, mf_s_hud3
+ .long mf_s_filmen
 
  .balign 2
 mf_s_split: .hword 0x5206, 0x50cf, 0x5bf9, 0x7126, 0                /* 分像对焦 */
@@ -718,6 +1289,16 @@ mf_s_shift: .hword 0x4f4d, 0x79fb, 0x6269, 0x5e45, 0                /* 位移扩
 mf_s_sx3:   .hword '3', 0x5f20, 'X', 'P', 'a', 'n', 0               /* 3张XPan */
 mf_s_sx4:   .hword '4', 0x5f20, 'A', 'P', 'S', '-', 'C', 0          /* 4张APS-C */
 mf_s_wind:  .hword 0x624b, 0x52a8, 0x8fc7, 0x7247, 0                /* 手动过片 */
+mf_s_theme: .hword 0x663e, 0x793a, 0x98ce, 0x683c, 0                /* 显示风格 */
+mf_s_th0:   .hword 0x6807, 0x51c6, 0x914d, 0x8272, 0                /* 标准配色 */
+mf_s_th1:   .hword 0x7ecf, 0x5178, 0x9ed1, 0x7ea2, 0                /* 经典黑红 */
+mf_s_th2:   .hword 0x62df, 0x7269, 0x80f6, 0x7247, 0                /* 拟物胶片 */
+mf_s_hud:   .hword 0x53d6, 0x666f, 0x663e, 0x793a, 0                /* 取景显示 */
+mf_s_hud0:  .hword 0x6807, 0x51c6, 0                                /* 标准 */
+mf_s_hud1:  .hword 0x66dd, 0x5149, '+', 0x5f20, 0x6570, 0           /* 曝光+张数 */
+mf_s_hud2:  .hword 0x4ec5, 0x66dd, 0x5149, 0                        /* 仅曝光 */
+mf_s_hud3:  .hword 0x5149, 0x5b66, 0x4eae, 0x7ebf, 0                /* 光学亮线 */
+mf_s_filmen:.hword 0x80f6, 0x7247, 0x6ee4, 0x955c, 0                /* 胶片滤镜 */
 
 /* Dynamic UTF-16LE string buffers (16 B for "NN/20", 20 x 48 B = 960 B for film toggle rows). */
  .balign 4
@@ -734,7 +1315,17 @@ mf_pend:
  .byte 0
 mf_sh_saved:
  .byte 0
+mf_film_busy:
+ .byte 0
+ui_bt_masked:
+ .byte 0
+ui_bt_b41:
+ .byte 0
+ui_bt_b43:
+ .byte 0
  .balign 4
+ui_ds0_buf:
+ .space 92, 0
 mf_sh_is:
  .long 0
 mf_sh_drv:
@@ -748,6 +1339,10 @@ mf_cfg_prev:   .long 1
 mf_cfg_flmask: .long 0x000fffff
 mf_cfg_shift:  .long 0
 mf_cfg_wind:   .long 0
+mf_cfg_theme:  .long 1
+mf_cfg_hud:    .long 0
+mf_cfg_filmen: .long 1
+ui_pal_cur:    .long 1
  .balign 64
  .set MF_CFG_SPLIT,  mf_cfg_split  + 0x40000000
  .set MF_CFG_OFS,    mf_cfg_ofs    + 0x40000000
@@ -757,6 +1352,56 @@ mf_cfg_wind:   .long 0
  .set MF_CFG_FLMASK, mf_cfg_flmask + 0x40000000
  .set MF_CFG_SHIFT,  mf_cfg_shift  + 0x40000000
  .set MF_CFG_WIND,   mf_cfg_wind   + 0x40000000
+ .set MF_CFG_THEME,  mf_cfg_theme  + 0x40000000
+ .set MF_CFG_HUD,    mf_cfg_hud    + 0x40000000
+ .set MF_CFG_FILMEN, mf_cfg_filmen + 0x40000000
+ .set UI_PAL_CUR,    ui_pal_cur    + 0x40000000
+
+/* ---- Minimalist Viewfinder / Live View HUD (Rear LCD + EVF) ----
+ * si_min_apply: `call si_min_apply,[d2,d3,a2,a3],24`, a0 = si_upd's sp.
+ *   MF_CFG_HUD == 0: 关 (stock Info 1/2/3; restores top-left BT/Wi-Fi pill if previously masked)
+ *   MF_CFG_HUD == 1: 曝光+张数 (keeps Shutter, Aperture, ISO, EV numeric value, Still frame count)
+ *   MF_CFG_HUD == 2: 仅曝光   (keeps only Shutter, Aperture, ISO) */
+si_min_apply:
+ /* Custom UI themes (MF_CFG_THEME == 1/2) render their own private OSD1 canvas with MF_CFG_HUD density;
+  * Standard Stock Mode (MF_CFG_THEME == 0) MUST remain 100% pure untouched stock OM-3 UI!
+  * Never zero stock Genifa Live View widget flags or hide the BT/Wi-Fi pill; only restore if previously masked. */
+ bra .Lsi_min_restore
+
+.Lsi_min_restore:
+ movbu (ui_bt_masked),d0
+ cmp 0,d0
+ beq .Lsi_min_done
+ clr d0
+ movbu d0,(ui_bt_masked)
+ mov ui_ds0_buf,a0
+ clr d0
+ mov 90,d1
+ call ds_get,[],4
+ cmp 0,d0
+ beq .Lsi_min_done
+ movbu (ui_ds0_buf + 41),d0
+ cmp 0,d0
+ bne 5f
+ movbu (ui_bt_b41),d0
+ movbu d0,(ui_ds0_buf + 41)
+5:
+ movbu (ui_ds0_buf + 43),d0
+ cmp 0,d0
+ bne 6f
+ movbu (ui_bt_b43),d0
+ movbu d0,(ui_ds0_buf + 43)
+6:
+ mov ui_ds0_buf,a0
+ clr d0
+ mov 90,d1
+ mov 0,a1
+ call ds_put,[d2,a2],16
+
+.Lsi_min_done:
+ ret [d2,d3,a2,a3],24
+
+ .include "si_min_tab.inc"
 
 /* ---- Patched menu tables populated by firmware/build.py ---- */
  .balign 4
@@ -772,23 +1417,112 @@ mf_ofs_vals:                      /* 11 x 12 B = 132 B (list-row value list for 
  .space 12 * 11, 0
 mf_ofs_vals_end:
  .balign 4
-/* Cam2 -> 1. Computational Modes (6 stock + 6 ours = 12 rows): */
-cp_ord:                           /* 12 x u16 = 24 B */
- .space 2 * 12, 0
+/* 1) Cam1 -> 2. Picture Mode/WB (0xcc: 7 stock + 2 ours = 9 rows; vals 5+2=7; acts 5+2=7): */
+pm_ord:                           /* 9 x u16 = 18 B */
+ .space 2 * 9, 0
+pm_ord_end:
+ .balign 4
+pm_labels:                        /* 9 x 12 B = 108 B */
+ .space 12 * 9, 0
+pm_labels_end:
+ .balign 4
+pm_helps:                         /* 9 x 12 B = 108 B */
+ .space 12 * 9, 0
+pm_helps_end:
+ .balign 4
+pm_vals:                          /* 7 x 8 B = 56 B */
+ .space 8 * 7, 0
+pm_vals_end:
+ .balign 4
+pm_acts:                          /* 7 x 24 B = 168 B */
+ .space 24 * 7, 0
+pm_acts_end:
+ .balign 4
+/* 2) Cam1 -> 7. Drive Mode (0xd1: 6 stock + 1 ours = 7 rows; vals 3+1=4; acts 6+1=7): */
+drv_ord:                          /* 7 x u16 = 14 B */
+ .space 2 * 7, 0
+drv_ord_end:
+ .balign 4
+drv_labels:                       /* 7 x 12 B = 84 B */
+ .space 12 * 7, 0
+drv_labels_end:
+ .balign 4
+drv_helps:                        /* 7 x 12 B = 84 B */
+ .space 12 * 7, 0
+drv_helps_end:
+ .balign 4
+drv_vals:                         /* 4 x 8 B = 32 B */
+ .space 8 * 4, 0
+drv_vals_end:
+ .balign 4
+drv_acts:                         /* 7 x 24 B = 168 B */
+ .space 24 * 7, 0
+drv_acts_end:
+ .balign 4
+/* 3) Cam2 -> 1. Computational Modes (0xd3: 6 stock + 1 ours = 7 rows; vals 6+1=7; acts 6+1=7): */
+cp_ord:                           /* 7 x u16 = 14 B */
+ .space 2 * 7, 0
 cp_ord_end:
  .balign 4
-cp_labels:                        /* 12 x 12 B = 144 B */
- .space 12 * 12, 0
+cp_labels:                        /* 7 x 12 B = 84 B */
+ .space 12 * 7, 0
 cp_labels_end:
  .balign 4
-cp_helps:                         /* 12 x 12 B = 144 B */
- .space 12 * 12, 0
+cp_helps:                         /* 7 x 12 B = 84 B */
+ .space 12 * 7, 0
 cp_helps_end:
  .balign 4
-cp_vals:                          /* 12 x 8 B = 96 B */
- .space 8 * 12, 0
+cp_vals:                          /* 7 x 8 B = 56 B */
+ .space 8 * 7, 0
 cp_vals_end:
  .balign 4
+cp_acts:                          /* 7 x 24 B = 168 B */
+ .space 24 * 7, 0
+cp_acts_end:
+ .balign 4
+/* 4) Cam2 -> 2. Other Shooting Functions (0xd4: 5 stock + 3 ours = 8 rows; vals 4+3=7; acts 3+3=6): */
+ot_ord:                           /* 8 x u16 = 16 B */
+ .space 2 * 8, 0
+ot_ord_end:
+ .balign 4
+ot_labels:                        /* 8 x 12 B = 96 B */
+ .space 12 * 8, 0
+ot_labels_end:
+ .balign 4
+ot_helps:                         /* 8 x 12 B = 96 B */
+ .space 12 * 8, 0
+ot_helps_end:
+ .balign 4
+ot_vals:                          /* 7 x 8 B = 56 B */
+ .space 8 * 7, 0
+ot_vals_end:
+ .balign 4
+ot_acts:                          /* 6 x 24 B = 144 B */
+ .space 24 * 6, 0
+ot_acts_end:
+ .balign 4
+/* 5) Gear -> 4. Information / EVF Style (0xe9: 6 stock + 2 ours = 8 rows; vals 3+2=5; acts 5+2=7): */
+inf_ord:                          /* 8 x u16 = 16 B */
+ .space 2 * 8, 0
+inf_ord_end:
+ .balign 4
+inf_labels:                       /* 8 x 12 B = 96 B */
+ .space 12 * 8, 0
+inf_labels_end:
+ .balign 4
+inf_helps:                        /* 8 x 12 B = 96 B */
+ .space 12 * 8, 0
+inf_helps_end:
+ .balign 4
+inf_vals:                         /* 5 x 8 B = 40 B */
+ .space 8 * 5, 0
+inf_vals_end:
+ .balign 4
+inf_acts:                         /* 7 x 24 B = 168 B */
+ .space 24 * 7, 0
+inf_acts_end:
+ .balign 4
+/* Inline value-display lists shared across top-level tab rows (obj_ptr = TAB_ROW_OBJ): */
 cp_card_vals:                     /* 6 x 12 B = 72 B */
  .space 12 * 6, 0
 cp_card_vals_end:
@@ -809,12 +1543,16 @@ cp_shift_vals:                    /* 3 x 12 B = 36 B (0=关, 1=3张XPan, 2=4张A
  .space 12 * 3, 0
 cp_shift_vals_end:
  .balign 4
-cp_acts:                          /* 12 x 24 B = 288 B (OK actions for 1. Computational Modes) */
- .space 24 * 12, 0
-cp_acts_end:
+cp_theme_vals:                    /* 3 x 12 B = 36 B (0=标准配色, 1=经典黑红, 2=拟物胶片) */
+ .space 12 * 3, 0
+cp_theme_vals_end:
  .balign 4
-/* Picker screens (0x42, keys 0x63..0x6a): */
-mf_ptitles:                       /* 8 x 8 B = 64 B */
+cp_hud_vals:                      /* 4 x 12 B = 48 B (0=标准, 1=曝光+张数, 2=仅曝光, 3=光学亮线) */
+ .space 12 * 4, 0
+cp_hud_vals_end:
+ .balign 4
+/* Picker screens (0x42, keys 0x63..0x6c): */
+mf_ptitles:                       /* 10 x 8 B = 80 B */
  .space 8 * MF_N, 0
 mf_ptitles_end:
  .balign 4
@@ -838,15 +1576,23 @@ mf_pshift_vals:                   /* 3 x 12 B = 36 B (0=关, 1=3张XPan, 2=4张A
  .space 12 * 3, 0
 mf_pshift_vals_end:
  .balign 4
-mf_phelps:                        /* (2 + 11 + 6 + 3 + 2 + 21 + 3 + 2) x 12 B = 50 x 12 = 600 B */
- .space 12 * 50, 0
+mf_ptheme_vals:                   /* 3 x 12 B = 36 B (0=标准配色, 1=经典黑红, 2=拟物胶片) */
+ .space 12 * 3, 0
+mf_ptheme_vals_end:
+ .balign 4
+mf_phud_vals:                     /* 4 x 12 B = 48 B (0=标准, 1=曝光+张数, 2=仅曝光, 3=光学亮线) */
+ .space 12 * 4, 0
+mf_phud_vals_end:
+ .balign 4
+mf_phelps:                        /* (2 + 11 + 6 + 3 + 2 + 21 + 3 + 2 + 3 + 4 + 2) x 12 B = 59 x 12 = 708 B */
+ .space 12 * 59, 0
 mf_phelps_end:
  .balign 4
-mf_pickers:                       /* (96 + 6) x 36 B = 3672 B */
+mf_pickers:                       /* (96 + 10) x 36 B = 3816 B */
  .space 36 * (96 + MF_N), 0
 mf_pickers_end:
  .balign 4
-mf_g8:                            /* (416 + 6) x 24 B = 10128 B */
+mf_g8:                            /* (416 + 10) x 24 B = 10224 B */
  .space 24 * (416 + MF_N), 0
 mf_g8_end:
  .balign 4
