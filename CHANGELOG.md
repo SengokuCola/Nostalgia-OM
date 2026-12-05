@@ -4,6 +4,13 @@ What changed in each version of Caduceus for OM-3, newest first. To install or u
 [install guide](docs/INSTALL.md). When you update, always copy the new `GUIDES.BIN` with the firmware, and keep your
 `LOOKS.BIN`, `EDITS.BIN` and `BUNDLES.BIN` (from v0.29 only the firmware: the rest is built in or kept in the camera).
 
+## Nostalgia-OM v0.7.1 - 2026-12-05
+
+- **默认显示风格调整为原厂标准配色**：
+  - 将首次安装或升级后的「显示风格（`齿轮菜单 -> 4. 信息 -> 显示风格`）」默认值由「经典黑红」改为「标准配色」（原厂 UI），保持原厂无打扰开机体验；需要自定义 UI 时可在菜单中随时切换至「经典黑红」或「拟物胶片」。
+- **标准配色模式关闭胶卷盒 VSC 硬件访问加固**：
+  - 修复原厂模式下关闭胶卷盒回收显存时，`fs_tile_panel` 与 `fb_rim_scanning` 仍访问已停用 EVF 锁存寄存器（`+0x2060`）的隐患，通道 `DMAEN == 0` 时直接跳过读取。
+
 ## Nostalgia-OM v0.7.0 - 2026-12-04
 
 - **全新双风格自定义机内 UI（风格一「经典红黑」 / 风格二「拟物胶片机」 / 原厂「标准配色」）**：

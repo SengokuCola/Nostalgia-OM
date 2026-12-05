@@ -1527,6 +1527,9 @@ fs_address_in_use:
 2:
  .endm
 fs_tile_panel:
+ mov (0x60,a0),d1
+ cmp 0,d1
+ beq fs_tile_next                    /* channel stopped/clock-gated: NEVER read +0x2060 latched regs! */
  FS_TEST_DMA 0
  FS_TEST_DMA 0x2000
 fs_tile_next:

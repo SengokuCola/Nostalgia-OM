@@ -66,7 +66,7 @@ mf_sync:
  beq 9f
  cmp 3,d0
  bcs 2f
- mov 1,d0
+ clr d0
 2:
  mov d0,(UI_PAL_CUR)
  /* Custom OSD1 HUD owns its own private 32-entry hardware palette; never recolor stock Genifa CLUT
@@ -199,7 +199,7 @@ mf_ld:
  mov (mf_ram + 44),d0
  cmp 3,d0
  bcs 72f
- mov 1,d0
+ clr d0
  mov d0,(mf_ram + 44)
 72:
  mov (mf_ram + 48),d0
@@ -256,9 +256,9 @@ mf_ld:
  clr d0
  mov d0,(mf_ram + 36)             /* shift  = 0 (关) */
  mov d0,(mf_ram + 40)             /* wind   = 0 (关) */
+ mov d0,(mf_ram + 44)             /* theme  = 0 (标准配色 / 原厂 UI) */
  mov d0,(mf_ram + 48)             /* hud    = 0 (标准) */
  mov 1,d0
- mov d0,(mf_ram + 44)             /* theme  = 1 (经典黑红) */
  mov d0,(mf_ram + 72)             /* filmen = 1 (开) */
  mov 898,d0
  mov d0,(mf_ram + 76)             /* prev_fam = 898 (Standard) */
@@ -1240,7 +1240,7 @@ mf_fl_done:
  ret [d2,d3,a2,a3],20
 
 mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2, 3, 4, 2
-mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0, 1, 0, 1
+mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0, 0, 0, 1
 
 /* ---- UTF-16LE strings for st_get (0x7f70 .. 0x7f97) ---- */
  .balign 4
@@ -1339,10 +1339,10 @@ mf_cfg_prev:   .long 1
 mf_cfg_flmask: .long 0x000fffff
 mf_cfg_shift:  .long 0
 mf_cfg_wind:   .long 0
-mf_cfg_theme:  .long 1
+mf_cfg_theme:  .long 0
 mf_cfg_hud:    .long 0
 mf_cfg_filmen: .long 1
-ui_pal_cur:    .long 1
+ui_pal_cur:    .long 0
  .balign 64
  .set MF_CFG_SPLIT,  mf_cfg_split  + 0x40000000
  .set MF_CFG_OFS,    mf_cfg_ofs    + 0x40000000

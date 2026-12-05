@@ -489,8 +489,11 @@ fb_rim_scanning:
  mov (FB_PAGES),d0
  add FB_RIM_OFFSET,d0
  lsr 4,d0
- /* Check both Rear TFT (0x9bb90000) and EVF (0x9bb88000) pending + latched OSD1_DMASADR */
+ /* Check both Rear TFT (0x9bb90000) and EVF (0x9bb88000) pending + latched OSD1_DMASADR;
+  * skip +0x2060 latched shadow regs whenever channel DMAEN (+0x60) == 0 (stopped/clock-gated)! */
  mov (0x9bb90060),d1
+ cmp 0,d1
+ beq 2f
  btst 4,d1
  beq 1f
  mov (0x9bb9039c),d1
@@ -505,6 +508,8 @@ fb_rim_scanning:
  beq 4f
 2:
  mov (0x9bb88060),d1
+ cmp 0,d1
+ beq 5f
  btst 4,d1
  beq 3f
  mov (0x9bb8839c),d1
