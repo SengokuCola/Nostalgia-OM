@@ -104,6 +104,11 @@ test('E068 ART names survive all language reloads without writing into a languag
   for(let i=0;i<34;i++){
     const bank=language(i);
     const table=u32(origin+16),page=u32(u32(u32(origin+24)));
+    // Outside standalone Film Box (0xaf5e7ff4 == 0), factory ART names stay intact.
+    mem.st32(0xaf5e7ff4,0);
+    for(const id of filmIds)assert.equal(lookup(id),table+id*16);
+    // Inside standalone Film Box (0xaf5e7ff4 == 'FBOX'), SD film names are resolved.
+    mem.st32(0xaf5e7ff4,0x46424f58);
     for(const [slot,id] of filmIds.entries()){
       const entry=lookup(id);
       assert.equal(u32(entry),0xaf1b4210+slot*40);
@@ -131,6 +136,7 @@ test('E068 keeps English EXIF and ignores absent, unnamed or invalid LUT1 record
   const shot=selectedExif(core,{selected:7,name:names[0]},70);
   assert.deepEqual([shot.jpeg,shot.orf],[names[0],names[0]]);
   language(5);
+  mem.st32(0xaf5e7ff4,0x46424f58);
   for(const word of [0,0xffffffff,0x10000,0x10010,0x20001]){
     mem.st32(0xaf1b4210,word);
     assert.equal(lookup(61),entry(61));

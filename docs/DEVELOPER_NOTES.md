@@ -203,12 +203,12 @@ Stock: OLY_E_147_1100_0000_0000_3.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   index 0..5 for the 12 o'clock id when AXIS 4 (shared check pf_is, ext1, macro PROFID); else stock. Emulator: stops at
   0 and 5, Saturation page still -5..5. Camera: test 16 confirmed working before this change.
 
-## Control Panel (webapp/)
+## Control Panel (spectra/)
 
-- `webapp/` is cakelesscoder/caduceus-ep7's `webapp/` at de53ffe plus an OM-3 mode, so both cameras share one tool.
+- `spectra/` is cakelesscoder/caduceus-ep7's `spectra/` at de53ffe plus an OM-3 mode, so both cameras share one tool.
   A camera switch sits above the header (`?camera=om3|ep7`, then localStorage `caduceus.camera`, then the build
   default `VITE_DEFAULT_CAMERA`; this repo builds with `om3`, upstream's default stays `ep7`). E-P7 mode is upstream
-  unchanged: its LOOKS.BIN export is byte-identical to releases/v0.24 and all upstream tests pass with this webapp in
+  unchanged: its LOOKS.BIN export is byte-identical to releases/v0.24 and all upstream tests pass with this spectra in
   an upstream checkout (they read `../bundles`, `../tools`, `../releases`, so outside that tree they fail).
 - OM-3 additions: `src/om3.ts` (bank 4 x 5 positional, `toOm3` conversion, `profilesBin` / `readProfiles`,
   validation, first-visit bank of 20 library looks, `fromOldLookLab` for localStorage `om3-looklab` of the old
@@ -220,7 +220,7 @@ Stock: OLY_E_147_1100_0000_0000_3.BIN sha 8c133084…696d, main 5e8d376e…7d59.
 - `tests/om3.test.ts`: PROFILES.BIN round trip and byte check against `card/mkprofiles.py`. Emulator check
   (out-ed18): a Control Panel PROFILES.BIN + NAMES.BIN load; Profiles 1 and 2 show descriptors of 2604 / 2188 B, the
   NAMES.BIN entry lengths, and load the profile's wheels.
-- Pages: `looklab/` is the build (`cd webapp && npm ci && VITE_DEFAULT_CAMERA=om3 npm run build`, copy `dist/*`).
+- Pages: `looklab/` is the build (`cd spectra && npm ci && VITE_DEFAULT_CAMERA=om3 npm run build`, copy `dist/*`).
 
 ## v0.20 grain research (2026-11-05)
 - E-P7 history (cakelesscoder docs/GRAIN_PORT.md, CHANGELOG v0.21/v0.22): combiner-32 grain on COLOR jobs = nothing
@@ -373,7 +373,7 @@ Stock: OLY_E_147_1100_0000_0000_3.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   (localStorage `caduceus.om3.fw`); `readProfiles` takes +52, else +42.
 
 ## Film sims (Control Panel, after v0.21)
-- 60 looks in `webapp/src/data/om3films.json`, one per film, made by `python3 webapp/scripts/films.py` from short
+- 60 looks in `spectra/src/data/om3films.json`, one per film, made by `python3 spectra/scripts/films.py` from short
   hand-written recipes (overall and per-family saturation, hue and lightness, WB shift, Contrast and tone). They're
   our own designs, from public descriptions of each film (maker data sheets, reviews, sample photos) and tuned by eye
   on the sample photos in the preview model; no LUTs, presets or other people's looks are used. Edit the recipes,
@@ -449,7 +449,7 @@ Stock: OLY_E_147_1100_0000_0000_3.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   M while on; the start-up re-check stays as a safety net), fwver 1 (`hook_fv` 0x6120b698, the page's value boxes
   80 -> 300 px), framelines-1 (`cr_gvf` on 0x612385d1, frame table 0x60377760 styles 22 / 26 / 27 / 29 / 30 / 31).
 - New: `static:comment-swallow` (an instruction line inside a `/* */` comment is not assembled; it found four).
-- `tools/test/hooks.json`: `hook_si`, `hook_rr`, `hook_fv`, #79's site and the frame-table entries, each with the owner's
+- `tests/hooks.json`: `hook_si`, `hook_rr`, `hook_fv`, #79's site and the frame-table entries, each with the owner's
   OK. Suite on test 9: 99 of 99; on the beta build: see the release commit.
 - `firmware/VERSION` "v0.40-beta (crops at switch-on, live looks, black borders)": this exact package is the one under the
   camera test; E1479999.BIN f5771793…8c73, `patch.py --release v0.40-beta` makes it byte for byte. The
@@ -475,7 +475,7 @@ Stock: OLY_E_147_1100_0000_0000_3.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   `sl_vbi`, their only callers: `.ext1` 1704 / 1744.
 - PR #76 (crombach, #75): Picture Mode's nine id-500 idle arms 8000 -> 30000 ms; `hook_tch` (0x612a8db3, section 7)
   -> `s_tch` raises a tap's re-arm to 30000 only in GUI state 0x0418.
-- `tools/test/hooks.json`: crop's seven hooks and patch sites recorded with the owner's OK. Suite on the test build: 61
+- `tests/hooks.json`: crop's seven hooks and patch sites recorded with the owner's OK. Suite on the test build: 61
   pass, then all static checks pass.
 - `firmware/VERSION` "v0.40-alpha (crop modes, start-up gates, PR #76)", 48 characters as test 1's: main.bin differs
   only in that string, the code-block tag and the built-in GUIDES CRC (42 bytes). E1479999.BIN fbef591d…72a2;
@@ -621,7 +621,7 @@ v0.29-beta (below) plus:
   makes it by default (v0.29 sorts after v0.29-beta) and only DCOLYMP.
 - Films: the colour-matched standard 20 from main (owner); the beta's signature recipes (v7) are only in the history.
   Release LOOKS.BIN ee3f1bde… (defaultBank, selection 0).
-- Control Panel rebuilt from main + the branch (LUT import, the camera's wheel scale, v0.29 wording); webapp tests pass.
+- Control Panel rebuilt from main + the branch (LUT import, the camera's wheel scale, v0.29 wording); spectra tests pass.
 
 ## v0.29-beta (branch feature/films-in-camera; build f2, camera-tested 2026-11-13; GitHub pre-release)
 
@@ -648,7 +648,7 @@ probe mp1", "Films in camera memory, step 1 (f1)" and "step 2 (f2)").
 - `firmware/VERSION` "v0.29-beta (camera-tested, f2)", the same length as f2's "v0.29-dev (films in camera f2)": main.bin
   differs only in that string, the code-block tag and the built-in GUIDES copy's CRC and tag (checked).
   E1479999.BIN b75ae112…; `patch.py --release v0.29-beta` rebuilds it byte for byte and makes no OM3MOD files.
-- Films: the 20 redesigned as signature looks (`webapp/scripts/films.py` SIGNATURE, v7, compared with Wikimedia
+- Films: the 20 redesigned as signature looks (`spectra/scripts/films.py` SIGNATURE, v7, compared with Wikimedia
   Commons photos); the release's optional LOOKS.BIN b7b6dabb… (the films-v7 test file with the selection at 0).
 - Control Panel (on this branch, published with v0.29): the v7 films and v0.29 wording in Install and Export.
 
@@ -659,9 +659,9 @@ v0.28-alpha (below) plus:
   in the HLS_EVENT task (from lg_pr, and for the first half-press from sd_load's last call `nm_ex`; ext1 is full) into
   ex_rec / ex_rk; `ex_cd1` codes ex_rec when ex_rk == the shot's COLOR, else the LOOKS.BIN record, with split toning
   in v0.26 steps (+54 / +56 v < 0 -> ~v) and the half steps in +63 (bit 0 / 1). ex_code 48 -> 52 B. Camera: 17 photos
-  incl. a burst, every setting in the code. Readers: webapp `lookFromPhotoCode`, `firmware/photocode.py`,
+  incl. a burst, every setting in the code. Readers: spectra `lookFromPhotoCode`, `firmware/photocode.py`,
   `devkit/photo-code`; spec `docs/PHOTO_CODE.md`.
-- Control Panel (webapp): look fields `halation`, `tone_balance`, `film_wb`; split strengths in v0.26 steps with halves;
+- Control Panel (spectra): look fields `halation`, `tone_balance`, `film_wb`; split strengths in v0.26 steps with halves;
   firmware choice Fw 28 (default) writes record +39 / +40 to ±7, the half-step code and +57..+62; preview: Tone
   Balance (bend28's u map), the WB mode as daylight gains, Halation ported from `research/halation/model.py`.
 - build.py asserts GUIDES.BIN <= 16448 B (one malloc block).
@@ -718,7 +718,7 @@ Details and every test: `research/NOTES.md`, the "v0.27 ..." and "Debug log" sec
   re-encodes only each row's changed span. 0.6–1.3 M instructions per picture.
 - EXIF (ex1 / dr4): `.hook_ex` 0x60457578 (per-shot fill) -> `ex_hook`: ImageDescription (block +0x5a8, 32 B) =
   "FILM n Name"; UserComment (+3972) = "Caduceus FILM n Name om3.1.<43>" (`ex_cd1`: the 64-byte LOOKS record, nibbles,
-  base64url). Spec `docs/PHOTO_CODE.md`; readers `firmware/photocode.py`, `webapp/src/om3.ts`, `devkit/photo-code/`.
+  base64url). Spec `docs/PHOTO_CODE.md`; readers `firmware/photocode.py`, `spectra/src/om3.ts`, `devkit/photo-code/`.
 - Debug log (dl7): section 6 loaded to 0x60f99800 (loader word 0x60045e9c, GX3 space), `.ext12` at 0x60f59800;
   `lg_pr` around `ed_trig`; on when `OM3MOD/DEBUG.TXT` exists at the first event of a power-on; `CADLOG.TXT` always
   4096 B (the camera's fopen "w" does not truncate). Build name from `firmware/VERSION` (this build:

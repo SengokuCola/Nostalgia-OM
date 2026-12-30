@@ -2,16 +2,16 @@
  * OM-3 (E147) Cortex-A53 64-bit Plan B Direct 12-bit BAYER12 RAW-to-20MP-JPEG
  * Real-Shutter End-to-End Pipeline + 4-in-1 Hardware Telemetry Probe (v5)
  *
- * Enabled ONLY when built with --a53-bench (OM3_A53_BENCH=1) AND triggered
- * ONLY ONCE per boot when C:\OM3MOD\A53TEST.TXT exists.
+ * Enabled with --a53-bench (OM3_A53_BENCH=1) for active PHF rolls
+ * or the legacy A53TEST.TXT diagnostic.
  *
- * ZERO startup impact ("leave the camera's start-up alone").
- * ZERO modification to 02_0106 (stock Cortex-A53 Linux 4.14.222).
+ * Compute wake runs on the existing card worker once photo live view is up.
+ * No change to 02_0106 (stock Cortex-A53 Linux 4.14.222).
  *
  * Flow:
- *   1. First half-press (`ph_card` -> `a53_bench_check`, < 0.5 ms!):
- *      Checks C:\OM3MOD\A53TEST.TXT, ensures `lg_wk` background task exists,
- *      sets `a53_armed = 1`.
+ *   1. A validated saved PHF roll can prewarm compute power before S1.
+ *      Half-press (`ph_card` -> `a53_bench_check`) still resolves the live
+ *      roll and is the only path that initially arms capture.
  *   2. User takes 1 normal photo (`rec_raw_cic_start` -> `.hook_s2_bayer` ->
  *      `a53_bayer_hook`, ~35 ms!):
  *      Allocates 44 MiB Pool-3 (`0x02c00000 B`), 64-bit DMA-copies the REAL
@@ -26,9 +26,10 @@
  *      - Runs native 64-bit `a53raw64` on MN CPU 1 RPC over Port 14 -> renders
  *        full 20MP (5184x3888) Q92 film JPEG into Pool-3 +0x02000000 + runs
  *        4-in-1 hardware probes + sends report over Port 47.
- *      - Saves C:\OM3MOD\A53FILM.JPG (real 20MP rendered photo!),
- *        C:\OM3MOD\A53BENCH.BIN (128 B), and C:\OM3MOD\A53BENCH.TXT!
- *      - Cleanly frees Pool-3 (`s2_pool_free`) and powers off A53 (cmd=0).
+ *      - Saves the rendered JPEG under DCIM and retires the display.
+ *      - Frees Pool-3, rearms capture and stops the S2-to-ready clock.
+ *      - Updates the film JPEG's EXIF if supported, then writes
+ *        C:\OM3MOD\A53BENCH.BIN (128 B) and C:\OM3MOD\A53BENCH.TXT.
  * ============================================================================ */
 .ifndef OM3_IS_CENTER_SHIFT
 .section .hook_s2_bayer,"ax"
@@ -69,6 +70,10 @@ a53_rv_entry:
  .set A53_REP_UC,     a53_rep_buf + 0x40000000
  .set A53_TXT_UC,     a53_txt_buf + 0x40000000
  .set A53_PROG,       a53_prog + 0x40000000
+ .set A53_HD_SEQ,     a53_hd_seq + 0x40000000
+ .set A53_HD_BASE,    a53_hd_base + 0x40000000
+ .set A53_DEFERRED,   a53_deferred + 0x40000000
+ .set A53_EVF_PAGE,   a53_evf_page + 0x40000000
  .set A53_PREV_PTR,   a53_prev_ptr + 0x40000000
  .set A53_PREV_STAGE, a53_prev_stage + 0x40000000
  .set A53_FRAME_CNT,  a53_frame_cnt + 0x40000000
@@ -76,6 +81,12 @@ a53_rv_entry:
  .set A53_SWEEP,      a53_sweep + 0x40000000
  .set A53_VIS_PROG,   a53_vis_prog + 0x40000000
  .set A53_FILM_CAT,   a53_film_cat + 0x40000000
+ .set A53_S2_REQ,     0x31543253    /* ctrl[40] = "S2T1", ctrl[41] = shot cookie */
+ .set A53_S2_ACK,     0x4b4f3253    /* ctrl[40] = "S2OK" from renderer */
+ .set A53_S2_PENDING, a53_s2_pending + 0x40000000
+ .set A53_S2_TICK,    a53_s2_tick + 0x40000000
+ .set A53_S2_STATE,   a53_s2_state + 0x40000000
+ .set A53_S2_START,   a53_s2_start + 0x40000000
 
 a53_sget_recview:
  mov (A53_NO_RV),d1
@@ -143,6 +154,11 @@ a53_bayer_capture:
  cmp 0,d0
  bne .Lbh_ret                       /* Shift Mode owns this burst — do not intercept! */
 .endif
+ .ifdef OM3_AIRDROP
+ mov (AD_RUNNING_UC),d0
+ cmp 0,d0
+ bne .Lbh_ret                       /* AirDrop owns Pool-3 right now -> never disarm a53_armed! */
+ .endif
  mov (a53_armed+0x40000000),d0
  cmp 1,d0
  bne .Lbh_ret
@@ -171,6 +187,7 @@ a53_bayer_capture:
 .Lbh_go:
  clr d0
  mov d0,(a53_armed+0x40000000)      /* disarm until background develop finishes */
+ call a53_latch_press,[],0          /* consume exactly one accepted S2 for this RAW */
 
  /* Extract real BAYER12 descriptor from cic_param */
  mov (180,a2),a0
@@ -200,7 +217,15 @@ a53_bayer_capture:
  mov 3,a1
  call s2_pool_alloc,[d2,d3,a2,a3],52
  cmp 0,d0
+ .ifdef OM3_AIRDROP
+ bne 1005f
+ mov 1,d0
+ mov d0,(a53_armed+0x40000000)      /* Pool-3 busy -> re-arm so next shot still gets physical film! */
+ bra .Lbh_ret
+1005:
+ .else
  beq .Lbh_ret
+ .endif
  mov d0,(48,sp)                     /* pool3_raw (uncached) */
  mov d0,(16,sp)                     /* cur_dst */
 
@@ -294,12 +319,21 @@ a53_bayer_capture:
  mov d1,(48,a0)                     /* ctrl[12] = live progress % (updated by A53) */
  mov d1,(52,a0)                     /* ctrl[13] = "PRV2" developed preview magic */
  mov d1,(56,a0)                     /* ctrl[14] = "APHF" pack magic (filled in a53_bg_poll) */
+ mov d1,(152,a0)                    /* invalidate PANEL_READY, including on old DAT */
+ mov 0x48445251,d1                  /* PANEL_REQUEST after the EXIF strings */
+ mov d1,(148,a0)
+ mov 0x53575251,d1                  /* SWEEP_REQUEST, ignored by still-only DAT */
+ mov d1,(156,a0)
+ call a53_request_time,[],0
  mov (a53_cap_slot+0x40000000),d1
  mov d1,(60,a0)                     /* ctrl[15] = active physical slot index (0..19 or -1) */
  mov 1,d1
  mov d1,(64,a0)                     /* ctrl[16] = live EXIF Orientation (1/3/6/8, filled from ex_blk+0x0012) */
  clr d1
  mov d1,(A53_PREV_PTR)
+ mov d1,(A53_EVF_PAGE)
+ mov d1,(A53_HD_BASE)
+ mov d1,(A53_HD_SEQ)
  mov d1,(A53_PREV_STAGE)
  mov d1,(A53_FRAME_CNT)
  mov d1,(A53_SWEEP)
@@ -855,16 +889,125 @@ a53_bench_check:
 99:
  ret [d2,d3,a2,a3],40
 
+/* Read the saved roll without running mf_ld, touching DISPLAY or publishing
+ * ph_cur_slot. A v11 record has no film enable or slot, so wait for S1.
+ * Return 1 only for the same enabled physical roll in Store M and PHYS.BIN. */
+a53_boot_roll:
+ movbu (UB_BUSY),d0
+ movbu (mf_pend),d1
+ or d1,d0
+ movbu (mf_film_busy),d1
+ or d1,d0
+ bne 9f
+ mov (MF_CFG_FILMEN),d0
+ cmp 1,d0
+ bne 9f
+ mov MF_C,a3
+ mov (a3),d0
+ cmp MF_MAGIC,d0
+ bne 9f
+ movhu (4,a3),d0
+ movhu (6,a3),d2
+ cmp MF_VER,d0
+ bne 1f
+ cmp MF_LEN,d2
+ bne 9f
+ bra 2f
+1:
+ /* mf_ld still reads v13. Keep the same validated roll hint after
+  * MF_VER moved to v14, without accepting a truncated v14 record. */
+ cmp 13,d0
+ bne 4f
+ cmp 92,d2
+ bne 9f
+ bra 2f
+4:
+ cmp 12,d0
+ bne 9f
+ cmp 88,d2
+ bne 9f
+2:
+ mov (36,a3),d0                    /* saved Shift mode */
+ cmp 0,d0
+ bne 9f
+ mov (72,a3),d0
+ cmp 1,d0
+ bne 9f
+ mov (84,a3),d3
+ add -1,d3
+ cmp 20,d3
+ bcc 9f
+ mov (32,a3),d0
+ lsr d3,d0
+ btst 1,d0
+ beq 9f
+ mov PH_ACTIVE,a0
+ movbu (d3,a0),d0
+ cmp 1,d0
+ bne 9f
+ mov PH_HAS_PHF,a0
+ movbu (d3,a0),d0
+ cmp 1,d0
+ bne 9f
+ mov (FB_LAST),d0
+ cmp 0,d0
+ beq 3f
+ add -1,d0
+ cmp d3,d0
+ bne 9f
+3:
+ mov -1,d0
+ mov MF_C+12,a0
+ mov d2,d1
+ add -12,d1
+ call sd_crc,[d2,d3],12
+ not d0
+ mov (8,a3),d1
+ cmp d1,d0
+ bne 9f
+ mov 1,d0
+ ret [d2,d3,a2,a3],20
+9:
+ clr d0
+ ret [d2,d3,a2,a3],20
+
 /* ----------------------------------------------------------------------------
- * a53_bg_poll: called every 100ms from lg_wk (OFF shutter task -> ZERO watchdog!).
- * When a53_job_ready == 1, waits 500ms settle, wakes A53, renders REAL 20MP
- * BAYER12 photo to C:\OM3MOD\A53FILM.JPG, saves telemetry, frees Pool-3!
+ * a53_bg_poll: called every 100ms from lg_wk, outside the shutter and GUI tasks.
+ * When a53_job_ready == 1, waits five polls, wakes A53 if needed, renders
+ * the 20MP image and writes the DCF JPEG. State 2 keeps the shutter
+ * gated until the display and Pool-3 are both free, including on retries.
  * Frame = 64: (4,sp)/(8,sp)=outgoing args, (12,sp)=t0, (16,sp)=pool3_cached.
  * ---------------------------------------------------------------------------- */
 a53_bg_poll:
+ .ifdef OM3_AIRDROP
+ call ad_btn_sync,[d2,d3,a2,a3],28
  mov (a53_job_ready+0x40000000),d0
+ cmp 2,d0
+ bne 1006f
+ mov (AD_REQ_UC),d0
+ cmp 0,d0
+ beq a53_drain
+ call fs_clear,[d2,d3,a2,a3],24
+ bra a53_drain
+1006:
+ cmp 1,d0
+ beq 1007f
+ mov (AD_REQ_UC),d0
+ cmp 0,d0
+ beq .Lbg_prewarm
+ movhu (LG_GUI),d0
+ cmp 0x0801,d0
+ bne .Lbg_prewarm
+ call ad_session_run,[d2,d3,a2,a3],72
+ bra 99f
+1007:
+ .else
+ mov (a53_job_ready+0x40000000),d0
+ cmp 2,d0
+ beq a53_drain
  cmp 1,d0
  bne .Lbg_prewarm
+ .endif
  mov (a53_bg_delay+0x40000000),d0
  cmp 0,d0
  beq 1f
@@ -872,8 +1015,37 @@ a53_bg_poll:
  mov d0,(a53_bg_delay+0x40000000)
  bra 99f
 .Lbg_prewarm:
- /* Clean standalone A53 auto pre-warm (cold boot in physical roll OR manual switch into physical roll)
-  * + immediate cancel & power-off when user disables Film Box (FB_OFF) or switches to non-PHF roll! */
+ mov (a53_armed+0x40000000),d0
+ cmp 1,d0
+ beq .Lpw_live
+ /* S1 permanently retires the boot hint. Capture also clears armed
+  * before publishing job_ready and must not switch power in that gap. */
+ movbu (a53_done),d0
+ cmp 0,d0
+ bne 99f
+ mov (SECBITS),d0
+ and 0x3ff,d0
+ cmp 0x3ff,d0
+ bne 99f
+ movbu (UI_PSW),d0
+ cmp 2,d0
+ bne .Lpw_off
+ movhu (LG_GUI),d0
+ cmp 0x0801,d0
+ bne 99f
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ bne 99f
+ mov (MS_A),d0
+ cmp 61440,d0
+ beq .Lpw_live
+ mov (MS_B),d0
+ cmp 61440,d0
+ beq .Lpw_live
+ mov (MS_C),d0
+ cmp 61440,d0
+ bne .Lpw_off
+.Lpw_live:
  movbu (PH_HAVE),d0
  cmp 1,d0
  bne .Lpw_off
@@ -885,6 +1057,51 @@ a53_bg_poll:
  cmp 0,d0
  bne .Lpw_off
 .endif
+ mov (a53_armed+0x40000000),d0
+ cmp 1,d0
+ beq .Lpw_slot
+ movbu (a53_done),d0
+ cmp 0,d0
+ bne 99f
+ call a53_boot_roll,[d2,d3,a2,a3],20
+ cmp 1,d0
+ bne .Lpw_off
+ /* Probe DAT once on the worker. Recheck eligibility on the next poll
+  * before asking for power. S1 still probes independently on failure. */
+ mov (a53_boot_dat+0x40000000),d0
+ cmp 1,d0
+ beq .Lpw_boot_ready
+ cmp 0,d0
+ bne 99f
+ mov a53_uu_path,a0
+ mov gd_mode,a1
+ call fopen,[],4
+ mov 2,d0
+ cmp 0,a0
+ beq .Lpw_dat_result
+ call fclose,[d2,a2,a3],16
+ mov 1,d0
+.Lpw_dat_result:
+ mov d0,(a53_boot_dat+0x40000000)
+ bra 99f
+.Lpw_boot_ready:
+ /* Do not adopt a chip that another camera service already powered up. */
+ movbu (0xa32a8749),d0
+ cmp 0,d0
+ bne 99f
+ movhu (a53_pwr_qid),d0
+ exth d0
+ cmp 0,d0
+ ble 99f
+ movbu (a53_done),d0
+ cmp 0,d0
+ bne 99f
+ /* One speculative wake per boot. Never keep poking a slow or absent
+  * device. S1 can retry immediately if the power status is still cold. */
+ mov 3,d0
+ mov d0,(a53_boot_dat+0x40000000)
+ bra .Lpw_request
+.Lpw_slot:
  mov (ph_cur_slot),d0
  cmp 0,d0
  blt .Lpw_off
@@ -894,25 +1111,34 @@ a53_bg_poll:
  movbu (d0,a0),d1
  cmp 1,d1
  bne .Lpw_off
- /* Active roll is a physical PHF roll -> pre-warm A53 compute-only after 1.5s idle debounce */
+ /* Request compute-only power on the first idle poll after S1. Only a
+  * failed power-up needs the 1.5 s backoff. Leave the shutter task free. */
  movbu (0xa32a8749),d0
  cmp 0,d0
  beq .Lpw_wait
+ clr d0
+ mov d0,(a53_pw_cnt+0x40000000)
  mov 1,d0
  mov d0,(a53_pw_state+0x40000000)
  bra 99f
 .Lpw_wait:
  mov (a53_pw_cnt+0x40000000),d0
- inc d0
+ cmp 0,d0
+ beq .Lpw_start
+ add -1,d0
  mov d0,(a53_pw_cnt+0x40000000)
- cmp 15,d0
- bcs 99f
+ bra 99f
+.Lpw_start:
+ mov 14,d0
+ mov d0,(a53_pw_cnt+0x40000000)
+.Lpw_request:
  clr d0
  mov d0,(a53_film_loaded+0x40000000)
  movhu (a53_pwr_qid),d0
  exth d0
  mov 1,d1
  mov 0,a0
+a53_compute_wake:
  call a53_pwr_sync,[d2,d3,a2,a3],72
  mov 1,d0
  mov d0,(a53_pw_state+0x40000000)
@@ -1277,6 +1503,8 @@ a53_copy_exif_done:
  cmp 2,d0
  beq 32f
  call FLUSH,[d2,d3],16              /* refresh CPU0/DISPLAY cache to see A53's Kodak Gold print! */
+ mov (20,sp),a0
+ call a53_hd_publish,[],0
  mov 2,d0
  mov d0,(A53_PREV_STAGE)
 32:
@@ -1630,6 +1858,8 @@ a53_copy_exif_done:
  sub d1,d0
  and 0x7fffffff,d0
  mov d0,(116,a3)                    /* diag.us_jpg_save */
+ mov (20,sp),a0
+ call a53_time_saved,[],0           /* require a complete write and an acknowledged slot */
 
 44:
  /* Wait for silky 30fps optical enlarger curtain sweep (A53_SWEEP >= 16, ~0.5s)
@@ -1648,32 +1878,57 @@ a53_copy_exif_done:
  call sdl_dly_tsk,[d2,a2,a3],16
  add -1,d2
  bne 440b
+ /* If the panel stopped during the reveal, resume on the still. */
+ mov 16,d0
+ mov d0,(A53_SWEEP)
 442:
  mov 700,d0
  call sdl_dly_tsk,[d2,a2,a3],16
 441:
- /* Disarm display overlay & wait 80ms (>2 frames) BEFORE freeing Pool-3 -> 100% memory-safe! */
- clr d0
- mov d0,(A53_PREV_PTR)
- mov d0,(A53_PROG)
- mov d0,(CC_REVIEW)
+ mov 2,d0                          /* keep sdk_darkroom_busy true after PROG clears */
+ mov d0,(a53_job_ready+0x40000000)
+ call a53_screen_retire,[d2,d3],12
  mov 80,d0
  call sdl_dly_tsk,[d2,a2,a3],16
-
- /* Cleanly free the 44 MiB Pool-3 buffer */
- mov 1,d0
- mov d0,(4,sp)
- mov 1454,d0
- mov d0,(8,sp)
  mov (100,a3),d0
- mov 2,d1
- mov a53_pool_name,a0
- mov 3,a1
- call s2_pool_free,[d2,d3,a2,a3],36
+ mov d0,(A53_DEFERRED)
 
  /* Phase 5: Keep Cortex-A53 WARM across consecutive Film & Shift shots (zero reboot/unpack delay!) */
  clr d0
  mov d0,(60,a3)
+
+a53_drain:
+ /* A stopped histogram can leave a latched frame. Retry from lg_wk
+  * without blocking it or rearming capture while DMA still owns RAW. */
+ mov (A53_DEFERRED),d2
+ cmp 0,d2
+ beq .Ldrained
+ mov d2,d0
+ cmp 0x80000000,d0
+ bcc 1f
+ add 0x40000000,d0
+1:
+ call a53_hd_busy,[d2],8
+ cmp 0,d0
+ bne 99f
+ mov 1,d0
+ mov d0,(4,sp)
+ mov 1454,d0
+ mov d0,(8,sp)
+ mov d2,d0
+ mov 2,d1
+ mov a53_pool_name,a0
+ mov 3,a1
+ call s2_pool_free,[d2,d3,a2,a3],36
+ clr d0
+ mov d0,(A53_DEFERRED)
+.Ldrained:
+ /* Only lg_wk writes the DCF path / diag / report. Snapshot the timing
+  * registers before rearming. Another RAW may arrive during metadata I/O. */
+ mov A53_DIAG_UC,a3                 /* also on a deferred retry, in a fresh frame */
+ call a53_rearm,[d2,d3,a2,a3],24   /* d0 elapsed us (-1 absent), d1 EXIF update OK */
+ mov d0,(12,sp)
+ mov d1,(16,sp)
 
  /* Phase 6A: Save 128-byte A53BENCH.BIN */
  mov a53_bin_path,a0
@@ -1716,6 +1971,21 @@ a53_copy_exif_done:
  mov a53_s_jsav,a0
  call a53_put_str,[],0
  mov (116,a3),d0                    /* us_jpg_save */
+ call a53_put_u32,[d2,d3],24
+ mov a53_s_elapsed,a0
+ call a53_put_str,[],0
+ mov (12,sp),d0
+ cmp -1,d0
+ beq .Ls2_unavailable
+ call a53_put_u32,[d2,d3],24
+ bra .Ls2_status
+.Ls2_unavailable:
+ mov a53_s_na,a0
+ call a53_put_str,[],0
+.Ls2_status:
+ mov a53_s_exif,a0
+ call a53_put_str,[],0
+ mov (16,sp),d0
  call a53_put_u32,[d2,d3],24
  mov a53_s_off,a0
  call a53_put_str,[],0
@@ -1819,12 +2089,99 @@ a53_copy_exif_done:
  call fclose,[d2,a2,a3],16
 
 98:
- clr d0
- mov d0,(A53_PROG)                  /* clear progress bar & unlock shutter! */
- mov 1,d0
- mov d0,(a53_armed+0x40000000)      /* re-arm for next shot! */
 99:
  ret [d2,d3,a2,a3],64
+
+/* Only accept an acknowledged pair in the current Pool-3 allocation.
+ * No display address is supplied by the external renderer. */
+a53_hd_publish:
+ clr d1
+ mov (152,a0),d0
+ cmp 0x48444f4b,d0
+ beq 2f
+ cmp 0x53574f4b,d0                  /* both panels and all sweep steps flushed */
+ bne 1f
+ mov 1,d1
+2:
+ mov a0,d0
+ sub A53_CTRL_OFF,d0
+ cmp 0xa0000000,d0
+ bcs 1f
+ cmp 0xb8000000-A53_HD_SIZE,d0
+ bhi 1f
+ btst 127,d0
+ bne 1f
+ mov d1,(A53_HD_SEQ)
+ mov d0,(A53_HD_BASE)
+1:
+ ret [],0
+
+a53_hd_busy:
+ /* Check pending and latched addresses across the entire retired pool,
+  * including a mid-sweep panel switch. Skip stopped channel latches. */
+ lsr 4,d0
+ mov 0x9bb88000,a0
+ mov 0x9bb90000,a1
+ .macro A53_DMA_CHECK off
+ mov (0x60+\off,a0),d1
+ btst 16,d1
+ beq .Ldr_dma_next\@
+ mov (0x394+\off,a0),d2
+ sub d0,d2
+ cmp A53_HD_SIZE/16,d2
+ bcs .Ldr_dma_busy
+.Ldr_dma_next\@:
+ .endm
+.Ldr_dma_panel:
+ mov (0x60,a0),d1
+ cmp 0,d1
+ beq .Ldr_dma_step
+ A53_DMA_CHECK 0
+ A53_DMA_CHECK 0x2000
+.Ldr_dma_step:
+ cmp a1,a0
+ beq .Ldr_dma_free
+ mov a1,a0
+ bra .Ldr_dma_panel
+.Ldr_dma_busy:
+ mov 1,d0
+ ret [d2],8
+.Ldr_dma_free:
+ clr d0
+ ret [d2],8
+
+/* Cancel in-flight publications under the same lock as fs_tick and
+ * the GUI handoff. Keep the alias valid until overlay_native restores
+ * even a partially disabled IMG2 descriptor. */
+a53_screen_retire:
+ clr d0
+ call LOCK,[d2],8
+ mov d0,d2
+ clr d0
+ mov d0,(A53_PREV_PTR)
+ mov d0,(A53_PROG)
+ mov d0,(A53_EVF_PAGE)
+ mov d0,(CC_REVIEW)
+ mov (FS_EPOCH),d0
+ inc d0
+ mov d0,(FS_EPOCH)
+ mov (A53_HD_BASE),d3
+ cmp 0,d3
+ beq 3f
+ lsr 4,d3
+ mov (FS_OWNER+68),d0
+ sub d3,d0
+ cmp A53_HD_SIZE/16,d0
+ bcc 2f
+ call fs_release,[d2,d3,a2,a3],20
+2:
+ clr d0
+ mov d0,(A53_HD_BASE)
+ mov d0,(A53_HD_SEQ)
+3:
+ mov d2,d0
+ call UNLOCK,[d2],8
+ ret [d2,d3],12
 
 /* ----------------------------------------------------------------------------
  * a53_build_raw_prev: `call a53_build_raw_prev,[d2,d3,a2,a3],56`
@@ -2280,8 +2637,8 @@ a53_c41_neg_word:
  *   a1 = YC422 page buffer (320x240 scaled FULL-SCREEN by IMG2!), d0 = prog (1..100).
  * Mode C: Real C-41 Orange-Mask Negative -> Bleach/Fix -> Optical Enlarger Curtain Sweep!
  *   - Case 0 (A53_PREV_PTR == 0): Dark unexposed C-41 film base + fine live silver grain.
- *   - Case 1 (A53_PREV_STAGE == 2 && A53_SWEEP >= 48): 100% spotless Kodak Gold 200 print.
- *   - Case 2 (A53_PREV_STAGE == 2 && A53_SWEEP < 48): 30fps curved glowing warm-white
+ *   - Case 1 (A53_PREV_STAGE == 2 && A53_SWEEP >= 16): 100% spotless Kodak Gold 200 print.
+ *   - Case 2 (A53_PREV_STAGE == 2 && A53_SWEEP < 16): 30fps curved glowing warm-white
  *     optical enlarger curtain sweeping left -> right, optically inverting the crisp C-41
  *     orange negative into the final Kodak Gold 200 positive in real time!
  *   - Case 3 (A53_PREV_STAGE == 1): Uneven organic developer clouds revealing the C-41
@@ -2928,7 +3285,12 @@ a53_gamma256:
  * ---------------------------------------------------------------------------- */
 a53_done:      .byte 0
  .balign 4
+a53_edge:      .long 0
 a53_prog:      .long 0
+a53_evf_page:  .long 0
+a53_hd_base:   .long 0
+a53_hd_seq:    .long 0
+a53_deferred:  .long 0
 a53_prev_ptr:  .long 0
 a53_prev_stage:.long 0
 a53_frame_cnt: .long 0
@@ -2945,9 +3307,10 @@ a53_armed:     .long 0
 a53_film_loaded:.long 0
 a53_pw_state:  .long 0
 a53_pw_cnt:    .long 0
+a53_boot_dat:  .long 0              /* 0 unchecked, 1 present, 2 missing, 3 wake attempted */
 a53_multi_mode:.long 0
 a53_cap_slot:  .long -1
-a53_job_ready: .long 0
+a53_job_ready: .long 0              /* 0 idle or rendering under PROG, 1 queued, 2 draining */
 a53_bg_delay:  .long 0
 a53_cap_raw:   .long 0
 a53_dma_us:    .long 0
@@ -2997,7 +3360,10 @@ a53_dcf_prof:  .space 16
 a53_diag:      .space 128
  .balign 64
 a53_mn_lut:    .space 256
- .balign 4
-a53_txt_buf:   .space 512
  .balign 64
 a53_rep_buf:   .space 512
+ .include "a53_time.inc"
+ .ifdef OM3_AIRDROP
+
+.include "airdrop_mn.inc"
+ .endif

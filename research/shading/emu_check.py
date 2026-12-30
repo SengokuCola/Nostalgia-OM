@@ -18,7 +18,7 @@ import numpy as np
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / 'firmware'))
-sys.path.insert(0, str(REPO / 'tools' / 'test'))
+sys.path.insert(0, str(REPO / 'tests'))
 import shading  # noqa: E402
 from emu_test import elf_symbols  # noqa: E402
 

@@ -13,7 +13,7 @@ here = Path(__file__).resolve().parent
 revision = 'b38582e175208989cdf3b93f777408d689ff086f'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--archive', type=Path, help='use a previously downloaded reference source ZIP')
-parser.add_argument('--out', type=Path, default=here.parents[1] / 'webapp/src/data/sunlit.lut')
+parser.add_argument('--out', type=Path, default=here.parents[1] / 'spectra/src/data/sunlit.lut')
 args = parser.parse_args()
 
 

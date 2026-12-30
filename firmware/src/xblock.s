@@ -166,6 +166,7 @@ xb_cap:
  movbu d0,(xb_ownf)
  clr d0
  movbu d0,(xb_gt)                 /* no camera grain unless a plain COLOR look with Grain below */
+ movbu d0,(FD_G)                  /* #91: not a photo with our grain unless a COLOR look with Grain below */
  .if XB_SH
  movbu d0,(VG_LVL)                /* gentler Shading: no vignette unless this still's Shading is taken over below */
  .endif
@@ -180,6 +181,9 @@ xb_cap:
  call xb_slot,[d2,d3],12
  cmp 0,a1
  beq 7f
+ movbu (53,a1),d0                 /* #91: Grain on this COLOR -> its photo takes our grain texture (xb_wl): the editor's
+                                     fd_dec gives it the Detail processing where the camera chose Drive Priority's */
+ movbu d0,(FD_G)
  mov (a2),d1                      /* (data registers only: `movbu (d8,An),Am` misread on the camera) */
  .if XB_FX
  call xb_own,[],0                 /* v0.25: COLOR k's own Glow / Art Effect (no film) are not used: no row for them */
@@ -699,30 +703,22 @@ xb_gs:                           /* `calls` (0,sp) = return, a0 = job */
  clr d0
  bra 10f
 80:
+ /* #114: reject non-COLOR ART BKT jobs before any film pass. */
  mov (4,sp),a0
  mov (10276,a0),a0
  cmp 0,a0
- beq 82f
+ beq 90f
  mov (5352,a0),d0
  cmp 11,d0
- bne 82f
+ bne 90f
  call STYLE_SLOT,[d2,d3,a2,a3],28
  mov d0,(32,sp)
-82:
- mov (32,sp),d0
  btst 32,d0
  bne 821f
  call xb_sunlit,[],0
  cmp 0,d0
  beq 81f
 821:
- mov (4,sp),a0
- mov (10276,a0),a0
- cmp 0,a0
- beq 81f
- mov (5352,a0),d0
- cmp 11,d0                        /* only the developed COLOR photo */
- bne 81f
  /* Pack Sunlit params into (28,sp): b0..7=1, b8..15=grain(0..3), b16..23=sharp(s8). */
  movbu (53,a1),d0
  and 3,d0

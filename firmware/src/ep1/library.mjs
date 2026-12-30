@@ -33,6 +33,9 @@ export function libraryOps(blocks,compile){
   reserve(0x6f1b7f10,0xf0);
   const symbols={...library,menu:0x6f3c6dc7,menu_return:0x6f332c13,
     get_info:0x6f34ca1e,set_info:0x6f39524f,set_multi:0x6f394801,move_return:0x6f39527d,
+    set_timer:0x6f351c97,event_noop:0x6f3915ed,
+    filmbox_off:0xaf5e7fd0,filmbox_stock:0xaf5e7fd4,filmbox_ok_hold:0xaf5e7fd8,filmbox_fn_seen:0xaf5e7fdc,
+    rows_base:0x6f33444c,
     convert:0x6f1b6780,render:0x6f1b6790,validate:0x6f1b3085,
     event_return:0x6f3911ca,loop_test:0x6f1b3421,flush:0x6f1f74f7};
   const code=compile(hex(entry-base),Object.entries(symbols).map(([k,v])=>k+' = '+hex(v)+';').join('\n    '));

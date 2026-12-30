@@ -9,6 +9,22 @@
  * Hardware register accesses match native E147 0x60211e1c.
  */
 
+/* The immutable reveal frames and final stills have the same lifetime rules as picker pages. */
+ .macro OV_STILL reg,hit
+ .ifdef OM3_A53_BENCH
+ mov (A53_HD_BASE),d2
+ cmp 0,d2
+ beq .Lstill_end\@
+ lsr 4,d2
+ cmp d2,\reg
+ bcs .Lstill_end\@
+ add A53_HD_SIZE/16,d2
+ cmp d2,\reg
+ bcs \hit
+.Lstill_end\@:
+ .endif
+ .endm
+
 .global overlay_native
 overlay_native:
  mov a0,(4,sp)
@@ -46,6 +62,7 @@ overlay_native:
  lsr 4,d2
  cmp d2,d1
  beq ov_check_spos
+ OV_STILL d1,ov_check_spos
 8:
  mov (8,a0),d1
  and 1,d1
@@ -94,6 +111,7 @@ ov_disabled:
  lsr 4,d2
  cmp d2,d1
  beq 1f
+ OV_STILL d1,1f
 8:
  bra 2f
 1:
@@ -267,6 +285,7 @@ ov_lost:
  lsr 4,d2
  cmp d2,d0
  beq 1f
+ OV_STILL d0,1f
 8:
  bra 2f
 1:

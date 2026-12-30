@@ -737,7 +737,7 @@ Stock: OLY_E_147_1100_0000_0000.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   the camera), `experiment/grain-cpu-colour` (parked grain test 4). Old `v022-sharp` branch on GitHub is stale
   (same as v0.22); the owner may delete it.
 - Repo now holds the whole lab: this notebook, tools, emulator scripts, archives, `CLAUDE.md`,
-  `research/setup.sh` (asks for the owner's firmware file; tested from scratch), `docs/FILM_SIMULATION_ROADMAP.md`,
+  `research/setup.sh` (asks for the owner's firmware file; tested from scratch), `docs/design/FILM_SIMULATION_ROADMAP.md`,
   `docs/PHOTO_TO_LOOK.md`. The claude.ai Project "Om3 Firmware Build" has matching custom instructions.
 - The official firmware file stays on the owner's Mac (too large for chat or Project uploads, 30 MB limit): link the
   session to the Mac or have it attached.
@@ -906,7 +906,7 @@ Stock: OLY_E_147_1100_0000_0000.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   after reading key 0x9719). xb_nm gets +1; Extras wheel NR 0..4 with a new "NR High" label (LABELS.BIN n 27, all later
   first-label indexes +1). A look with NR Camera shows the camera's own Noise Filter on the row (getter 0x60063380,
   key 38681); choosing on the row writes the look.
-- Control Panel (webapp, this branch only; not published): NR Camera / Off / Low / Std / High; High needs the new
+- Control Panel (spectra, this branch only; not published): NR Camera / Off / Low / Std / High; High needs the new
   "v0.23 (test builds)" firmware choice, else it is written as Std. E-P7 packs write high as standard.
 - Emulator: both rows step through their choices, titles follow, the left column shows the chosen icon, Camera shows
   the camera's Standard; Sharpness and Film Grain unchanged. Not checked in the emulator: the Extras wheel's label
@@ -1880,7 +1880,7 @@ Stock: OLY_E_147_1100_0000_0000.BIN sha 8c133084…696d, main 5e8d376e…7d59.
   7 Ultramax 400, 8 Pro 400H, 9 Velvia 50, 10 Superia 400, 11 ColorPlus 200, 12 CineStill 400D, 13 Fuji C200,
   14 Ektachrome E100, 15 Reala 100, 16 Provia 100F, 17 Vision3 250D (250D / 50D), 18 Fuji Eterna, 19 Astia 100F,
   20 Agfa Ultra 100. FILM n = LOOKS.BIN record n - 1 (COLOR (n - 1) / 5 + 1, look (n - 1) % 5 + 1).
-- webapp/scripts/films.py: the 20 recipes rewritten at the top of FILMS (single sectors where it matters, e.g. skin
+- spectra/scripts/films.py: the 20 recipes rewritten at the top of FILMS (single sectors where it matters, e.g. skin
   = O, OR; WB A-B / G-M, Blacks / Whites, Contrast, Shadows / Midtones / Highlights, Sharp); `CAMERA` = the order
   (om3films.json 'camera'). Renamed: Fuji 400H -> Pro 400H, Superia Reala -> Reala 100 (aliases keep older looks'
   film). New: Fuji Eterna (the motion-picture film; 'Eterna' stays as Fujifilm's cinema mode). No grain, Glow /
@@ -2059,7 +2059,7 @@ Stock: OLY_E_147_1100_0000_0000.BIN sha 8c133084…696d, main 5e8d376e…7d59.
 
 ### The 20 film sims: tuning draft 1 (2026-11-09)
 - The owner tuned the 20 in the Control Panel from colour checker photos (fixed light, one photo per film) and sent the
-  set as a looks link. Taken into `webapp/scripts/films.py` as `TUNED` (hue / light / sat, WB, tone, split): the
+  set as a looks link. Taken into `spectra/scripts/films.py` as `TUNED` (hue / light / sat, WB, tone, split): the
   recipe still gives Contrast, `SHARP` the Sharp, and a film without a split in the link keeps its recipe's.
 - Owner's choices (2026-11-09): Contrast and Sharp were 0 in the link (six names were shortened the way the old share
   codes did, which drop those settings), so the old values stay; Gold 200's Sharp −1 was set by the owner and is kept.
@@ -2089,7 +2089,7 @@ Stock: OLY_E_147_1100_0000_0000.BIN sha 8c133084…696d, main 5e8d376e…7d59.
 ### fernandezk26's fork: SD loading without a half-press, and the EDITS.BIN bad-bytes bug (2026-11-09)
 Fork: github.com/fernandezk26/camera-stuff (Apache-2.0), branches `sdload/v0.26.1` (tag v0.26.1.1), `wbrecall/v0.26.2`,
 `wbrecall/v0.26.3`. By their own notes everything there is emulator only.
-- **SD loader** (their commit 3ec4ff8, taken as is; `docs/SD_LOADER.md`): a worker task (SDLOAD, priority 56, 2 KiB)
+- **SD loader** (their commit 3ec4ff8, taken as is; `research/archive/sdload/README.md`): a worker task (SDLOAD, priority 56, 2 KiB)
   polls every ~100 ms until the section masks and the card word allow a load, then wakes the HLS_EVENT task, which runs
   our own `pr_gate` (same once-per-power-on gate as the half-press). Hooks 0x60af0fb9 and 0x60af101c (stock calls).
   `nm_load` / `nm_pick` / `nm_path` moved from ext4 to ext11 for room.
@@ -2255,7 +2255,7 @@ Fork: github.com/fernandezk26/camera-stuff (Apache-2.0), branches `sdload/v0.26.
 ### Control Panel: colour chart "light box" (2026-11-09, branch feature/chart-lightbox; not published yet)
 - Owner: a colour chart whose light can be changed (sun angle, brightness, shadow / cloudy, street lamp, fluorescent)
   and camera WB options "like in camera so we can see the film sims at different K values".
-- Built: `webapp/src/lightbox.ts` (drawn 12 x 5 chart: greys, the 12 wheel hues at three strengths, skin tones,
+- Built: `spectra/src/lightbox.ts` (drawn 12 x 5 chart: greys, the 12 wheel hues at three strengths, skin tones,
   everyday colours; light = Kelvin + green/magenta tint + colour-showing factor; camera WB = Auto / Sunny 5300 /
   Shadow 7500 / Cloudy 6000 / Incandescent 3000 / Fluorescent 4000 / Flash 5500 / CWB 2000-14000 K; sun height sets
   the sun's Kelvin; Shadow puts part of the chart in blue skylight; lamps fall off from the centre). A thumbnail
@@ -2265,7 +2265,7 @@ Fork: github.com/fernandezk26/camera-stuff (Apache-2.0), branches `sdload/v0.26.
   Fluorescent 4000, WB Flash 5500). Custom Kelvin: a typed field (2000-14000) next to the slider (owner's ask).
 - Sun: a time-of-day arc in place of the height slider (owner's ask: "an arc with times on it, noon at the very
   center"): 6 AM to 6 PM in 15-minute steps, height = 70° x sin, Kelvin from the height (2500 K at the horizon,
-  5500 K at noon); the Shadow comes from the right until noon, from the left after. Tests: `webapp/tests/lightbox.test.ts`. Waiting for the owner's approval
+  5500 K at noon); the Shadow comes from the right until noon, from the left after. Tests: `spectra/tests/lightbox.test.ts`. Waiting for the owner's approval
   of the look before it goes into `looklab/`.
 - **Published 2026-11-09** (owner: "I love this! Lets publish it but make it the default image"): the chart is the
   first picture and the first thumbnail; `looklab/` rebuilt on `main`.
@@ -2776,7 +2776,7 @@ Fork: github.com/fernandezk26/camera-stuff (Apache-2.0), branches `sdload/v0.26.
   nibble each (value & 15; unsigned: 36, 48..51, 53, 55), two to a byte, base64url, no padding (`ex_cd1`; reference
   `firmware/cd1.py`). The Control Panel reads it back (`recordFromCd1` / `lookFromCd1` / `encodeCd1` in om3.ts):
   pasted into the import box, or a camera JPEG opened with the file button (it finds "Caduceus ... cd1." in the
-  file's first 256 KB); the film lands like a shared op1_ look. Tests: webapp/tests/cd1.test.ts.
+  file's first 256 KB); the film lands like a shared op1_ look. Tests: spectra/tests/cd1.test.ts.
 - om-emu: CRT -> FILM 3: "Caduceus FILM 3 Kodachrome 64 cd1.EAAA_wERAP8A_w__MUQRMxAAEQ8CAOAAABAGEBA", equal to
   cd1.encode of that record from the card's LOOKS.BIN, and it decodes back to the same 57 bytes. Bug on the way: ex_cd1
   first called after a2 had become the EXIF block (a fault loop in om-emu); now right after the name, while a2 = P.
@@ -2808,7 +2808,7 @@ Fork: github.com/fernandezk26/camera-stuff (Apache-2.0), branches `sdload/v0.26.
   older reader skips them, a newer one reads an old code as off); only a change that cannot follow that is om3.2.
   The camera is in the name (owner asked about the E-P7): an E-P7 code would be its own (e.g. ep7.1.) with the same
   text layout. Spec: docs/PHOTO_CODE.md; reference firmware/photocode.py (cd1.py removed); Control Panel
-  recordFromPhotoCode / lookFromPhotoCode / encodePhotoCode, tests webapp/tests/photocode.test.ts.
+  recordFromPhotoCode / lookFromPhotoCode / encodePhotoCode, tests spectra/tests/photocode.test.ts.
 - om-emu: FILM 19 picked on the super control panel -> "Caduceus FILM 19 Astia 100F om3.1.AAAAAAAAAQAAAAAADwAAEQAAAAAPABDwABAAAAAAAAA"
   (77 characters), equal to photocode.encode of that record; decodes back to the same 64 bytes.
 - Proposal for cakelesscoder (not sent; the owner's call): see the reply of 2026-11-11 and docs/PHOTO_CODE.md.
@@ -3601,7 +3601,7 @@ Fork: github.com/fernandezk26/camera-stuff (Apache-2.0), branches `sdload/v0.26.
   many photos washed out each film's character (e.g. Portra 400 v6: Contrast +1, Highlights +2, no split, where the film
   is soft). Owner's choices: signature looks; 5 first (Portra 400, Kodachrome 64, CineStill 800T, Velvia 50, Gold 200),
   then all 20 ("Yes, do all 20"); a film may carry its WB mode and Halation where it is known for them.
-- `webapp/scripts/films.py` SIGNATURE: a trait recipe per camera film that replaces the recipe and GRADED; new keys
+- `spectra/scripts/films.py` SIGNATURE: a trait recipe per camera film that replaces the recipe and GRADED; new keys
   `bal` (Tone Balance), `halo` (Halation), `wbmode`; split toning in halves (v0.28); Blacks / Whites to ±7. Film / filmLook
   carry tone_balance, halation, film_wb. CineStill 800T: Custom WB 3200 K, Halation 3, teal shadows / warm highlights
   (blue in daylight, true under lamps); CineStill 400D: Halation 2. Our own designs from public descriptions (no LUTs).
@@ -3766,13 +3766,13 @@ M's unused tail survived two battery pulls on the owner's OM-3, the camera's own
   321,613 bytes changed), LOOKS.BIN b7b6dabb… (v7 films, selection 0), DEBUG.TXT and the photo code kit as v0.28, no card
   files. `patch.py --release v0.29-beta` makes E1479999.BIN b75ae112… (= the build) and only DCOLYMP; v0.28 still makes
   d7f13db0… with its card files.
-- Control Panel: rebuilt into `looklab/` on this branch (v7 films; v0.29 wording in Install and Export); webapp tests pass.
+- Control Panel: rebuilt into `looklab/` on this branch (v7 films; v0.29 wording in Install and Export); spectra tests pass.
 
 ## v0.29: which films (owner, 2026-11-13)
 - Two redesigns of the camera's 20 existed: the signature looks (v7, above; camera-tried on the owner's OM-3 since
   2026-11-12, shipped as v0.29-beta's optional LOOKS.BIN) and the colour-matched films (below; live in the Control Panel
   since 2026-11-13, not camera-tested). Owner: **v0.29 ships the colour-matched 20.** The v7 recipes stay in the history
-  (commits fcd1e05, dcb329e, 88042b1); `webapp/scripts/films.py` is the colour-matched one.
+  (commits fcd1e05, dcb329e, 88042b1); `spectra/scripts/films.py` is the colour-matched one.
 
 ## Colour-matched films (2026-11-13; analysis / camera model, not shot)
 
@@ -3788,7 +3788,7 @@ split; Contrast kept >= 0; clipped scan patches barely count).
 - New films (the reference has them, the list didn't): Fujifilm 400, Natura 1600, NHG II 800, NPS 160, Pro 160S
   (67 films now). Descriptions are ours, partly from what their charts show.
 - New film-browser filters: "Colour matched" (these 18, also tagged in the list) and "Hand-tuned" (the other 49,
-  designed from public descriptions). `matched` flag from `MATCHED` in `webapp/scripts/films.py`.
+  designed from public descriptions). `matched` flag from `MATCHED` in `spectra/scripts/films.py`.
 
 Double check (2026-11-13), two models: (1) grade.py, (2) the Control Panel's own camera-fitted preview run over the
 chart (an independent model). Both say all 13 existing films get closer to their film chart. Preview, mean colour
@@ -3799,7 +3799,7 @@ Velvia: the two models disagree (skin and sky blue); the camera can't turn the c
 The camera chart shoot decides. Portra 400's grey tint: preview says slightly warmer than the film (2.6 -> 3.0).
 
 - The camera's 20 changed (owner, 2026-11-13): the 18 colour-matched films + CineStill 800T and Kodachrome 64, in
-  `CAMERA` (`webapp/scripts/films.py`), the README table and the default-bank test. Dropped from the 20 (still in the
+  `CAMERA` (`spectra/scripts/films.py`), the README table and the default-bank test. Dropped from the 20 (still in the
   list): Ultramax 400, CineStill 400D, Reala 100, Vision3 250D, Fuji Eterna, Astia 100F, Agfa Ultra 100.
 - Test file: LOOKS_CP2.BIN (sha256 774b36bc…), the new 20 (LOOKS_CP1.BIN, 87c84364…, was the old 20 with 11 regraded).
 - Next: owner shoots the chart with it (as for v6); measure, then keep, adjust or drop per film.
@@ -3809,7 +3809,7 @@ The camera chart shoot decides. Portra 400's grey tint: preview says slightly wa
 ## v0.29 released (2026-11-13)
 - Owner: "lets push .29" after v0.29-beta; the films: the colour-matched 20 from main (not the beta's signature v7).
 - `release/v0.29` = origin/main (13a2256's wheel fix, the colour-matched films, LUT import) + `feature/films-in-camera`;
-  film files taken from main; README without the branch banner, Latest v0.29; Control Panel rebuilt (webapp tests pass).
+  film files taken from main; README without the branch banner, Latest v0.29; Control Panel rebuilt (spectra tests pass).
 - Firmware: f2 renamed "v0.29 (camera-tested f2 build)" (same length; byte diff: only the name, the tag, the built-in
   GUIDES CRC / tag). `releases/v0.29`: patch.json (158 runs, 321,613 bytes), LOOKS.BIN ee3f1bde… (colour-matched 20),
   DEBUG.TXT and the kit as v0.28. `patch.py` (no --release) makes v0.29 = E1479999.BIN cd99362c… and only DCOLYMP.
@@ -3836,7 +3836,7 @@ The camera chart shoot decides. Portra 400's grey tint: preview says slightly wa
 - Report (#38, v0.29): with no card in the camera the Picture Mode list shows no films; the films load only at the first
   half-press. The owner's camera loaded them with a reformatted card (2026-11-13).
 - Cause (analysis): `pr_gate` still ends with the medium check from probe 2 (one of 0x603692f8 / 0x60369300 /
-  0x60369308 == 0xF000, MOUNT OK; 0x60369308 is the kind-4 medium, the card slot, docs/SD_LOADER.md). With no card
+  0x60369308 == 0xF000, MOUNT OK; 0x60369308 is the kind-4 medium, the card slot, research/archive/sdload/README.md). With no card
   mounted it returns without claiming STATE, at every shutter event, so `sd_load` never runs: no P, no films, though
   they are in M's block. Which word, if any, reads 0xF000 with the slot empty is not known on the camera.
 - om-emu can't take the card out on E147 (`card_input`: no HLS media side for this model), and its medium words are
@@ -5012,7 +5012,7 @@ pictures `firmware/rgbpics.py`, exact model `research/rgbcurves/model.py`.
 
 ## v0.30 test 9: CURVES.BIN, each film's built-in curves and mix (2026-11-15; emulator only)
 - **Owner's choice "New card file"** (how people updating to v0.30 get LookLab's 20 films regraded with curves + mix,
-  `webapp/scripts/films.py` CURVES_MIX): LOOKS.BIN has no room and the camera takes only a film set it never had, so a
+  `spectra/scripts/films.py` CURVES_MIX): LOOKS.BIN has no room and the camera takes only a film set it never had, so a
   file of its own. Format: `docs/FORMATS.md` "CURVES.BIN v1" (432 B, 'OM3K'); `card/mkcurves.py` writes it; sent to the
   LookLab session for its export. Each entry carries the CRC-32 of the LOOKS record it was made for (as EDITS records).
 - **Firmware (`firmware/src/curvesfile.inc`, ext11; 63,872 / 65,536, ext12 261,488 / 262,144):**
@@ -5044,7 +5044,7 @@ pictures `firmware/rgbpics.py`, exact model `research/rgbcurves/model.py`.
     targets moved; hooks.json updated after that review.
 - **Sample for test 9:** LookLab's camera 20 (om3films.json rgb + mix, recipes otherwise unchanged from main) against
   releases/v0.29.5/LOOKS.BIN: sha256 4c009f9c…2291 (20 matched in om-emu).
-- **LookLab's export (LookLab session, 2026-11-15):** `webapp/src/curvesbin.ts` writes OM3MOD/CURVES.BIN with LOOKS.BIN
+- **LookLab's export (LookLab session, 2026-11-15):** `spectra/src/curvesbin.ts` writes OM3MOD/CURVES.BIN with LOOKS.BIN
   (Save to the SD card, the card zip, and a button of its own, for firmware "v0.28 or later"); for the standard 20 its
   bytes equal the sample (4c009f9c…2291). Branch feature/looklab-rgb-curves 0cfcfc7 (local).
 
@@ -5366,7 +5366,7 @@ Owner: "yes, build the noise filter fix" (the row's '*' follows the camera's own
 ## LookLab: RGB curves and colour mix (2026-11-15; feature/looklab-rgb-curves; browser-checked, not live)
 - Owner: RGB curves are camera-tested (feature/rgb-curves test 4), colour mix is coming: update LookLab, as a private
   test page (claude.ai artifact) first.
-- `webapp/src/curves.ts`: the camera's curve maths (research/rgbcurves/model.py, test 4: 5 points at 0 / 25 / 50 / 75 /
+- `spectra/src/curves.ts`: the camera's curve maths (research/rgbcurves/model.py, test 4: 5 points at 0 / 25 / 50 / 75 /
   100 %, step 48), bit for bit (vitest against the model's values). The preview adds it in split toning's pass
   (`bendSplit`), then the clamp and running max, as st_run. Looks keep `rgb: {r, g, b}` (5 values each; absent = flat),
   in saved lists and share links.
@@ -5420,7 +5420,7 @@ Owner: "yes, build the noise filter fix" (the row's '*' follows the camera's own
   camera's order.
 - The Mix header and slider say "Sat", as the camera's page does (om-emu on the v0.30 build: "Sat ±0  Red  Hue ±0").
 - **CURVES.BIN (2026-11-15; owner's choice "New card file", format from the RGB Curves session, docs/FORMATS.md
-  "CURVES.BIN v1" on try/v0.30 c33dc42):** `webapp/src/curvesbin.ts` writes it from the bank and the LOOKS.BIN bytes it
+  "CURVES.BIN v1" on try/v0.30 c33dc42):** `spectra/src/curvesbin.ts` writes it from the bank and the LOOKS.BIN bytes it
   goes with (each entry's check = CRC-32 of that film's 64-byte record). Export: Save to the SD card and the card zip
   add OM3MOD/CURVES.BIN when the firmware choice is "v0.28 or later" (older firmware never reads it), plus a single-file
   button. The RGB / Mix panels now say it goes to the camera this way (v0.30). vitest `curvesbin.test.ts`: the standard
@@ -5681,7 +5681,7 @@ Owner: "yes, build the noise filter fix" (the row's '*' follows the camera's own
 - **Camera-only:** the bus window path (the buffer through the window's cached view, several rows per lock and per
   FLUSH, the retry at the window's edge), the real time, the capture route. Code space: ext12 250 136 -> 252 376 of
   262 144 B (+2 240).
-- **Test:** `tools/test/emu_test.py` gains `halation-matches-the-model` (emu_check.py on ten small frames, ~10 s): passes
+- **Test:** `tests/emu_test.py` gains `halation-matches-the-model` (emu_check.py on ten small frames, ~10 s): passes
   on v0.30.1 and on h7 (the same bytes); a build with a deliberate bug (Y1's shift 21 -> 20) is caught on 3 of the 10
   frames (`--without`: "caught").
 - **Package h7 test 1** (commit 11385dc; the full suite, 23 tests, passes on it): E1479999.BIN `7efe76bf…70f3` (GUIDES
@@ -6256,7 +6256,7 @@ still held the last photo pass's curve blocks. crombach: none of the custom sett
   editor.s (v0.30.3 rebuilt the debug log: the "Grain tiles" line is now in `lg_sum`'s SUMMARY after the log writes),
   NOTES (both kept). xb_gs untouched: the texture grain is in the development, `bd_run` after it on the finished
   picture, so no grain on the border; XB_ART 0 keeps the Border byte (+50) out of xb_tex's Frame test.
-- Hooks reviewed against the start-up rule and added to `tools/test/hooks.json` by hand (not `--write-hooks`):
+- Hooks reviewed against the start-up rule and added to `tests/hooks.json` by hand (not `--write-hooks`):
   `hook_trs` 0x604cf156 (7 B) and `hook_trl` 0x604cf1a4 (5 B), both in the texture builder 0x604cf0b9 (TXGET's
   miss path). With `tg_own` 0 they run the stock calls with the same frames; only `xb_tex` sets `tg_own`, around its
   TXGET for a COLOR still with Grain at the shot. Nothing of ours at start-up.
@@ -6446,7 +6446,7 @@ still held the last photo pass's curve blocks. crombach: none of the custom sett
   passed with the other static checks: **42 of 42**.
 - Hooks (reviewed for the start-up rule: before the first shutter event bl_gv is the stock read plus a few memory reads,
   bl_tail is the stock loop for every value but ours): hook_bga 0x6123825e, hook_bgb 0x611cb433, hook_bgc 0x611e44d7,
-  hook_bgd 0x611eae1e (7 B each, call target only), hook_blk 0x611c7922 (5 B). Recorded in tools/test/hooks.json
+  hook_bgd 0x611eae1e (7 B each, call target only), hook_blk 0x611c7922 (5 B). Recorded in tests/hooks.json
   with the owner's OK (2026-11-17, "Yes, record them"); only these five entries were added.
 - Clash: feature/frame-lines (XPan / 21:9, not merged) uses the same loop-end site 0x611c7922 and values 2 / 3: merging
   both needs one tail that handles both.
@@ -6499,7 +6499,7 @@ still held the last photo pass's curve blocks. crombach: none of the custom sett
   new hooks, hook_crs 0x60061183 8 B and hook_crb 0x6006120e 6 B, reviewed against the start-up rule above: they run
   only at a store write, which om-emu shows at power-off and after a menu, never at start-up) and
   `static:changed-bytes` (crop.py's data patches: validator, rule map, strip / menu records, size tables, jump tables,
-  the 16 call sites, the size text constants). Both pass once tools/test/hooks.json records them, which needs the
+  the 16 call sites, the size text constants). Both pass once tests/hooks.json records them, which needs the
   owner's OK (as border preview's hooks did); not recorded yet.
 - om-emu, round 1: XPan shows in the control panel cell and the top bar (preview); border preview 1's regression shots
   (Picture Mode, live view at 3:2) identical to border preview 1.
@@ -6762,7 +6762,7 @@ still held the last photo pass's curve blocks. crombach: none of the custom sett
 - **Rule for the next builds:** no hook in sections 1..5 may jump into .ext11 / .ext12 / .ext13 unless its site runs
   only after start-up (and say why); for such a site, enter through the same section's tail with a SECBITS check, or
   pick a site in section 6 or later. The playback label's next try will be on the GUI side (0x611509bc, section 7),
-  not in the play app. tools/test has no check for this yet (static:hook-sections only matches editor.s to build.py).
+  not in the play app. tests has no check for this yet (static:hook-sections only matches editor.s to build.py).
 
 ## Crop round 7b: start-up safe (2026-11-17; emulator + analysis, camera test pending)
 - **What changed from round 7:** the playback hook (0x6057fb1b) and its log line are gone; the two store-write hooks
@@ -6791,7 +6791,7 @@ still held the last photo pass's curve blocks. crombach: none of the custom sett
 
   crop.py's other data in sections 1..5 holds values only (size tables, the display and AF tables, the RAW frame's
   jump table to section-2 cases): `static:section-order` finds no other pointer there.
-- **New check `static:section-order`** (tools/test/static_check.py, research/TESTING.md): round 7's build fails it
+- **New check `static:section-order`** (tests/static_check.py, research/TESTING.md): round 7's build fails it
   (crp, crs, crb, the two lists), round 6's too (all but crp), round 7b, border preview 1 and v0.30.3 pass. It also
   finds 21 entries of the released firmware (v0.30.x, border preview 1) in sections 1..5 that reach section 4..8 code:
   the shutter hook (0x60415216 -> pr_gate / lg_pr / sd_load ..), the picture pipeline's hooks (ex, lv, su, wl, trs,
@@ -7541,11 +7541,11 @@ Resumed (owner via cad, 2026-11-17: "Carry on"). `try/v0.40-alpha` (492c890) mer
   Image Only. Information 1 / 2 / 3 differ only where items were hidden, in P, A, S, M, B and C1.
 - **No card:** v0.40 loads no films without a card (STATE stays 0), so screen info stays off and the screen is stock.
 - Masks round-trip over a power-off (M + 0x3C000: 0x104b / 0x3fff / 0x14).
-- **Tests added** (`tools/test/emu_test.py`): `screen-info-hides-a-ticked-off-item`, `screen-info-waits-for-the-first-
+- **Tests added** (`tests/emu_test.py`): `screen-info-hides-a-ticked-off-item`, `screen-info-waits-for-the-first-
   half-press`, `screen-info-not-in-video`; the first two are `caught` with `--without` the v0.40-alpha build.
 - **Static checks:** `static:hook-list` (new hook `hook_si` at 0x6123043d, 6 B) and `static:changed-bytes` (SetValue
   word 0x60e57478, the three menu item-list entries 0x6156d0a4 / bc / d4 and row-list entries 0x6152a064 / 70 / 7c)
-  fail until `tools/test/hooks.json` is updated; left for cad and the owner, as the rules say.
+  fail until `tests/hooks.json` is updated; left for cad and the owner, as the rules say.
 - **Test build s2:** "v0.41-dev (screen info s2)", E1479999.BIN 0bb89498…b467 (GUIDES / LABELS / TONES built in);
   suite 64 pass, 0 known, the two static FAILs above.
 - **Camera (owner, 2026-11-17): "It works amazing!!!"** Debug log (cad's backup `2026-11-17-screen-info-s2-tested`):
@@ -8160,7 +8160,7 @@ Test driver tools/emulator/focus_stacking.mjs runs this routine with controlled 
   plain below; Body, Lens, ours; Body, Lens, Flash: no line of ours (4 letters of room); update view + Lens + ours.
   OK goes back to the same menu screen. **Not known:** the camera's look (font, colours) and which Body branch the
   camera takes with no update file (expected: "else if", the plain line).
-- **Tests (tools/test/emu_test.py):** firmware-version-page-shows-our-line, -long-name-shows-whole (14 letters poked
+- **Tests (tests/emu_test.py):** firmware-version-page-shows-our-line, -long-name-shows-whole (14 letters poked
   into fv_ver, which build.py pads to 16; ink right of the old 80-px edge: a build without the wider boxes fails it,
   "no ink"), -our-line-after-a-lens, -name-too-long-left-out, -line-not-at-start-up (fv_add never reached by a boot
   with no menu). Driver tokens: `atmem:PC:REG+OFF*+OFF=HEX` (memory checked when the code reaches PC; several add up:
@@ -8420,7 +8420,7 @@ Assign C4, Set B, Assign C5: C4 showed Set B's films, and Set A again is ignored
 - **h7's fade back (owner, 2026-11-19, via cad: "go back to the h7 halation fade if it's faster"; commit 5e04be5):**
   h8's wide layer (20f4107) reverse-applied in firmware/halation.py (BLUR3, WIDE), research/halation/model.py and
   `hl_run`; `hl_run` and its helpers are now h7's code (diffed against 20f4107^) plus glow-shots-2's six calls. LookLab's
-  preview (webapp/src/preview.ts `om3Halation`) still draws h8's tail: not changed here (it must follow before a release).
+  preview (spectra/src/preview.ts `om3Halation`) still draws h8's tail: not changed here (it must follow before a release).
   - **om-emu (pin 0819080), emu_check.py on all 21 frames, each build against its own model: 21 of 21 bit-exact both.**
     h7's counts equal the h7 notes of 2026-11-16 (big5 84,091,177), so the picture is v0.30.3 test 1's.
 
@@ -8450,7 +8450,7 @@ Assign C4, Set B, Assign C5: C4 showed Set B's films, and Set A again is ignored
   (c6e2ad6) + fix/glow-halation-shots (99b3fe2), merge 4a15ab6 (conflicts: VERSION, these notes; both kept).
 - Build "v0.40-dev fixes-1 (#85 + #86 + Halation h7)": E1479999.BIN `02c56b35…2bd8`, GUIDES.BIN `940d439e…5030`;
   ext12 262,016 of 262,144, ext13 73,664 of 81,920. Full suite (with --stock): **112 of 112 pass**.
-- Still to do before a release: LookLab's Halation preview (`webapp/src/preview.ts`) still draws h8's tail: back to h7.
+- Still to do before a release: LookLab's Halation preview (`spectra/src/preview.ts`) still draws h8's tail: back to h7.
 - **Camera-tested 2026-11-19 (fixes-1, 02c56b35…):** Set A taken at the first half-press (films the camera never had),
   C4 assigned on it (films 5 6). Set B taken (18 of 20 films changed; 2 COLORs made from the new films, 2 looks
   marked); P and the new custom mode (C3, owner's pick of slot) on FILM 5 "B Superia 400". Owner: in C4, COLOR 1 showed
@@ -8893,7 +8893,7 @@ screen gets 3200 K A3 M2 at the half-press that takes the set; FILM 15 Shade G3;
   card-ready shutter event. Explicitly opening the film box can still arm it temporarily.
 - DisplayLab reproduced an inactive panel callback reaching the sampling path, stale OSD ownership
   intercepting a stock menu commit, and invalid callee-saved registers after drawing a glyph or line.
-  The new checks in `tools/test/display_startup.mjs` exercise these paths and the darkroom RecView exception.
+  The new checks in `tests/display_startup.mjs` exercise these paths and the darkroom RecView exception.
 - Passing the first MENU commit through was insufficient. With a saved shooting mask of 0x0f, the
   stock commit set DMAEN to 0x04, then a delayed GUI poll changed it to 0x0f. The address was already
   correct. A stock DMA takeover now clears `FB_OSD_CHANNEL` immediately. `RIM_CH` tracks any remaining
@@ -8901,3 +8901,103 @@ screen gets 3200 K A3 M2 at the half-press that takes the set; FILM 15 Shade G3;
   and GUI poll in both orders, plus a DMA-only handoff with OSD1 disabled.
 - Camera follow-up should cover cold boots on the rear screen and EVF, first half-press, and switching
   photo → movie → photo before opening MENU. Check both standard colours and a saved custom theme.
+
+## OM-3 darkroom handoff and compute wake (2026-12-14, emulator only)
+
+- Camera report: moving back from EVF during development briefly shows the live scene before
+  the darkroom returns. No measurement of the histogram delay on hardware. In DisplayLab,
+  stop EVF after a darkroom publication and start rear IMG1 without a histogram callback.
+  On the v0.8.0 image (eb33a651…), GUI polling alone leaves the layer on the old channel.
+- The GUI poll can now reuse the last completed EVF page once on a live 900×600 rear panel
+  with an idle IMG2. The regular DISPLAY task resumes on the next histogram callback.
+  The GUI does no film rendering and reads no Pool-3 memory. It uses the display lock, checks
+  the page against the current front and allocation, and respects retirement and stock ownership.
+  The display_startup.mjs test compares all twelve descriptor words after the address against
+  the next normally rendered frame. Also exercise MENU, a busy renderer and stopped panels.
+- In v0.8.0t3 the boot worker scans physical roll availability. ph_card identifies the active slot at S1.
+  The first eligible idle poll now requests compute power. A failed request waits 15 polls
+  before retry. The capture hook clears a53_armed before publishing a53_job_ready, so the
+  poll must leave power alone in that gap. Test stops at the native power call. The first
+  image still needs DAT transfer and unpack. No change to startup or to the five settle polls.
+- Camera checks pending: compare a direct shutter press with a half-press held before capture,
+  save OM3MOD/A53BENCH.TXT separately after each, and switch TFT → EVF → TFT during development.
+  Check that MENU still takes over and the live image resumes once development ends.
+
+### Pre-S1 compute wake (v0.8.0t5, emulator only)
+
+- The owner requested startup prewarming. The existing lg_wk card worker waits for loaded
+  sections, mounted media and the photo live-view GUI. It checks the v12/v13 OM3M record,
+  CRC, film enable, slot mask, Shift and current card PHF availability. A saved slot is
+  only a power hint. No change to the capture slot, settings loader or display activation.
+- The worker opens and closes A53BENCH.DAT once. On a subsequent eligible poll it can
+  request compute-only power once before S1. S1 retires that path and can retry immediately.
+  Repeated attempts before S1 were observed with an earlier build in the emulator when
+  power status stayed cold. The boot worker now records the attempt before calling stock.
+- The a53-boot-prewarm regression saves a film, cold boots without DAT, then cold boots
+  with DAT. The last run hit a53_compute_wake once at startup with d1=1, FS_ON=0,
+  ph_cur_slot=-1 and a53_done=0. Display handoff, date back and section-6 live-view gates
+  passed. This tests dispatch only. Measure power-up, battery use and first-shot latency
+  on camera. The first shot still transfers and unpacks the renderer.
+
+## 2026-12-26 — A53 physical film renderer v4 (QEMU and om-emu, awaiting camera)
+
+- Compared against the previous working source rebuilt with AArch64 GCC 11.4. Its P03
+  output already differed from the DAT present at the start. Keep the original DAT for
+  rollback and use the source rebuild as the pixel and timing reference.
+- The default Alg C build reuses Bayer rows, shares Gaussian input rows, skips empty
+  halation support and combines luma detail with the final upsample. JPEG skips zero
+  coefficients in zigzag order. Each strip workspace dropped from 3,532,976 to
+  1,623,472 bytes. Keep the original strip-edge clamping, FP16 round trips, scalar
+  border rounding, FMA evaluation order and JPEG restart locations.
+- QEMU Cortex-A53 matched all 72 combinations of four sample ORFs and 18 PHF files
+  in the local standard bank (P08 and P16 have identical contents). Checked Y, Cb,
+  Cr and PRV2 before encoding and the final packaged JPEG. Rear and EVF stills and
+  all 11 sweep steps also matched in a separate RAM simulation. Run
+  `python3 tests/a53_film.py` for the fixed synthetic cases. See
+  [the renderer notes](../modules/film-engine/README.md) for the full procedure.
+- Five alternating runs of each release ELF per sample, using rawfile on QEMU 6.2
+  on x86, gave mean per-sample medians of 7046.2 ms before and 6025.2 ms after
+  (1.169x throughput, 14.5% less time). The 4x target remains unverified on hardware.
+  On P2991956 with P03 the rawfile guest instruction count fell from about 3.58 to
+  1.74 billion. This does not establish on-camera elapsed time. The pinned om-emu
+  passed a53-boot-prewarm and film-box-date-back with the existing roll-wb-7 build.
+  Check A53_PLANB_ALL_US for matched warm shots, record the first shot separately,
+  and distinguish SD_JPG_WRITE_US. The v4 report keeps the old TOTAL_END2END metric
+  and adds pub and wall for the preview and renderer elapsed time.
+
+## 2026-12-26 — OM-3 S2 to physical film ready, renderer v5 (emulators only)
+
+- The HLS hook timestamps entry to pr_hook before stock trig. After the existing
+  shutter gates, a53_press_event accepts 0x02000101 only for an armed physical
+  roll. A new S1 cancels a stale candidate. The Bayer hook consumes it once.
+  The 31-bit USCLK counts down in microseconds. The modular difference is valid
+  for intervals under 2147.483648 seconds.
+- Retiring the display clears A53_PROG before the display DMA and Pool-3
+  necessarily finish. Use job_ready = 2 through that interval, including a
+  deferred retry. Publish armed, release the shutter gate, read USCLK, then
+  update EXIF and the two diagnostics on lg_wk. The event, transfer, rendering,
+  DCF save and reveal all count. Other camera restrictions are outside this
+  measurement. A53BENCH.TXT records S2_TO_READY_US and S2_EXIF_OK.
+- New ctrl[40..41] request S2T1 + the shot timer value. The renderer answers
+  S2OK only with a reserved EXIF UserComment. JPEG bytes 512..1023 hold no
+  IFD, thumbnail or compressed image. The worker checks the write count, file
+  length, full template and cookie before updating bytes 552..583 using r+.
+  A missing request, an older DAT or a near-full JPEG buffer keeps the v4
+  header. The A53 byte sum describes the original buffer before the update.
+- Tested v0.8.0-tm1 with the roll-WB options --without-sunlit
+  --is-center-shift-test --a53-bench. tests/a53_timing.py sends S1 and
+  S2 via om-emu, supplies the missing sensor/A53 handoff using the actual
+  routines on a test control page and a QEMU JPEG, then reads the emulated
+  card. The wrong cookie left the file intact. With the matching cookie only
+  the reserved range changed and the next S2 succeeded. Checked timer wrap,
+  zero, missing S2, duplicate S2, old DAT and short writes. All 72 RAW/PHF
+  pairs retained the source baseline pixel, preview and untimed JPEG hashes.
+  The optional tag preserved the thumbnail and compressed image bytes.
+- Also restored the saved v13 (92-byte) hint already covered by the prewarm
+  test after MF_VER moved to v14. The display tests cover v12 to v14 plus
+  wrong sizes and CRCs. Boot, prewarm, display, date back, live-view gates,
+  loader end and comment checks passed. The v0.8.0wb7 baseline and timed build
+  both failed the hook-list, hook-sections, changed-bytes, section-order,
+  XPan/beep and patch-audit checks. The two session-based tests hit om-emu's
+  prop_get conflict at 0x60419315. The 115 hook addresses and lengths and
+  the 1073 scattered patch runs were unchanged. No hardware result yet.

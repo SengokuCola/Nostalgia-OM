@@ -166,7 +166,7 @@ test('E068 2.6 left assignment adds focus zoom and retains the five visible choi
         assert.equal(events[4].table,'0x6f4b1988');
         assert.deepEqual(zoom.menus,[key==='ok'?'control':'pictureMode']);
         if(key==='fn'){
-          assert.equal(events[4].binding,174);
+          assert.equal(events[4].binding,175);
           assert.equal(r.display.filmBox.at(-1).role,'count');
         }
       }

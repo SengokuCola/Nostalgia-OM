@@ -1,11 +1,11 @@
 #!/bin/bash
 # Every picture of the show-and-tell page (pages/showcase/img/), from scratch, in about three minutes:
-#   1. the standard 20 films (LookLab's, webapp/src/data/om3films.json) as LOOKS.BIN + CURVES.BIN on a blank card;
+#   1. the standard 20 films (LookLab's, spectra/src/data/om3films.json) as LOOKS.BIN + CURVES.BIN on a blank card;
 #   2. the camera screens: emulator runs on that card (shoot.sh), the HSL wheels drawn in (wheel.py), quantized;
 #   3. the photos: each film and each setting on CC0 / public-domain samples with LookLab's own preview
 #      (films.ts, demos.ts); Noise Filter and Vignette Correction as illustrations (illus.py); v0.40's Border, Film Grain,
 #      Grain Size and the crop shapes as illustrations (illus40.py: the border's own widths, the grain tile's recipe).
-# Needs the workspace (`. ~/om3-work/env.sh`) and `cd webapp && npm install`. The firmware is IMG (default: the
+# Needs the workspace (`. ~/om3-work/env.sh`) and `cd spectra && npm install`. The firmware is IMG (default: the
 # build research/setup.sh checks, i.e. the latest release; v0.30's rows need a v0.30 build: IMG=$OM3_WORK/out-NAME/main.bin).
 # The page shows the films kept in the camera with nothing else on the card. v0.30's Picture Mode order (colour menu
 # test 7): Film, Color Mix, RGB, Color wheel (HSL), Split Tone Balance, WB, Highlight & Shadow, Blacks / Whites,
@@ -24,7 +24,7 @@ mkdir -p "$W" "$OUT/films" "$OUT/demos" "$OUT/halation" "$D"
 r() { local s=""; for i in $(seq 1 $2); do s="$s $1"; done; echo $s; }
 
 # 1. the standard 20 on a blank card (+ img/films/films.js for the page)
-(cd "$OM3_REPO/webapp" && npx vite-node ../research/showcase/mklooks.ts -- "$W" "$OUT" > /dev/null)
+(cd "$OM3_REPO/spectra" && npx vite-node ../research/showcase/mklooks.ts -- "$W" "$OUT" > /dev/null)
 python3 "$OM3_REPO/tools/emulator/card_add_file.py" "$OM3_WORK/card-blank.omsd" "$W/card1.omsd" "$W/LOOKS.BIN" OM3MOD LOOKS.BIN > /dev/null
 python3 "$OM3_REPO/tools/emulator/card_add_file.py" "$W/card1.omsd" "$W/card.omsd" "$W/CURVES.BIN" OM3MOD CURVES.BIN > /dev/null   # v0.30: the films' curves + mix
 
@@ -92,11 +92,11 @@ PY
 )
 
 # 3. photos
-P=$OM3_REPO/webapp/public/samples; RAW=$W/raw; rm -rf "$RAW"; mkdir -p "$RAW"
+P=$OM3_REPO/spectra/public/samples; RAW=$W/raw; rm -rf "$RAW"; mkdir -p "$RAW"
 for n in meadow portrait paris taxi bluehour ocean neon; do python3 "$H/raw.py" in "$P/$n.jpg" "$RAW/$n.rgba" 1000; done
 python3 "$H/raw.py" crop "$P/meadow.jpg" "$RAW/meadow-crop.rgba" 700 500 900 600
 python3 "$H/raw.py" crop "$P/portrait.jpg" "$RAW/portrait-crop.rgba" 700 250 900 600
-(cd "$OM3_REPO/webapp" && npx vite-node ../research/showcase/films.ts -- "$RAW" > /dev/null && npx vite-node ../research/showcase/demos.ts -- "$RAW" > /dev/null)
+(cd "$OM3_REPO/spectra" && npx vite-node ../research/showcase/films.ts -- "$RAW" > /dev/null && npx vite-node ../research/showcase/demos.ts -- "$RAW" > /dev/null)
 rm -f "$OUT/films/"*.jpg "$OUT/demos/"*.jpg "$OUT/halation/"*.jpg
 for f in "$RAW"/out/*.rgba; do b=$(basename "$f" .rgba); case $b in hal-*) python3 "$H/raw.py" out "$f" "$OUT/halation/${b#hal-}.jpg";; *) python3 "$H/raw.py" out "$f" "$OUT/films/$b.jpg";; esac; done
 for n in meadow portrait paris taxi; do python3 "$H/raw.py" out "$RAW/$n.rgba" "$OUT/films/$n-00.jpg"; done

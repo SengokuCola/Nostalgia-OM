@@ -1,7 +1,7 @@
 # Caduceus E-P7 vs Caduceus for OM-3: feature parity data (2026-11-09).
 # parity: same | differs | ep7 | om3 | neither
 # Sources: cakelesscoder/caduceus-ep7 @ 78dbbc4 (v0.31b; README, CHANGELOG, docs/OM3_NOTES.md, docs/BODIES.md,
-# AGENTS.md, webapp/src) and androidfanman/caduceus-om3 @ edbb130 (README, ROADMAP, CHANGELOG, research/NOTES.md).
+# AGENTS.md, spectra/src) and androidfanman/caduceus-om3 @ edbb130 (README, ROADMAP, CHANGELOG, research/NOTES.md).
 # Statuses are as each project reports them.
 
 EP7_REF = "78dbbc4 (v0.31b)"

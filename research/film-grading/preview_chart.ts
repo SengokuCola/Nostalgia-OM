@@ -1,10 +1,10 @@
-// Runs the Control Panel's own preview (webapp/src/preview.ts) on the colour checker's 24 colours for every look in a
-// films JSON (webapp/scripts/films.py --recipes), so grade.py can match the camera to it. Bundle and run (from webapp/):
+// Runs the Control Panel's own preview (spectra/src/preview.ts) on the colour checker's 24 colours for every look in a
+// films JSON (spectra/scripts/films.py --recipes), so grade.py can match the camera to it. Bundle and run (from spectra/):
 //   ./node_modules/.bin/esbuild ../research/film-grading/preview_chart.ts --bundle --platform=node --format=esm --outfile=/tmp/pc.mjs
 //   node /tmp/pc.mjs /tmp/recipes.json /tmp/preview_chart.json
-import { renderLook } from '../../webapp/src/preview';
-import { filmLook, type Film } from '../../webapp/src/om3films';
-import { blankLook } from '../../webapp/src/pack';
+import { renderLook } from '../../spectra/src/preview';
+import { filmLook, type Film } from '../../spectra/src/om3films';
+import { blankLook } from '../../spectra/src/pack';
 import * as fs from 'fs';
 import data from './camera_response.json';
 const rgb: number[][] = (data as any).chart_rgb;

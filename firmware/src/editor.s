@@ -225,7 +225,7 @@
 
 hl_pp:
  call color_builder,[d2,d3,a2,a3],96
-hl_pp_cb:                         /* tools/test/emu_test.py enters here */
+hl_pp_cb:                         /* tests/emu_test.py enters here */
  mov 0x202,d1                     /* want 2 << 8 | mask 2 */
  mov 32 + 31,a0
  mov (SEC_READY),d0               /* section 6 (slot_any) ready? Before it STATE is 0: the same exit */
@@ -303,6 +303,10 @@ hl_out:
  jmp color_resume
 
 pr_hook:                          /* entered by jmp from 0x60415216; frame = 0x60415111's */
+ .ifdef OM3_A53_BENCH
+ mov (USCLK),d0                   /* timestamp before stock trig, which clears d0 on entry */
+ mov d0,(a53_edge+0x40000000)     /* HLS_EVENT only, commit only after the shutter gates */
+ .endif
  .ifdef OM3_IS_CENTER_SHIFT
  jmp s2_pr_hook
  .else
@@ -567,10 +571,13 @@ i_out:
 /* wb_get <- the 12 WB fine-tune reads (`mov 34041|38521,d0; mov 0,a0; clr d1; call 0x60063380,[d2,d3],12`): capture
  * WB resolution 0x60457982.., pipeline params 0x604631b2/c5, WB record 0x604876c3/d8; and the 9 Auto WB ones (keys
  * 7401 / 7433 A-B, 7417 / 7449 G-M, v0.21). Entered with the getter's own frame: d0 key, d1 idx, a0 0.
- * #88 (owner, 2026-11-19): a film's A-B / G-M is now the camera's own WB fine-tune (fw_ft and the rest, ext13), so the
- * super control panel shows it; v0.21..v0.40 added the active COLOR's slot +26 / +27 here, which would now count it
- * twice. The stock read only (the sites keep pointing here: the reviewed patch sites stay as they are). */
+ * #99: use the active film slot's shift in place of the camera's (fw_wbg, .ext13, behind the section-6 gate). */
 wb_get:
+ mov (SEC_READY),d2               /* section 6 (fw_wbg, .ext13) ready? Else the stock read (d2 / d3: the site's) */
+ and 0x20,d2
+ beq 1f
+ jmp fw_wbg
+1:
  jmp getter
 
 .balign 2
@@ -2098,7 +2105,7 @@ pf_bt:                            /* record offset, slot offset - 24 (v0.26: mov
  .byte 53,31, 54,32, 55,33, 56,34  /* v0.26: split toning, record +53..+56 <-> slot +55..+58 */
  .byte 57,6                        /* v0.28: halation, record +57 <-> slot +30 */
  .byte 58,9                        /* v0.28: split-tone balance, record +58 <-> slot +33 */
- .byte 59,10, 60,11, 61,12, 62,13  /* v0.28 film WB: record +59..+62 <-> slot +34..+37 (fw_keep / fw_apply) */
+ .byte 59,10, 60,11, 61,12, 62,13  /* v0.28 film WB: record +59..+62 <-> slot +34..+37 (fw_keep) */
 pf_lo:                            /* record byte i: lo; span = -2 lo for lo < 0, 1 for byte 36 (WB on 0/1), else 0
                                      (test 18: the span half of this table is computed, to make room) */
  .byte -5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5, -5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5, -5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5
@@ -4096,8 +4103,8 @@ sl_set0:
  or 1,d3
  and 0x7f,d3
  movbu d3,(57,a3)
+ /* #99: do not mirror film edits into the stock WB fine-tune. */
  call gr_now,[d2,d3,a2,a3],20     /* v0.25: the grid's dot and the title's numbers follow */
- call fw_row,[d2,d3,a2,a3],40     /* #88: on the camera's COLOR, the camera's WB fine-tune too (keeps d0, a0, a1) */
  jmp s_dirty
 10:
  cmp 1,a3
@@ -5457,22 +5464,6 @@ gx_normal:
  exthu d1
  cmp 0,d1
  beq 9f
- cmp 0x0418,d1                    /* #88: Picture Mode opens: the COLOR on screen's A-B / G-M <- the camera's */
- bne 04f                          /* fine-tune (fw_pm), so its row and '*' show a change made in the WB screen */
- mov (8,sp),a0
- movhu (a0),d1
- cmp 0x1804,d1
- beq 04f                          /* already open */
- mov mdr,d2
- mov a1,d3
- mov d0,(rc_d0)
- add -4,sp
- call fw_pm,[d2,d3,a2,a3],20
- add 4,sp
- mov d2,mdr
- mov d3,a1
- mov (rc_d0),d0
-04:
  mov (8,sp),a0
  movhu (a0),d1
  cmp 0x0804,d1                    /* leaving the WB fine-tune screen (0x0408) */
@@ -5589,17 +5580,14 @@ ic_d\n:
  ICD 14
 .balign 8
 /* ------------------------------------------------------------------ v0.28 film WB (w3)
- * Owner: a film (and each COLOR's own settings) remembers the camera's WB last used with it, as its HSL does; one
- * that never had one gets Auto. The camera's own WB controls are the UI. Settings 1578 = stills WB mode (the 13-mode
- * table 0x615d1944 {mode, A-B id, movie id}: 0 Auto .. 9 CWB), 107 = Custom WB Kelvin (2000..14000); camera-proven
+ * Keep each film's WB mode and Custom WB Kelvin. Leave A-B/G-M isolated at capture (#99).
+ * Settings 1578 = stills WB mode (table 0x615d1944, 13 entries {mode, A-B id, movie id}, 0 Auto .. 9 CWB),
+ * 107 = Custom WB Kelvin (2000..14000); camera-proven
  * (probes w1 / w2). Slot +34 / +35: Kelvin, v = (K - 2000) / 100 - 60 (CWB only, else 0); +36 / +37: mode code = the
  * mode's index in the table (0 = Auto: none). Each as balanced base-11 digits v = lo + 11 hi (lo, hi -5..5): zero
  * bytes mean none, and every firmware's range checks pass. LOOKS / EDITS record +59..+62 (pf_bt). */
 .section .ext12,"ax"
  .balign 4
-fw_chg:                           /* 1: fl_set saw a change (fw_keep) and applies the new look's WB (fw_apply) */
- .byte 0
- .balign 2
  .macro FWENC                     /* d0 = v (-60..60) -> d0 = lo, d1 = hi (v = lo + 11 hi, both -5..5) */
  clr d1
 91:
@@ -5616,17 +5604,13 @@ fw_chg:                           /* 1: fl_set saw a change (fw_keep) and applie
  bra 92b
 93:
  .endm
- .macro FWDEC                     /* d0 = lo, d1 = hi (s8) -> d0 = lo + 11 hi. Uses d1, d2 */
- mov 11,d2
- mul d2,d1
- add d1,d0
- .endm
+.section .ext13,"ax"
+ .include "film_wb.s"
 /* fw_keep: `call fw_keep,[d2,d3,a2,a3],48` from fl_set (inside the manager's 901 call), a2 = P, d0 = k (the COLOR
- * picked), d1 = its new look n, d2 = its look before -> d0 1 when the look or the picture mode changes, else 0 (the
- * camera writes 901 again at each half-press). On a change from COLOR 1-4, the camera's WB first goes into the slot of
- * the COLOR being left (then fl_sw saves a film being left on COLOR k with it). Locals (4) k, (8) changed, (12) 64 x
+ * picked), d1 = its new look n, d2 = its look before. On a change from COLOR 1-4, save the camera's WB mode
+ * and Kelvin in the slot of the COLOR being left before fl_sw saves its film. Locals (4) k, (12) 64 x
  * the COLOR left, (16) mode code, (20) Kelvin v, (24) P (locals stay below the 16 B of saved registers at the
- * frame's top). Stores: that slot's +34..+37, P+DIRTY. */
+ * frame's top). Stores: that slot's +34..+37, P+DIRTY. Returns 0 for a no-op, 1 on change. */
 fw_keep:
  mov d0,(4,sp)
  mov a2,(24,sp)                   /* P (sget does not keep a2) */
@@ -5635,31 +5619,19 @@ fw_keep:
  beq 1f
  mov 1,d3
 1:
- mov d3,(8,sp)
- mov 111,d0
- call sget,[],4                   /* the picture mode now (keeps d2, d3) */
- mov fl_cvt,a0
- clr d1
-2:
- movbu (d1,a0),d2
- cmp d2,d0
- beq 3f
- inc d1
- cmp 4,d1
- bne 2b
- mov 1,d0                         /* not on COLOR 1-4 now: a change, nothing to keep */
- ret [d2,d3,a2,a3],48
+ call fw_color,[d2,d3,a2,a3],20
+ mov d0,d1
+ cmp 0,d1
+ bge 3f
+ mov 1,d0
+ ret [d2,d3,a2,a3],48             /* not on COLOR 1-4 */
 3:
  mov (4,sp),d2
  cmp d1,d2
- beq 4f
- mov 1,d3
- mov d3,(8,sp)                    /* another COLOR */
-4:
- mov (8,sp),d3
+ bne 5f                           /* another COLOR */
  cmp 0,d3
- bne 5f
- clr d0                           /* the same look on the same COLOR */
+ bne 5f                           /* another look */
+ clr d0
  ret [d2,d3,a2,a3],48
 5:
  asl 6,d1
@@ -5713,410 +5685,86 @@ fw_keep:
  FWENC
  movbu d0,(2,a0)
  movbu d1,(3,a0)
- mov (12,sp),d0                   /* #88: and the camera's fine-tune of its WB mode -> that slot's A-B / G-M */
- call fw_kft,[d2,d3,a2,a3],36     /* (keeps a2 = P) */
  mov 1,d0
  movbu d0,(DIRTY,a2)
  ret [d2,d3,a2,a3],48
-/* fw_apply: `call fw_apply,[d2,d3,a2,a3],32` from fl_set after a change, a2 = P, d0 = k, a0 inner, a1 mode: COLOR k's
- * slot (the new look, put there by fl_sw) -> the camera's WB through the settings manager (as pf_put): Kelvin first
- * for CWB, then the mode; none -> Auto. #88: first the slot's A-B / G-M into the camera's fine-tune of that WB mode
- * (fw_ft). Locals (4) a0, (8) a1, (12) k, then the mode. */
-fw_apply:
- /* Pure stock Live View: never overwrite the camera's WB mode, Kelvin, or WB fine-tune on film selection! */
- ret [d2,d3,a2,a3],32
- mov a0,(4,sp)
- mov a1,(8,sp)
- mov d0,(12,sp)
- call fw_ft,[d2,d3,a2,a3],36      /* #88 (keeps a2) */
- mov (12,sp),d0
- asl 6,d0
- add 66,d0
- mov a2,a0
- add d0,a0                        /* slot +34 of COLOR k */
- movbu (2,a0),d0
- extb d0
- movbu (3,a0),d1
- extb d1
- FWDEC                            /* mode code */
- clr d2                           /* Auto */
- cmp 1,d0
- blt 1f
- cmp 13,d0
- bge 1f
- mov d0,d1
- asl2 d1
- mov d1,d2
- add d1,d1
- add d2,d1                        /* 12 x code */
- mov 0x615d1944,a1
- add d1,a1
- mov (a1),d2                      /* the mode */
-1:
- mov d2,(12,sp)
- cmp 9,d2
- bne 2f
- movbu (a0),d0
- extb d0
- movbu (1,a0),d1
- extb d1
- FWDEC
- add 60,d0
- mov 100,d1
- mul d1,d0
- add 2000,d0
- mov d0,(12,sp)                   /* K in the mode's local (the mode is CWB, 9, here) */
- mov d0,d1
- mov 1632,d0                      /* the stills CWB Kelvin too: OK on CWB in the WB screen loads it into 107 (before:
-                                     the camera's old Kelvin came back and the film got a '*') */
- mov (4,sp),a0
- mov (8,sp),a1
- call manager,[d2,d3,a2,a3],68
- mov (12,sp),d1
- mov 107,d0
- mov (4,sp),a0
- mov (8,sp),a1
- call manager,[d2,d3,a2,a3],68
- mov 9,d0
- mov d0,(12,sp)                   /* the mode back */
-2:
- mov 1578,d0
- mov (12,sp),d1
- mov (4,sp),a0
- mov (8,sp),a1
- call manager,[d2,d3,a2,a3],68
- ret [d2,d3,a2,a3],32
-
-/* ------------------------------------------------------------------ #88 film WB Compensation = the camera's fine-tune
- * Issue #88 (novaldemar): a film's WB Compensation did not show in the super control panel (v0.21..v0.40 added the
- * film's A-B / G-M invisibly at the capture reads, wb_get). Owner (2026-11-19): "if we shift it in the film sim it
- * should shift on the super control panel". The film's shift (slot +25 & 0x81 == 1 on, +26 A-B, +27 G-M; LOOKS / EDITS
- * record +36..+38, in the camera's own directions) is now the camera's own stills WB fine-tune:
- * - picking a film (fl_set's fw_apply -> fw_ft): set for the film's own WB mode (none: Auto; no shift: 0 / 0);
- * - leaving it (fw_keep -> fw_kft): the camera's fine-tune of the camera's WB mode goes back into the film with that
- *   mode, as the mode itself (owner: the film remembers a change made in the panel; its '*' follows);
- * - the first half-press of each power-on (ex_live -> fw_sync, fw_done 0) puts the COLOR on screen's shift into the
- *   camera: a film from v0.40, whose shift the camera never had, keeps it; and the camera does not keep a fine-tune
- *   written outside its own menus over a power-off (om-emu 2026-11-19: written at a half-press or in rc_go, 1592 came
- *   back with its old value at the next power-on; written from the Picture Mode list or the WB screen it stayed);
- * - after that the COLOR on screen follows the camera when Picture Mode opens (gx_map -> fw_pm) and at each
- *   half-press (fw_sync), so its row, its '*' and the photo code show what the camera uses; before it, the camera's
- *   value may be the old one, so nothing is taken from it (fw_kft returns at once, fw_keep keeps the film's own);
- * - the Picture Mode row's A-B / G-M writes the camera's fine-tune too (sl_set -> fw_row);
- * - a new film set's film on screen gets its WB (nf_post -> fw_apply; before: the old film's WB stayed, and leaving
- *   the film stored it into the new one with a '*', om-emu 2026-11-19).
- * The camera keeps one fine-tune per WB mode: table 0x615d1944 {mode, stills A-B id, movie id} (13 modes), stills G-M
- * id = A-B id + 13 (1580..1592 / 1593..1605). Owner: stills only (video's ids, the table's third column, are never
- * written); the camera's own picture modes keep what the film left (fl_set's stock path does nothing). Writes go
- * through the settings manager only where the camera's value differs. Nothing at start-up: all of it runs at a film
- * pick (fl_set), a half-press (HLS task), a GUI state change with the films in (P valid), or rc_go; and not while a
- * mode-dial switch waits (rc_pend: the camera then holds the new mode's values, our slots the old mode's). */
+/* #99: the film's WB grid writes only its slot. Capture reads apply its shift
+ * without changing the camera's per-mode fine-tune. */
 .section .ext13,"ax"
  .balign 2
- .macro FWCL r                    /* -7..7 kept, else 0 (as wb_get skipped a slot value out of range) */
- cmp -7,\r
- blt 95f
- cmp 7,\r
- ble 96f
-95:
- clr \r
-96:
- .endm
-/* fw_tab: `call fw_tab,[d2],8`, d0 = a WB mode -> d0 = its stills A-B fine-tune id (G-M = + 13), -1 when not in the
- * table. Uses d1, a0. */
-fw_tab:
- mov 0x615d1944,a0
- mov 13,d1
-1:
- mov (a0),d2
- cmp d2,d0
- beq 2f
- add 12,a0
- add -1,d1
- bne 1b
- mov -1,d0
- ret [d2],8
-2:
- mov (4,a0),d0
- ret [d2],8
-/* fw_cur: `call fw_cur,[d2,d3,a2,a3],20` -> d0 = the COLOR (0..3) the camera is on (setting 111 in fl_cvt), -1 when
- * on none of them. */
-fw_cur:
- mov 111,d0
- call sget,[],4
- mov fl_cvt,a0
- clr d2
-1:
- movbu (d2,a0),d1
- cmp d1,d0
- beq 2f
- inc d2
- cmp 4,d2
- bne 1b
- mov -1,d2
-2:
- mov d2,d0
- ret [d2,d3,a2,a3],20
-/* fw_wr: `call fw_wr,[d2,d3,a2,a3],36`, d0 = a setting id, d1 = the value, a0 / a1 the manager's handle / mode: the
- * manager writes it when the camera's value differs. Locals (4) id, (8) value, (12) a0, (16) a1. */
-fw_wr:
- mov d0,(4,sp)
- mov d1,(8,sp)
- mov a0,(12,sp)
- mov a1,(16,sp)
- call sget,[],4
- mov (8,sp),d1
- cmp d1,d0
+/* fw_wbg <- jmp from wb_get (the capture's WB fine-tune reads, the getter's own frame: d0 key, d1 idx, a0 0; d2 / d3
+ * saved by the site's call; section 6 in): the stock value; on a COLOR profile with the films in, the profile's slot
+ * shift in its place (A-B: 34041 and Auto's 7401 / 7433; G-M: 38521 and Auto's 7417 / 7449), stock when its shift is off. */
+fw_wbg:
+ mov d0,d2                        /* key */
+ call getter,[d2,d3],12           /* the stock value */
+ mov d0,d3
+ clr d1                           /* any slot: P valid? */
+ mov 32,a0
+ call slot_any,[d2,d3,a2],16
+ cmp 0,d0
  beq 9f
- mov (4,sp),d0
- mov (12,sp),a0
- mov (16,sp),a1
- call manager,[d2,d3,a2,a3],68
-9:
- ret [d2,d3,a2,a3],36
-/* fw_sh: `call fw_sh,[d2,d3,a2,a3],36`, d0 = a stills A-B fine-tune id, a3 = a slot, a0 / a1 the manager's: the slot's
- * shift (0 / 0 when off) -> that id and its G-M id (fw_wr). Locals (4) a0, (8) a1, (12) id, (16) G-M. */
-fw_sh:
- mov a0,(4,sp)
- mov a1,(8,sp)
- mov d0,(12,sp)
- clr d2
- clr d3
- movbu (25,a3),d0
- and 0x81,d0
- cmp 1,d0
+ mov 38017,d0                     /* picture mode (6 -> 40209), as capture population reads it */
+ clr d1
+ mov 0,a0
+ call getter,[d2,d3],12
+ extbu d0
+ cmp 6,d0
  bne 1f
- movbu (26,a3),d2
- extb d2
- FWCL d2
- movbu (27,a3),d3
- extb d3
- FWCL d3
+ mov 40209,d0
+ clr d1
+ mov 0,a0
+ call getter,[d2,d3],12
+ extbu d0
 1:
- mov d3,(16,sp)
- mov d2,d1
- mov (12,sp),d0
- mov (4,sp),a0
- mov (8,sp),a1
- call fw_wr,[d2,d3,a2,a3],36
- mov (16,sp),d1
- mov (12,sp),d0
- add 13,d0
- mov (4,sp),a0
- mov (8,sp),a1
- call fw_wr,[d2,d3,a2,a3],36
- ret [d2,d3,a2,a3],36
-/* fw_ft: `call fw_ft,[d2,d3,a2,a3],36` from fw_apply, d0 = k, a2 = P, a0 / a1 the manager's: COLOR k's shift ->
- * the camera's fine-tune of COLOR k's own WB mode (slot +36 / +37 as fw_apply reads it; none -> Auto). */
-fw_ft:
- asl 6,d0
- add 32,d0
- mov a2,a3
- add d0,a3                        /* COLOR k's slot */
- mov a0,(4,sp)
- movbu (36,a3),d0
- extb d0
- movbu (37,a3),d1
- extb d1
- FWDEC
- cmp 1,d0
- blt 1f
- cmp 13,d0
- blt 2f
-1:
- clr d0                           /* none: Auto */
-2:
- mov d0,d1
- asl2 d1
- mov d1,d2
- add d1,d1
- add d2,d1                        /* 12 x code */
- mov 0x615d1944 + 4,a0
- add d1,a0
- mov (a0),d0                      /* its stills A-B id */
- mov (4,sp),a0
- call fw_sh,[d2,d3,a2,a3],36
- ret [d2,d3,a2,a3],36
-/* fw_put: `call fw_put,[d2,d3,a2,a3],36`, d0 = 64 x k, a2 = P, a0 / a1 the manager's: COLOR k's shift -> the camera's
- * fine-tune of the camera's WB mode now (1578; a mode not in the table: nothing). Locals (4) a0, (8) a1, (12) 64 k,
- * (16) P (sget does not keep a2). */
-fw_put:
- mov a0,(4,sp)
- mov a1,(8,sp)
- mov d0,(12,sp)
- mov a2,(16,sp)
- mov 1578,d0
- call sget,[],4
- call fw_tab,[d2],8
- cmp -1,d0
- beq 9f
- mov (12,sp),d1
- mov (16,sp),a3
- add d1,a3
- add 32,a3                        /* COLOR k's slot */
- mov (4,sp),a0
- mov (8,sp),a1
- call fw_sh,[d2,d3,a2,a3],36
-9:
- ret [d2,d3,a2,a3],36
-/* fw_kft: `call fw_kft,[d2,d3,a2,a3],36`, d0 = 64 x k, a2 = P: the camera's fine-tune of the camera's WB mode now ->
- * COLOR k's slot: +26 A-B, +27 G-M (-7..7, else 0), +25 bit 0 on when either is not 0 (bit 7 off, as the row's
- * writes), off when both are 0 -> d0 1 when a byte changed, else 0. A mode not in the table: nothing (0).
- * Locals (4) P, (8) 64 k, (12) A-B id, (16) A-B value. */
-fw_kft:
- movbu (fw_done),d1               /* not before the first half-press put the films' shift into the camera */
- cmp 0,d1
- beq 8f
- mov a2,(4,sp)
- mov d0,(8,sp)
- mov 1578,d0
- call sget,[],4
- call fw_tab,[d2],8
- cmp -1,d0
- beq 8f
- mov d0,(12,sp)
- call sget,[],4
- FWCL d0
- mov d0,(16,sp)
- mov (12,sp),d0
- add 13,d0
- call sget,[],4
- FWCL d0                          /* G-M */
- mov (4,sp),a0
- mov (8,sp),d1
+ cmp 11,d0                        /* COLOR profiles only */
+ bne 9f
+ mov 63153,d0
+ clr d1
+ mov 0,a0
+ call getter,[d2,d3],12
+ extbu d0
+ add -1,d0
+ cmp 4,d0
+ bcc 9f
+ mov d0,d1                        /* slot 0..3 */
+ movhu (STATE),d0                 /* P, valid since slot_any */
+ add -1,d0
+ mov d0,a0
+ add POOL,a0
+ asl 6,d1
  add d1,a0
  add 32,a0                        /* the slot */
- mov (16,sp),d1                   /* A-B */
- clr d3
- movbu (26,a0),d2
- extb d2
- cmp d1,d2
- beq 1f
- movbu d1,(26,a0)
- mov 1,d3
-1:
- movbu (27,a0),d2
- extb d2
- cmp d0,d2
+ mov 26,d0                        /* A-B byte */
+ cmp 34041,d2
  beq 2f
- movbu d0,(27,a0)
- mov 1,d3
+ cmp 7401,d2
+ beq 2f
+ cmp 7433,d2
+ beq 2f
+ mov 27,d0                        /* G-M byte */
+ cmp 38521,d2
+ beq 2f
+ cmp 7417,d2
+ beq 2f
+ cmp 7449,d2
+ bne 9f
 2:
- or d1,d0                         /* 0: both are 0 */
- movbu (25,a0),d2
- mov d2,d1
- cmp 0,d0
- beq 3f
- or 1,d1
- and 0x7f,d1
- bra 4f
-3:
- and 0xfe,d1
-4:
- cmp d2,d1
- beq 5f
- movbu d1,(25,a0)
- mov 1,d3
-5:
- mov d3,d0
- ret [d2,d3,a2,a3],36
+ movbu (25,a0),d1                 /* no enabled compensation: preserve the camera setting */
+ and 0x81,d1
+ cmp 1,d1
+ bne 9f
+ movbu (d0,a0),d3
+ extb d3
+ cmp -7,d3
+ blt 8f
+ cmp 7,d3
+ ble 9f
 8:
- clr d0
- ret [d2,d3,a2,a3],36
-/* fw_sync: `call fw_sync,[d2,d3,a2,a3],20` from ex_live (each half-press, HLS task) and fw_pm, d0 = 64 x k (the COLOR
- * the camera is on), a2 = P: not while a mode-dial switch waits. The first time in a power-on (fw_done 0; from
- * ex_live only, once the manager's handle is seen): COLOR k's shift -> the camera's fine-tune of its WB mode (fw_put,
- * handle rc_in, mode 0 as rc_put), fw_done 1. Afterwards: COLOR k's shift <- the camera's (fw_kft), P+DIRTY on a
- * change (saved at the next half-press, as the row's own edits). */
-fw_sync:
- /* Pure stock Live View: never push film WB shifts into the camera on half-press! */
- ret [d2,d3,a2,a3],20
- movbu (rc_pend),d1
- cmp 0,d1
- bne 9f
- movbu (fw_done),d1
- cmp 0,d1
- bne 1f
- mov (rc_in),a0
- cmp 0,a0
- beq 9f
- mov 0,a1
- call fw_put,[d2,d3,a2,a3],36
- mov 1,d0
- movbu d0,(fw_done)
- bra 9f
-1:
- call fw_kft,[d2,d3,a2,a3],36
- cmp 0,d0
- beq 9f
- mov 1,d0
- movbu d0,(DIRTY,a2)
+ clr d3                           /* invalid slot value */
 9:
- ret [d2,d3,a2,a3],20
-/* fw_pm: `call fw_pm,[d2,d3,a2,a3],20` from gx_map as Picture Mode (0x0418) opens (GUI task): with the films in, on
- * COLOR k, no mode-dial switch waiting -> fw_sync for it, so the Picture Mode row and the films' '*' show the
- * camera's fine-tune (changed in the super control panel's WB screen, say). Keeps nothing (gx_map saves its own). */
-fw_pm:
- movbu (fw_done),d0               /* not before the first half-press (fw_sync from ex_live puts the shift in then) */
- cmp 0,d0
- beq 9f
- PVAL 9f
- call fw_cur,[d2,d3,a2,a3],20     /* (gives a2 = P back) */
- cmp 0,d0
- blt 9f
- asl 6,d0
- call fw_sync,[d2,d3,a2,a3],20
-9:
- ret [d2,d3,a2,a3],20
-/* fw_row: `call fw_row,[d2,d3,a2,a3],40` from sl_set after the Picture Mode row (or the fine-tune screen opened from
- * it) wrote COLOR k's A-B / G-M, d2 = P + 64 k, a2 = P, a0 / a1 the manager's: when the camera is on COLOR k, its
- * fine-tune of its WB mode now <- the slot (fw_put). Keeps d0, d1, a0, a1 (s_dirty needs them). Locals (4) d0, (8) d1,
- * (12) a0, (16) a1, (20) 64 k. */
-fw_row:
- mov d0,(4,sp)
- mov d1,(8,sp)
- mov a0,(12,sp)
- mov a1,(16,sp)
- mov a2,d3
- sub d3,d2                        /* 64 k */
- mov d2,(20,sp)
- call fw_cur,[d2,d3,a2,a3],20
- asl 6,d0
- mov (20,sp),d1
- cmp d1,d0
- bne 9f
- mov (12,sp),a0
- mov (16,sp),a1
- call fw_put,[d2,d3,a2,a3],36
-9:
- mov (4,sp),d0
- mov (8,sp),d1
- mov (12,sp),a0
- mov (16,sp),a1
- ret [d2,d3,a2,a3],40
-/* fw_nf: `call fw_nf,[d2,d3,a2,a3],24` from nf_post after it made COLORs from a new film set, d0 = those COLORs (bit
- * k), a2 = P (rc_go): when the camera is on one of them, that film's WB to the camera (fw_apply: mode, Kelvin and now
- * the shift), handle rc_in, mode 0 as rc_put. Before: the old film's WB stayed, and leaving the film stored it into the
- * new film with a '*' (om-emu, 2026-11-19). Local (4) the COLORs. */
-fw_nf:
- mov d0,(4,sp)
- call fw_cur,[d2,d3,a2,a3],20
- cmp 0,d0
- blt 9f
- mov (4,sp),d1
- mov d0,d2
- mov 1,d3
- asl d2,d3
- and d3,d1
- beq 9f
- mov (rc_in),a0
- mov 0,a1
- call fw_apply,[d2,d3,a2,a3],32
-9:
- ret [d2,d3,a2,a3],24
-fw_done:                          /* 1 once a half-press of this power-on put the shift into the camera (fw_sync); 0 at
-                                     each power-on (the section is loaded again) */
- .byte 0
+ mov d3,d0
+ ret [d2,d3],12
 
 .section .ext13,"ax"               /* g2: moved to ext13 (the GX4-proven reserve; ext12 is nearly full); v0.28: out of the full ext11 */
  .balign 8
@@ -6518,12 +6166,16 @@ fl_set:
  clr d0
 32:
  mov d0,(24,sp)                   /* v0.28 film WB: the look before (the COLOR path no longer needs the value) */
+ mov (fw_enter),d0
+ cmp 0,d0
+ bne 33f                          /* re-entering after Off, even if k and n are unchanged */
  mov (16,sp),d0
  mov (20,sp),d1
- mov d0,d2
  mov (24,sp),d2
  call fw_keep,[d2,d3,a2,a3],48    /* a change? then the camera's WB into the slot of the COLOR being left */
- movbu d0,(fw_chg)
+ cmp 0,d0
+ beq 41f                          /* same roll: keep live manual adjustments */
+33:
  mov (16,sp),d2
  mov a2,a0
  add d2,a0
@@ -6540,15 +6192,11 @@ fl_set:
  movbu d1,(fl_scf)                /* sd3: the super control panel draws its cell again (fl_scw) */
  movbu d1,(fl_scf + 1)            /* ... and its title (fl_stw) */
 4:
- movbu (fw_chg),d0                /* v0.28 film WB: after a change, the new look's WB to the camera */
- cmp 0,d0
- beq 41f
- clr d0
- movbu d0,(fw_chg)
  mov (16,sp),d0
+ mov (20,sp),d1
  mov (8,sp),a0
  mov (12,sp),a1
- call fw_apply,[d2,d3,a2,a3],32
+ call fw_select,[d2,d3,a2,a3],32
 41:
  mov (SEC_READY),d0
  and 32,d0
@@ -7837,6 +7485,11 @@ fl_lvp:
  mov d0,(12,sp)
  mov mdr,d0
  mov d0,(8,sp)
+ call pb_lbl,[],4                 /* #93: playback labels a photo by its own film (playfilm.s): d0 n, 0 none, -1 here */
+ mov d0,(20,sp)                   /* playback: film N, live view: -1 */
+ cmp 0,d0
+ beq 80f                          /* photo without a film: stock COLOR k */
+ bgt 78f                          /* only live view needs the mode-dial check */
  call lv_chk,[],4                 /* #54: no picture while the dial's mode is not the one whose films are in */
  cmp 0,d0
  beq 78f
@@ -7847,8 +7500,7 @@ fl_lvp:
  mov lv_slot,a0
  retf [],0
 78:
- mov (12,sp),d1
- mov d1,d2
+ mov (12,sp),d2
  add -15706,d2
  and 3,d2                         /* sd4: the '*' pictures too (owner: a changed COLOR 1 hid "FILM N" on the screen) */
  mov fl_LVL,d0
@@ -7868,6 +7520,9 @@ fl_lvp:
  mov (a0),d0                      /* the block */
  cmp 0,d0
  beq 80f
+ mov (20,sp),d3
+ cmp 0,d3
+ bgt 6f                           /* playback already has N, with no edit marker */
  call fl_film,[],0
  cmp 0,d0
  blt 80f
@@ -8801,6 +8456,8 @@ fl_fch:
  call cv_jset,[d2,d3,a2,a3],20
  cmp 0,d0
  bne 7f
+ mov (TORG,a2),a1                 /* film-star fix: cv_jset (ck_cmp) moves a1: the EDITS image again, or a film whose mix or curves */
+ add TWO,a1                       /* were touched compared junk with its record and got a '*' only while not on its COLOR */
  mov (4,sp),d0
  mov d0,d1
  asl 6,d1
@@ -8994,6 +8651,53 @@ tr_ld2:                           /* 0x604ce6c9's frame: the builder's (4,sp) / 
  mov (32,sp),d1
  ret [d2,d3,a2,a3],24
 
+/* ---- #91 fix91-1 (2026-11-20): Film Grain with Low ISO Processing = Drive Priority (research/NOTES.md "#91").
+ * The camera turns Low ISO Processing (menu setting 1496 = internal id 38993, copied per photo to capture+38249: 0 Drive
+ * Priority, 1 Detail Priority) into one choice per photo request, 0x6055aa5c (a0 = the request) -> 1 = the Detail
+ * processing, 0 = Drive Priority's: 1 for Single (capture+38216 = 0), some special modes and request kinds, and with
+ * Detail Priority; else 0. Its two callers keep it: 0x6054fffd in the development parameters +323 (the passes' noise
+ * reduction set-ups 0x6051ab95 read it with the ISO), 0x60558041 in capture+7482. On the camera (#91) a sequential JPEG
+ * with our grain at ISO 1600 and below shut the camera off with Drive Priority and saved with Detail Priority. fd_dec
+ * answers 1 where the camera chose 0 for a photo that takes our grain texture (fd_g: the code block's xb_cap sets it for
+ * this request, just before): such a photo is processed as with Detail Priority, as the camera does for Single shots.
+ * Every other photo keeps the camera's own choice. Runs only while a photo's requests are made: nothing at start-up. */
+.section .hook_dp1,"ax"
+ call fd_g1,[d2,d3,a2,a3],40      /* stock 0x6054fffd: call 0x6055aa5c,[d2,d3,a2,a3],40 */
+
+.section .hook_dp2,"ax"
+ jmp fd_g2                        /* stock 0x60558041: call 0x6055aa5c,[d2,d3,a2,a3],40 */
+
+.section .ext1,"ax"
+/* Section gates (as mx_g / tn_g): both sites are in section 2 and fd_dec is in section 6; until section 6 is ready (never
+ * the case while a photo is made, but the rule holds) the stock call. d0 is free at both (the choice is made from a0). */
+fd_g1:                            /* `call fd_g1,[d2,d3,a2,a3],40` from .hook_dp1: the stock choice's frame */
+ mov (SEC_READY),d0
+ and 0x20,d0
+ beq 1f
+ jmp fd_dec
+1:
+ jmp FD_DEC                       /* the stock 0x6055aa5c in this call's frame */
+fd_g2:                            /* the second site shares the same section gate and call frame */
+ call fd_g1,[d2,d3,a2,a3],40
+ jmp FD2_BACK
+
+.section .ext11,"ax"
+fd_dec:                           /* the stock choice's frame and a0 (the request) */
+ call FD_DEC,[d2,d3,a2,a3],40
+ exthu d0
+ movbu (fd_g),d1
+ cmp 0,d1
+ beq 9f                           /* not a photo with our grain: the camera's choice */
+ cmp 0,d0
+ bne 9f
+ mov 1,d0                         /* Drive Priority with grain: use Detail */
+9:
+ ret [d2,d3,a2,a3],40
+fd_g:                             /* #91: this request's grain level from xb_cap, 0 for no grain */
+ .byte 0
+ .balign 4
+
+.section .ext12,"ax"
 /* tg_fill: `call tg_fill,[d2,d3,a2,a3],40`, d0 = the tile buffer's 32-bit bus address. Our tile (1536 x 1536, YCbYCr,
  * 3072 B a row): Y = 48 + noise (sigma 16), Cb / Cr = 128 + noise (sigma 16), seamless, rows y and y + 768 the same.
  * g4 (2026-11-19, owner: "lets work on better grain"; research/NOTES.md "Better grain g4"; exact model
@@ -11807,10 +11511,16 @@ lg_pr:                            /* jmp from pr_ed, pr_hook's frame: as `call e
  call el_card,[d2,d3,a2,a3],36
  call ck_card,[d2,d3,a2,a3],24    /* v0.30 test 9: CURVES.BIN, after el_card's films */
  call cr_hp,[d2,d3,a2,a3],20      /* crop modes: the first shutter event after an early load (crop.s) */
+ call ab_clr,[d2,d3,a2,a3],20     /* #114: clear stale ART BKT COLOR selections */
  call cm_hp,[d2,d3,a2,a3],24      /* k4: in P / A / S / M, their films and choice now (kept in M) */
  call fs_arm,[d2,d3,a2,a3],24
  call sb_arm,[d2,d3,a2,a3],32
 sb_arm_return:
+ mov (16,sp),d0
+ cmp 0x02000101,d0                /* S2 full-press: trigger custom electronic shutter sound with 0ms delay */
+ bne 1f
+ call sb_on_s2,[d2,d3,a2,a3],20
+1:
  call lg_write,[d2,d3,a2,a3],40
  call ex_live,[d2,d3,a2,a3],48    /* v0.28 pc1: the film's settings now, for the next photo's code */
  call ph_card,[d2,d3,a2,a3],32    /* PHYS.BIN + lazy P{jj}A/B.LUT load for active physical slot */
@@ -11912,6 +11622,10 @@ sb_arm_return:
  clr d0
  mov d0,(16,sp)
 92:
+ .ifdef OM3_A53_BENCH
+ mov (16,sp),d0
+ call a53_press_event,[],0
+ .endif
  jmp trig_resume
 lg_pre:                         /* edits waiting before ed_trig (it saves them and clears DIRTY) */
  clr d0
@@ -12185,6 +11899,11 @@ lg_out:
  * and the code block) and stack (sdl_heap_alloc, as sdl_create_worker), the task (the stock create wrapper and start)
  * -> lg_tid (> 0), else lg_tid -1. Frame: (0) call slot, (4) priority, (8) stack size, (12) stack: task_create's. */
 lg_mkw:
+ .ifdef OM3_AIRDROP
+ mov (lg_tid),d0
+ cmp 0,d0
+ bgt 9f
+ .endif
  mov -1,d0
  mov d0,(lg_tid)
  mov lg_bend - lg_buf,d0
@@ -15344,7 +15063,7 @@ lg_scm:
 lg_sbt:
  .long KBT_W, lg_kbt, lg_tbt, 1024, 0
 lg_cid:                           /* dl8: the settings lg_crf reads into lg_cv, a few per event (sget, read only):
-                                   * 0..4 Save Settings C1..C5 (1880..1884); 5 metering (1), 6 flash (16), 7 flash comp
+                                   * 0..4 Save Settings C1..C5 (1880..1883, 2176); 5 metering (1), 6 flash (16), 7 flash comp
                                    * (17), 8 stabiliser (157), 9 aspect (269), 10 face / eye (1712), 11 AF target (85),
                                    * 12 video quality (2236), 13 the quick panel's item 1714, 14 movie WB (1579), 15 the
                                    * Fn lever (534), 16 / 19 the arrow pad photo / video (158 / 1279), 17 / 18 shutter /
@@ -15352,7 +15071,7 @@ lg_cid:                           /* dl8: the settings lg_crf reads into lg_cv, 
                                    * right, down, Delete, L-Fn; 31.. the Creative Dial rows CRT, ART, COLOR, MONO; 35..
                                    * video buttons (same order); 46.. dials P, A, S, M x {lever 1 front, rear, lever 2
                                    * front, rear} (research/BUTTONS.md) */
- .short 1880, 1881, 1882, 1883, 1884, 1, 16, 17, 157, 269, 1712, 85, 2236, 1714, 1579, 534, 158, 1699, 1697, 1279
+ .short 1880, 1881, 1882, 1883, 2176, 1, 16, 17, 157, 269, 1712, 85, 2236, 1714, 1579, 534, 158, 1699, 1697, 1279
  .short 47, 48, 1292, 49, 1964, 50, 52, 53, 51, 570, 56
  .short 571, 54, 55, 1966
  .short 1272, 1273, 1278, 1274, 1965, 1280, 1282, 1283, 1281, 1276, 1291
@@ -15794,7 +15513,7 @@ lg_qb:
 lg_qc:
  .asciz "\r\nCURVES.BIN: writes to camera memory "
 lg_qst:
- .ascii "none\000taken\000the same\000not valid\000"
+ .ascii "none\000taken\000the same\000not valid\000not taken (it matches none of the films), the copy kept\000"
 lg_qo:                            /* the slot's bytes of the 15 curve values (curvesfile.inc ck_map), then the 6 mix */
  .byte 0, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
 lg_hld:
@@ -16768,16 +16487,17 @@ dl_lv:                            /* live view's Delete press handler (a0, a1 as
 1:
  jmp dl_fn
 dl_look:                          /* .hook_dl (a3 = found, a2 = its handler, d0 = the event, a1 = the block's end,
-                                   * d1 = its length): a shooting state with no entry for a Delete press / release
-                                   * walks its block again for AF-ON's, so Delete leaves a function's state as AF-ON
-                                   * does. Playback (0x57xx) keeps its own. */
+                                   * d1 = its length): a shooting state with no entry for a Delete press / release /
+                                   * long press walks its block again for AF-ON's, so Delete leaves a function's state
+                                   * as AF-ON does. #101: the long press too (AF-ON's runs the function's long-press
+                                   * step, e.g. Keystone off, by the pressed button's own setting). Playback (0x57xx)
+                                   * keeps its own. */
  cmp 0,a3
  bne 8f
- cmp DL_PRESS,d0
- beq 1f
- cmp DL_PRESS + 1,d0
- bne 9f
-1:
+ cmp DL_PRESS,d0                  /* d0 = DL_PRESS .. DL_PRESS + 2 (press, release, long press); d0 kept otherwise */
+ bcs 9f
+ cmp DL_PRESS + 3,d0
+ bcc 9f
  mov (40,sp),a0                   /* the state machine; (188) = the current state */
  mov (188,a0),d2
  add -0x5100,d2
@@ -16787,7 +16507,7 @@ dl_look:                          /* .hook_dl (a3 = found, a2 = its handler, d0 
  cmp 0x400,d2                     /* 0x5800..0x5bff */
  bcc 9f
 2:
- add 12,d0                        /* AF-ON's press / release */
+ add 12,d0                        /* AF-ON's press / release / long press */
  mov d1,d2
  asl2 d2
  asl2 d2
@@ -17229,9 +16949,6 @@ ex_live:
  bra 9f                           /* not COLOR 1-4 */
 2:
  mov d2,(20,sp)
- mov d2,d0
- asl 6,d0
- call fw_sync,[d2,d3,a2,a3],20    /* #88: its A-B / G-M <- the camera's fine-tune (keeps d2, a2) */
  mov ex_rec,a3
  call pf_capto,[d2,d3,a2,a3],28   /* COLOR k now -> ex_rec (keeps d2, d3, a2, a3) */
  mov 1578,d0
@@ -21128,12 +20845,17 @@ cm_src:
  ret [d2,d3,a2],16
 
 /* cm_hold (k6): `call cm_hold,[d2,d3,a2,a3],20`, d0 = a group -> d0 = 1 when it keeps its changes: P / A / S / M /
- * B always, a custom mode when its Save Settings is Hold (settings 1880..1884 for C1..C5: 0 Reset, 1 Hold; om-emu). */
+ * B always, a custom mode when its Save Settings is Hold (settings 1880..1883 for C1..C4, 2176 for C5 (#116):
+ * 0 Reset, 1 Hold; om-emu). */
 cm_hold:
  cmp 5,d0
  beq 1f
  bcc 8f
  add 1880,d0
+ cmp 1884,d0                      /* #116: C5's Save Settings is 2176, not 1884 (om-emu: the menu's Hold writes 2176) */
+ bne 2f
+ mov 2176,d0
+2:
  call sget,[],4
  cmp 1,d0
  beq 1f
@@ -21567,12 +21289,15 @@ cm_force:
  .byte 0
 
 /* cm_gnow (k5): `call cm_gnow,[],0` -> d0 = the group now: C1..C5 0..4, P / A / S / M / B 5. The mode's code (the
- * settings object's byte +24: 1..5 P A S M B, 53..57 C1..C5) when it is one of those; else the mode dial's position
+ * settings object's byte +24: 1..5 P A S M B, 53..56 C1..C4, 63 C5) when it is one of those; else the mode dial's position
  * (UI_IN's index at 0xa32d9d0c, om-emu E147: 0 S, 1 A, 2 P, 3..7 C5..C1, 8 B, 9 M), since on the camera the code
  * read 0 at the first look after a power-on (k4's CADLOG: "code 0", so P's films went onto a custom mode). Notes the
  * code in cm_code, or 0xc0 | the position when the position decided. Uses d0, d1, a0. */
  .set MC_B, 62                    /* #54: B's code in om-emu. On the camera B's code reads 0 (DS4 CADLOG, dial 8) */
  .set DIAL_B, 8
+ .set MC_C5, 63                   /* #116: C5's code is 63, not 57 (om-emu runs the camera's own code: C1..C4 53..56,
+                                   * C5 63, its screen showing C5). Read as no mode, a live turn to C5 waited for a
+                                   * code that never came (#54's DS1), so C5 kept the films of the mode before it. */
 cm_gnow:
  mov (rc_in),a0
  cmp 0,a0
@@ -21593,7 +21318,11 @@ cm_gnow:
  cmp 53,d0
  bcs 1f
  cmp 58,d0
- bcc 2f
+ bcs 6f
+ cmp MC_C5,d0                     /* #116: C5 */
+ bne 2f
+ mov 57,d0
+6:
  add -53,d0
  ret [],0
 1:
@@ -21833,7 +21562,7 @@ ss_wr:
 9:
  ret [d2,d3,a2,a3],20
 
-/* ss_photo: `call ss_photo,[],0` -> d0 1 when the mode now is a photo mode: the mode's code 1..5 / 53..57, or, while
+/* ss_photo: `call ss_photo,[],0` -> d0 1 when the mode now is a photo mode: the mode's code 1..5 / 53..56 / 63, or, while
  * the code is still 0 after a power-on, the photo / movie / S&Q switch (UI_IN index 0xa32d9d0d, beside the mode
  * dial's 0xa32d9d0c: 2 photo, 1 movie, 0 S&Q; om-emu). Video / S&Q read 10. Notes ss_ph. Uses d0, d1, a0. */
 ss_photo:
@@ -21851,7 +21580,9 @@ ss_photo:
  cmp 53,d0
  bcs 8f
  cmp 58,d0
- bcc 8f
+ bcs 1f
+ cmp MC_C5,d0                     /* #116: C5 */
+ bne 8f
 1:
  mov 1,d0
  ret [],0
@@ -23251,6 +22982,8 @@ bl_v:                             /* the value */
 .section .hook_blk,"ax"
  jmp bl_tail                      /* stock 0x611c7922: inc d3; add 68,a1; cmp d1,d3; lcs */
 
+ .include "playfilm.s"
+ .include "abkt.s"
  .include "crop.s"                /* custom crop modes (feature/crop-modes) */
 
  .include "screeninfo.s"          /* screen info: hook, handlers, tables (ext12) */

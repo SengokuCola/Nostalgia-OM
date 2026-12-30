@@ -3,7 +3,7 @@ Size, and the three crop shapes.
 - Border: the firmware's own widths and colours (research/border/model.py `widths`), on meadow cut to 3:2.
 - Grain: the grain tile's recipe (research/grain/tile_model.py: Y and Cb / Cr noise as w x w box sums of uniform bytes,
   the chroma at half size, scaled to the same strength for every size; w = Grain Size 1..3) with the code block's
-  strength-5 gains (tools/test/emu_test.py GRAIN_GAINS), added over the camera's grain curve (research/grain/model.py
+  strength-5 gains (tests/emu_test.py GRAIN_GAINS), added over the camera's grain curve (research/grain/model.py
   G: none in deep shadows). The camera's own blend is not modelled: an illustration, a 100% crop of portrait.
 - Crops: the sample cut to 4:3 (the sensor's shape); the page lights the XPan, 21:9 and 5:4 parts (centred).
 usage: illus40.py SAMPLES_DIR OUT_DIR"""

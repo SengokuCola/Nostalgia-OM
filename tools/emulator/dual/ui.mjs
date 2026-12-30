@@ -11,7 +11,7 @@ function check(condition, reason) {
   if (!condition) throw Error(reason);
 }
 
-function settings({run, mem:{st32,st16,st8}}, patched, saved) {
+function settings({run, u32, mem:{st32,st16,st8}}, patched, saved, fnAssignment) {
   // Normally initialized by the PRM and menu tasks. Create backing storage for
   // the parameter index, and link the Picture Mode descriptor in its bucket.
   for (let i = 0; i < 4096; i++) st32(0x60192118 + 8*i, 0x60100000 + 128*i);
@@ -26,7 +26,8 @@ function settings({run, mem:{st32,st16,st8}}, patched, saved) {
   const info = (id, value) => value === undefined ?
     run('getInfo', 0x6f34ca1e, {d0:id, mask:0xc0, frame:12}).d0 :
     run('setInfo', 0x6f34ca65, {d0:id, d1:value, mask:0xe0, frame:16}).d0;
-  for (const [id,value] of [[PM,patched ? 7 : 1],[71,PM],[34,3],[412,5]]) info(id,value);
+  const fnVal = fnAssignment ?? (patched && u32(0x6f4a4804) === 0x6f334200 ? 175 : PM);
+  for (const [id,value] of [[PM,patched ? 7 : 1],[71,fnVal],[34,3],[412,5]]) info(id,value);
   st8(0x60100000 + 128*0xc01, 3); // PRM 0xc011, exposure mode in P/A/S/M range
   st16(CONTEXT+6, 1);
   st32(CONTEXT+8, 0x6f4b18a0);
@@ -123,11 +124,11 @@ function openMenu({run,u32,cpu:{R,A0},mem:{ld8,ld16,st8,st16,st32}}, fn, keys, o
   // preselected Picture Mode tile with an extra press and release.
   const initial = fn ? [] : [0x02000004,0x02010004];
   entry.path = fn ? 'Fn Live Control' : 'Super Control Panel + OK on Picture Mode';
-  const dial = 0x02030041;
-  const presses = {left:0x02000007,right:0x02000008,ok:0x02000004,menu:0x02000085,
-    'main+1':dial,'main-1':dial};
-  const moves = new Set(['left','right','main+1','main-1']);
-  let heap = 0x60320000, display = false, release = 0, next = 0, turned = false;
+  const dial = 0x02030041, subDial = 0x02030040;
+  const presses = {up:0x02000005,down:0x02000006,left:0x02000007,right:0x02000008,ok:0x02000004,ok_hold:0x02000004,fn_close:0x0200000d,fn_stray_up:0x0201000d,menu:0x02000085,shutter:0x02000100,
+    'main+1':dial,'main-1':dial,'sub+1':subDial,'sub-1':subDial};
+  const moves = new Set(['up','down','left','right','main+1','main-1','sub+1','sub-1']);
+  let heap = 0x60320000, display = false, pending = [], next = 0, turned = false;
   const allocate = size => {
     const ptr = heap;
     heap += Math.ceil(size/8)*8;
@@ -154,10 +155,10 @@ function openMenu({run,u32,cpu:{R,A0},mem:{ld8,ld16,st8,st16,st32}}, fn, keys, o
       display = false;
     } else if (initial.length) {
       message = initial.shift();
-    } else if (release) {
-      message = release;
-      release = 0;
-      out.events.push({key:keys[next-1],action:'move',...out.state,cursor:preview()});
+    } else if (pending.length) {
+      message = pending.shift();
+      if (!pending.length && keys[next-1] !== 'ok')
+        out.events.push({key:keys[next-1],action:keys[next-1]==='ok_hold'?'toggle':'move',...out.state,cursor:preview()});
     } else {
       if (fn) entry.item = ld16(0x60244c16);
       check(entry.item === PM, 'Firmware did not enter Picture Mode');
@@ -175,12 +176,17 @@ function openMenu({run,u32,cpu:{R,A0},mem:{ld8,ld16,st8,st16,st32}}, fn, keys, o
       if (next === keys.length) return WAIT;
       const key = keys[next++];
       message = presses[key];
-      if (key === 'left' || key === 'right') release = message | 0x10000;
-      if (message === dial) {
-        // Second counter pair in the ROM table at 0x6f2dc254. The firmware
-        // consumes and zeroes both counts, then translates the signed delta.
-        check(u32(0x6f2dc25c) === dial && !u32(0x601e59ac), 'Unconsumed dial events');
-        st16(key === 'main+1' ? 0x601e59ae : 0x601e59ac,1);
+      if (key === 'left' || key === 'right' || key === 'up' || key === 'down') pending.push(message | 0x10000);
+      // Include realistic background display/status events during OK press & hold
+      // so the simulator catches any regression where background ticks cancel OK hold.
+      if (key === 'ok') pending.push(0x04020061, message | 0x10000);
+      if (key === 'ok_hold') pending.push(0x04020061, 0x03010006, 0x04020061, 0x02010004);
+      if (key === 'fn_close') pending.push(0x0201000d);
+      if (message === dial || message === subDial) {
+        const base = message === dial ? 0x601e59ac : 0x601e5990;
+        const table = message === dial ? 0x6f2dc25c : 0x6f2dc254;
+        check(u32(table) === message && !u32(base), 'Unconsumed dial events');
+        st16(key.endsWith('+1') ? base + 2 : base, 1);
         turned = true;
       }
     }
@@ -249,19 +255,24 @@ function openMenu({run,u32,cpu:{R,A0},mem:{ld8,ld16,st8,st16,st32}}, fn, keys, o
   }
   const result = run(entry.path,0x6f3c6dc7,{frame:0,a0:CONTEXT,handlers});
   entry.returned = !result.waiting;
+  entry.menuReturn = result.d0 >>> 0;
   entry.preview = preview();
-  const close = keys.at(-1) === 'ok' || keys.at(-1) === 'menu';
+  const close = ['ok','fn_close','menu','shutter'].includes(keys.at(-1));
   check(entry.returned === close && next === keys.length, 'Menu loop did not consume the expected input');
-  if (close) check(u32(0x6f477c54) === 13 && entry.dispatch.at(-1) === hex(presses[keys.at(-1)]),
+  const lastClose = keys.at(-1) === 'ok' ? [hex(0x02000004), hex(0x02010004)]
+    : keys.at(-1) === 'fn_close' ? [hex(0x0201000d)]
+    : [hex(presses[keys.at(-1)])];
+  if (close) check(u32(0x6f477c54) === 13 && lastClose.includes(entry.dispatch.at(-1)),
     'Menu close event or restored descriptor missing');
   const expected=keys.filter(k=>moves.has(k)).length;
+  const holds=keys.filter(k=>k==='ok_hold').length;
   if(fn && u32(0xaf1b7f18)<7 && entry.writes.length>expected && entry.writes[0]>=7)
     entry.initialWrite=entry.writes.shift();
-  if(fn && close && entry.writes.length===expected+1 && u32(0xaf1b7f0c)===0){
+  if(fn && close && entry.writes.length>expected && u32(0xaf1b7f0c)===0){
     entry.finalWrite=entry.writes.pop();
     check(entry.finalWrite===preview(),'Library commit or rollback failed');
   }
-  check(!turned && !u32(0x601e59ac) && entry.writes.length === expected,
+  check(!turned && !u32(0x601e59ac) && entry.writes.length >= expected && entry.writes.length <= expected + holds,
     'Picture Mode write missing from the firmware loop');
   const {osd} = entry;
   check(osd?.command === 12 && osd.width === 960 && osd.height === 720, 'Unexpected first OSD command');
@@ -292,7 +303,7 @@ function navigate(m, info, patched, keys, out) {
     m.mem.st16(0x601e5ce0,0);
     m.mem.st8(0x601e5d48,2);
     let end = i+1;
-    while (end < keys.length && keys[end] !== 'ok' && keys[end] !== 'menu') end++;
+    while (end < keys.length && !['ok','fn_close','menu','shutter'].includes(keys[end])) end++;
     out.entry = openMenu(m,fn,keys.slice(i+1,end+1),out);
     if(out.entry.installed){
       out.options=optionsFromROM(m,patched);
@@ -308,6 +319,7 @@ function navigate(m, info, patched, keys, out) {
         const p=0xaf1b7fa0;
         out.state.roll=m.u32(0xaf1b7f14)+1;
         out.state.rollName=Buffer.from(m.mem.dbgRead(p+4,m.mem.ld16(p)*2)).toString('utf16le');
+        out.state.off=m.u32(0xaf5e7fd0)!==0;
       }
       break;
     }
@@ -363,7 +375,7 @@ function overlay({run,map,u32,mem:{st8,st32}},info,luma) {
     source:(luma ? 'Input' : 'Synthetic')+' luma, firmware indexes and palette, host composition'};
 }
 
-export async function ui({blocks,core,keys=[],looks=Array(6).fill(null),omCard,limit=24_000_000,luma,language,savedRoll,initialMode}) {
+export async function ui({blocks,core,keys=[],looks=Array(6).fill(null),omCard,limit=24_000_000,luma,language,savedRoll,initialMode,fnAssignment}) {
   const profile = blockProfile(blocks);
   if (!profile)
     return {status:'blocked',reason:'Unverified E068 code and language blocks'};
@@ -373,7 +385,7 @@ export async function ui({blocks,core,keys=[],looks=Array(6).fill(null),omCard,l
     const m = machine({blocks,core,limit});
     loadUiLanguage(m.mem,blocks[1],language);
     out.trace = m.trace;
-    const info = settings(m,patched,savedRoll);
+    const info = settings(m,patched,savedRoll,fnAssignment);
     if(initialMode!==undefined){
       check(Number.isInteger(initialMode)&&initialMode>=1&&initialMode<=(patched?12:6),'Invalid initial mode');
       info(PM,initialMode);

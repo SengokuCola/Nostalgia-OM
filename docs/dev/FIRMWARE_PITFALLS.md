@@ -11,7 +11,7 @@
 ## 2. 启动期段加载顺序（`SEC_READY` / `static:section-order`）
 
 - **踩坑点**：OM-3 启动时分阶段加载固件各段。位于 Section 1/2 的 Hook 如果在启动尚未完成时直接跳转/调用 Section 6（`.ext13` 等）或 Section 7 的函数，真机会在冷启动阶段崩溃。
-- **定位方法**：运行 `emu_test.py` 时关注 `static:hook-list`、`static:hook-sections`、`static:section-order` 检查；新增 Hook 必须先检查 `SEC_READY` 再进入扩展段逻辑，并同步登记到 `build.py` 的 `HOOKS` 与 [tools/test/hooks.json](../../tools/test/hooks.json)。
+- **定位方法**：运行 `emu_test.py` 时关注 `static:hook-list`、`static:hook-sections`、`static:section-order` 检查；新增 Hook 必须先检查 `SEC_READY` 再进入扩展段逻辑，并同步登记到 `build.py` 的 `HOOKS` 与 [tests/hooks.json](../../tests/hooks.json)。
 
 ## 3. RTOS `fopen(..., "w")` 不截断旧文件
 

@@ -1,7 +1,7 @@
 """Draw an approximate HSL wheel onto an emulator screenshot (om-emu does not draw the camera's wheel), plus our own
 guide picture ("Hue [INFO]" ...) from card/mkguides.py in the box the emulator leaves blank.
 
-The wheel follows LookLab's camera-style wheel (webapp/src/main.ts hslPanel): 12 colours as a ring, Yellow at
+The wheel follows LookLab's camera-style wheel (spectra/src/main.ts hslPanel): 12 colours as a ring, Yellow at
 12 o'clock, clockwise; an outline through one corner per colour, out for +, in for -, the dashed circle = 0. Split
 pages (Shadows / Highlights): strength 0..10 drawn at s - 5 on the -5..+5 scale, other colours at the inner edge.
 

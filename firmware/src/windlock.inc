@@ -10,15 +10,11 @@
  .set WL_GOAL,      6
  .set WL_BLACK,     0x80008000      /* Y0=0,   Cb=128, Y1=0,   Cr=128 */
  .set WL_WHITE,     0x80f580f5      /* Leica: crisp neutral white (#F5F5F5) */
- .set WL_WHITE_FL,  0x8be974e9      /* Film:  warm 2700K incandescent ivory (#FFEED0) */
  .set WL_AMBER,     0x7f9b829b      /* Leica: cool silver-grey subtitle (#9A9AA0) */
- .set WL_AMBER_FL,  0x97ba63ba      /* Film:  seasoned brass amber subtitle (#E5B25C) */
  .set WL_AMBER_ST,  0x8ec46cc4      /* Stock: warm amber subtitle */
  .set WL_GOLD,      0xef476747      /* Leica: iconic Leica Red (#E2001A) progress bar */
- .set WL_GOLD_FL,   0x9cc059c0      /* Film:  glowing tungsten brass (#F0B849) progress bar */
  .set WL_GOLD_ST,   0x94d860d8      /* Stock: warm gold progress bar */
  .set WL_DIM,       0x802a802a      /* Dark graphite empty segment */
- .set WL_DIM_FL,    0x84287a28      /* Warm bronze empty sprocket recess */
 
  .balign 4
 wl_need:  .long 0
@@ -212,11 +208,6 @@ wl_draw:
  add d0,a1
  mov wl_title_bmp,a0
  mov WL_WHITE,d1
- mov (MF_CFG_THEME),d0
- cmp 2,d0
- bne 14f
- mov WL_WHITE_FL,d1
-14:
  mov 64,d0
  call wl_blit_1bit,[d2,d3,a2,a3],36
 
@@ -228,13 +219,8 @@ wl_draw:
  mov WL_AMBER,d1
  mov (MF_CFG_THEME),d0
  cmp 0,d0
- bne 16f
- mov WL_AMBER_ST,d1
- bra 15f
-16:
- cmp 2,d0
  bne 15f
- mov WL_AMBER_FL,d1
+ mov WL_AMBER_ST,d1
 15:
  mov 32,d0
  call wl_blit_1bit,[d2,d3,a2,a3],36
@@ -253,22 +239,13 @@ wl_draw:
  cmp d1,d2                          /* i < WL_TICKS ? */
  bcs 3f
  mov WL_DIM,a0
- mov (MF_CFG_THEME),d0
- cmp 2,d0
- bne 4f
- mov WL_DIM_FL,a0
  bra 4f
 3:
  mov WL_GOLD,a0
  mov (MF_CFG_THEME),d0
  cmp 0,d0
- bne 17f
- mov WL_GOLD_ST,a0
- bra 4f
-17:
- cmp 2,d0
  bne 4f
- mov WL_GOLD_FL,a0
+ mov WL_GOLD_ST,a0
 4:
  mov 14,d0                          /* 28 px = 14 pairs */
  mov 18,d1                          /* 18 px tall */

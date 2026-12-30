@@ -1,6 +1,6 @@
 """Offline 800T-style halation study. CLI input is an sRGB image.
 
-Example: python research/halation/film800t.py webapp/public/samples/brasserie.jpg glow.png
+Example: python research/halation/film800t.py spectra/public/samples/brasserie.jpg glow.png
 Requires NumPy, Pillow and SciPy. Strength and spread are aesthetic controls,
 not measurements of 800T. A rendered JPEG cannot recover clipped lamp radiance.
 """

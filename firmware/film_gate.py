@@ -1,4 +1,4 @@
-"""Native-pixel artwork for the film gate (Dual-Style: Leica Wetzlar Minimalist + Skeuomorphic Film + Stock).
+"""Native-pixel artwork for the film gate (standard and classic black/red).
 Square box ends and chassis geometry are drawn from primitives."""
 from PIL import Image, ImageDraw, ImageFont
 
@@ -105,15 +105,8 @@ def gate_frames():
     return bytes(data)
 
 
-def _draw_surround_triple():
-    """Render matched 960x600 RGB images (im_leica, im_film, im_stock) sharing identical
-    zone geometry so ONE RLE stream + compact palettes switches all 3 UI styles live:
-      - Style 1 (im_leica): Ultra-minimalist Wetzlar matte anodized black + #E2001A red dot
-      - Style 2 (im_film):  Brushed champagne titanium top plate + slotted screws + vulcanite
-                            leatherette + stainless steel Film Memo Holder + 35mm sprocket
-                            perforation tracks + seasoned brass inner chamfer
-      - Style 0 (im_stock): Classic OM-3 Silver-Olive chassis
-    """
+def _draw_surround():
+    """Both palettes share one geometry stream for live theme changes."""
     import random
 
     def px(v):
@@ -126,47 +119,32 @@ def _draw_surround_triple():
         return (*point(x, y), px(xx+1)-1, px(yy+1)-1)
 
     im_l = Image.new('RGB', (960, 600), '#121215')
-    im_f = Image.new('RGB', (960, 600), '#181915')
     im_s = Image.new('RGB', (960, 600), '#333630')
-    pl, pf, ps = ImageDraw.Draw(im_l), ImageDraw.Draw(im_f), ImageDraw.Draw(im_s)
+    pl, ps = ImageDraw.Draw(im_l), ImageDraw.Draw(im_s)
 
     # 1. Top plate & bottom baseplate
     pl.rectangle(box(0, 0, 479, 26), fill='#17171b')
-    pf.rectangle(box(0, 0, 479, 26), fill='#c8c1b2')
     ps.rectangle(box(0, 0, 479, 26), fill='#bcbeb2')
-    for (y, cl), (_, cf), (_, cs) in zip(
+    for (y, cl), (_, cs) in zip(
         [(0, '#323238'), (1, '#232328'), (25, '#0e0e11'), (26, '#28282e'),
          (27, '#08080a'), (317, '#26262c'), (318, '#1a1a1f'), (319, '#121216')],
-        [(0, '#ebe4d5'), (1, '#d8d1c2'), (25, '#9e9788'), (26, '#dfd8c8'),
-         (27, '#0d0e0b'), (317, '#8f8879'), (318, '#b8b1a2'), (319, '#ccc5b6')],
         [(0, '#dedccf'), (1, '#cbcdc0'), (25, '#a5a79b'), (26, '#d2d2c4'),
          (27, '#191c19'), (317, '#95988c'), (318, '#b5b7ab'), (319, '#cbcdc1')],
     ):
         pl.rectangle(box(0, y, 479, y), fill=cl)
-        pf.rectangle(box(0, y, 479, y), fill=cf)
         ps.rectangle(box(0, y, 479, y), fill=cs)
 
-    # 2. Top-left emblem: Leica Wetzlar Red Dot in Style 1; Machined Slotted Screw in Style 2; seamless silver in Stock
+    # Classic red dot
     cx, cy, r = px(15), px(13), px(5)
     pl.ellipse((cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1), fill='#09090b')
     pl.ellipse((cx - r, cy - r, cx + r, cy + r), fill='#e2001a')
-    pf.ellipse((cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1), fill='#756e60')
-    pf.ellipse((cx - r, cy - r, cx + r, cy + r), fill='#ded7c8')
-    pf.rectangle((cx - r + 2, cy - 1, cx + r - 2, cy + 1), fill='#3c3830')
-    # Right top-plate machined screw (4px X-aligned at x=864..875, y=19..30 -> invisible matte top plate in Leica & Stock!)
-    pf.rectangle((864, 19, 875, 30), fill='#8a8374')
-    pf.rectangle((866, 20, 873, 29), fill='#dfd8ca')
-    pf.rectangle((866, 24, 873, 25), fill='#3c3830')
 
-    # 3. Left Film Transport Bay & Stainless Steel Film Memo Holder (Style 2) vs Clean Wetzlar Card (Style 1)
-    for pen, cols, memo in (
+    # Film selector
+    for pen, cols in (
         (pl, ('#111114', '#08080a', '#2c2c32', '#383840', '#09090b', '#2e2e35',
-              '#19191e', '#ececef', '#ffffff', '#a6a6ad', '#0a0a0d', '#e2001a', '#2e2e35'), None),
-        (pf, ('#171814', '#0b0c09', '#4a483e', '#857e70', '#0c0d0a', '#5c584a',
-              '#1e201a', '#efe3ca', '#fff6e2', '#b0a286', '#0e0f0c', '#df4a28', '#5c584a'),
-         ('#c6c9c2', '#70746d', '#0e0f0c')),
+              '#19191e', '#ececef', '#ffffff', '#a6a6ad', '#0a0a0d', '#e2001a', '#2e2e35')),
         (ps, ('#282b26', '#151714', '#53564b', '#96998e', '#121511', '#56594d',
-              '#2b2d28', '#e6dfcc', '#f5eedc', '#b2a891', '#151713', '#edb553', '#585b50'), None),
+              '#2b2d28', '#e6dfcc', '#f5eedc', '#b2a891', '#151713', '#edb553', '#585b50')),
     ):
         pen.rectangle(box(0, 28, 143, 316), fill=cols[0])
         pen.rectangle(box(143, 28, 143, 316), fill=cols[1])
@@ -174,50 +152,27 @@ def _draw_surround_triple():
         pen.rectangle(box(144, 7, 144, 19), fill=cols[3])
         pen.rounded_rectangle(box(6, 36, 137, 246), 6, fill=cols[4], outline=cols[5])
         pen.rounded_rectangle(box(9, 39, 134, 243), 4, fill=cols[6])
-        # Stainless Steel Film Memo Holder outer pocket rails (visible brushed steel in Style 2; blends into cols[6] in Leica/Stock!)
-        rail_hi, rail_bevel, rail_sh = memo if memo else (cols[6], cols[6], cols[6])
-        pen.rectangle(box(9, 110, 134, 172), fill=rail_sh)
-        pen.rectangle(box(9, 111, 134, 171), fill=rail_bevel)
-        pen.rectangle(box(9, 112, 134, 170), fill=rail_hi)
-        # Active film card window inside the memo holder + right-hand thumb notch
         pen.rectangle(box(11, 114, 132, 168), fill=cols[7])
         pen.rectangle(box(11, 114, 132, 114), fill=cols[8])
         pen.rectangle(box(11, 168, 132, 168), fill=cols[9])
-        if memo:
-            # Classic circular thumb-pull cutout on right steel rail of the Film Memo Holder
-            pen.rectangle(box(131, 134, 134, 148), fill=cols[7])
         for y in range(44, 242, 8):
             for x in (13, 128):
                 pen.rectangle(box(x, y, x+2, y+2), fill=cols[10])
         pen.polygon([point(2,138), point(5,141), point(2,144)], fill=cols[11])
         pen.rectangle(box(12, 281, 131, 281), fill=cols[12])
 
-    # 4. 35mm Film Sprocket Perforation Tracks above (y=58..74) and below (y=531..545) the 4:3 film gate
-    # Strict 4-pixel X alignment (x = 312 + 52*k, width = 24px = 6 u32 words) keeps rim_words tiny!
-    # In Leica Style 1, sprocket pixels match #121215 matte black -> 100% invisible pure minimalist frame!
-    for k in range(11):
-        sx0 = 312 + 52 * k
-        sx1 = sx0 + 23
-        for sy0, sy1 in ((58, 73), (531, 544)):
-            pf.rectangle((sx0, sy0, sx1, sy1), fill='#090908')
-            pf.rectangle((sx0, sy0, sx1, sy0 + 1), fill='#030303')
-            pf.rectangle((sx0, sy1, sx1, sy1), fill='#3c362a')
-
-    # 5. Right 4:3 Live-View Aperture Bezel: Dark Anodized Wetzlar (Style 1) vs Seasoned Brass Chamfer (Style 2)
+    # 4:3 aperture
     bezel_l = [(9,8,'#0b0b0e'),(8,7,'#4e4e56'),(7,6,'#2e2e35'),(6,6,'#111115'),
                (5,5,'#26262c'),(4,4,'#18181c'),(2,2,'#09090b'),(0,0,'#08080a')]
-    bezel_f = [(9,8,'#0d0e0b'),(8,7,'#5c584c'),(7,6,'#d8a448'),(6,6,'#8f6724'),
-               (5,5,'#1d1c17'),(4,4,'#c48e36'),(2,2,'#0b0a08'),(0,0,'#080807')]
     bezel_s = [(9,8,'#1f211d'),(8,7,'#aeb1a4'),(7,6,'#6f7468'),(6,6,'#1a1d19'),
                (5,5,'#52564b'),(4,4,'#32362e'),(2,2,'#10120e'),(0,0,'#101010')]
-    for (inset, rad, cl), (_, _, cf), (_, _, cs) in zip(bezel_l, bezel_f, bezel_s):
+    for (inset, rad, cl), (_, _, cs) in zip(bezel_l, bezel_s):
         b = box(160-inset, 50-inset, 465+inset, 279+inset)
         r_px = px(rad)
         pl.rounded_rectangle(b, r_px, fill=cl)
-        pf.rounded_rectangle(b, r_px, fill=cf)
         ps.rounded_rectangle(b, r_px, fill=cs)
 
-    # 6. Tactile brushed metal (top plate) & vulcanite leatherette micro-grain across all 3 themes
+    # Subtle surface grain
     rng = random.Random(310)
     for _ in range(1200):
         x, y = rng.randrange(900), rng.randrange(600)
@@ -229,35 +184,31 @@ def _draw_surround_triple():
             continue
         delta = rng.choice((-2, 2))
         end = min(899, x + (rng.randrange(2, 7) if y < px(25) else 2))
-        rl, rf, rs = im_l.getpixel((x, y)), im_f.getpixel((x, y)), im_s.getpixel((x, y))
+        rl, rs = im_l.getpixel((x, y)), im_s.getpixel((x, y))
         if all(
-            im_l.getpixel((i, y)) == rl and im_f.getpixel((i, y)) == rf and im_s.getpixel((i, y)) == rs
+            im_l.getpixel((i, y)) == rl and im_s.getpixel((i, y)) == rs
             for i in range(x, end + 1)
         ):
             pl.line((x, y, end, y), fill=tuple(max(0, min(255, c + delta)) for c in rl))
-            pf.line((x, y, end, y), fill=tuple(max(0, min(255, c + delta * 2)) for c in rf))
             ps.line((x, y, end, y), fill=tuple(max(0, min(255, c + delta)) for c in rs))
-    return im_l, im_f, im_s
+    return im_l, im_s
 
 
 def gate_surround():
-    """Draw on the 900 x 600 LCD grid (Leica Wetzlar + Skeuomorphic Brass Film + Stock Silver-Olive).
-    Encode ONE shared geometry stream + 3 compact palette pairs for zero-overhead live switching."""
+    """Encode the 900 x 600 rim and the two palette pairs."""
     import struct
     from itertools import groupby
     import numpy as np
 
-    im_l, im_f, im_s = _draw_surround_triple()
+    im_l, im_s = _draw_surround()
     rl = np.asarray(im_l.crop((270, 0, 900, 600)), dtype=np.int32)
-    rf = np.asarray(im_f.crop((270, 0, 900, 600)), dtype=np.int32)
     rs = np.asarray(im_s.crop((270, 0, 900, 600)), dtype=np.int32)
     vis_mask = np.ones((600, 630), dtype=bool)
     vis_mask[94:524, 298 - 270 : 874 - 270] = False
 
-    # Quantize in joint 9D (RGB_leica, RGB_film, RGB_stock) space so features unique to one theme
-    # (such as 35mm sprocket holes & brass chamfer in Film mode, or red dot in Leica) never alias!
-    pts9 = np.concatenate([rl[vis_mask], rf[vis_mask], rs[vis_mask]], axis=1)
-    uniq, inv, counts = np.unique(pts9, axis=0, return_inverse=True, return_counts=True)
+    # Quantize both RGB triples together so each index works in either palette.
+    points = np.concatenate([rl[vis_mask], rs[vis_mask]], axis=1)
+    uniq, inv, counts = np.unique(points, axis=0, return_inverse=True, return_counts=True)
     clusters = [[i] for i in range(len(uniq))]
 
     def _cluster_rep(idxs):
@@ -279,20 +230,18 @@ def gate_surround():
         clusters[bi] = clusters[bi] + clusters[bj]
         clusters.pop(bj)
 
-    pal_l, pal_f, pal_s = [], [], []
+    pal_l, pal_s = [], []
     lut = np.zeros(len(uniq), dtype=np.uint8)
     for k, idxs in enumerate(clusters):
         rep = _cluster_rep(idxs)
         pal_l.append(tuple(int(x) for x in rep[0:3]))
-        pal_f.append(tuple(int(x) for x in rep[3:6]))
-        pal_s.append(tuple(int(x) for x in rep[6:9]))
+        pal_s.append(tuple(int(x) for x in rep[3:6]))
         for idx in idxs:
             lut[idx] = 48 + k
-    assert len(pal_l) == len(pal_f) == len(pal_s) == 29
+    assert len(pal_l) == len(pal_s) == 29
 
     # OSD1 indices 77 (divider), 78 (metadata text), 79 (active physical-darkroom highlight)
     pal_l.extend([(0x68, 0x68, 0x72), (0xf6, 0xf6, 0xf8), (0xe2, 0x00, 0x1a)])
-    pal_f.extend([(0x6e, 0x5d, 0x3f), (0xf5, 0xeb, 0xd6), (0xf2, 0xb8, 0x4b)])
     pal_s.extend([(0x8c, 0x90, 0x84), (0xf2, 0xee, 0xe0), (0xed, 0xb5, 0x53)])
 
     def pack_osd_pal(p_list):
@@ -301,7 +250,6 @@ def gate_surround():
         return b''.join(bytes((y, u, v, 31)) for y, u, v in c_im.convert('YCbCr').getdata())
 
     colors_l = pack_osd_pal(pal_l)
-    colors_f = pack_osd_pal(pal_f)
     colors_s = pack_osd_pal(pal_s)
     right_idx = np.zeros((600, 630), dtype=np.uint8)
     right_idx[vis_mask] = lut[inv]
@@ -329,7 +277,6 @@ def gate_surround():
                 for y0,u0,v0,y1,u1,v1 in zip(*[iter(raw)]*6)]
 
     pairs_l = ycc_words(im_l)
-    pairs_f = ycc_words(im_f)
     pairs_s = ycc_words(im_s)
     palette = {}
     runs = bytearray()
@@ -341,26 +288,25 @@ def gate_surround():
             return 168 <= x < 264
         return 12 <= x < 264 and (476 <= y < 514 or 532 <= y < 590)
 
-    marked = (((wl, wf, ws), (i // 160, not warm_region(2 * (i % 160), i // 160)))
-              for i, (wl, wf, ws) in enumerate(zip(pairs_l, pairs_f, pairs_s)))
+    marked = (((wl, ws), (i // 160, not warm_region(2 * (i % 160), i // 160)))
+              for i, (wl, ws) in enumerate(zip(pairs_l, pairs_s)))
     for (_, fixed), region in groupby(marked, key=lambda item: item[1]):
         start = len(runs)
         if fixed:
             runs.extend(bytes(4))
         span = 0
-        for (triple, _), group in groupby(region):
+        for (pair, _), group in groupby(region):
             count = sum(1 for _ in group)
             assert count < 32768
-            index = palette.setdefault(triple, len(palette))
+            index = palette.setdefault(pair, len(palette))
             runs.extend(struct.pack('<HH', count, index))
             span += count
         if fixed:
             size = len(runs) - start - 4
             assert span < 32768 and size <= 65535
             struct.pack_into('<HH', runs, start, 0x8000 | span, size)
-    pal_l_bytes = b''.join(struct.pack('<I', wl) for wl, _, _ in palette)
-    pal_f_bytes = b''.join(struct.pack('<I', wf) for _, wf, _ in palette)
-    pal_s_bytes = b''.join(struct.pack('<I', ws) for _, _, ws in palette)
+    pal_l_bytes = b''.join(struct.pack('<I', wl) for wl, _ in palette)
+    pal_s_bytes = b''.join(struct.pack('<I', ws) for _, ws in palette)
     return (bytes(runs) + bytes(4), pal_l_bytes, bytes(rim),
             b''.join(struct.pack('<I', word) for word in rim_words),
-            colors_l, rim_bg_idx, pal_s_bytes, colors_s, pal_f_bytes, colors_f)
+            colors_l, rim_bg_idx, pal_s_bytes, colors_s)

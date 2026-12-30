@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+*.log
+.git
+dist-tauri
+src-tauri/target
+src-tauri/gen

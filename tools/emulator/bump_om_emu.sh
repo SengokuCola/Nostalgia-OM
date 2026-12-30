@@ -3,7 +3,7 @@
 #
 #   tools/emulator/bump_om_emu.sh
 #
-# Needs a workspace (research/setup.sh). Builds this checkout, runs tools/test/emu_test.py with the pinned om-emu and
+# Needs a workspace (research/setup.sh). Builds this checkout, runs tests/emu_test.py with the pinned om-emu and
 # with upstream's newest, prints the result lines that differ, and writes the new pin to tools/emulator/om-emu.pin.
 # Exit 0 when no result line changed, 1 when one did (the new pin is written, so the tests can be fixed against it),
 # 2 on an error. To keep the old pin instead: git checkout tools/emulator/om-emu.pin, then research/setup.sh.
@@ -36,7 +36,7 @@ python3 "$REPO/firmware/build.py" --stock "$OM3_STOCK" --toolchain "$OM3_TOOLCHA
 
 # suite NAME REV: runs the suite on the build, keeps its result lines and their failure details in $RES/NAME.lines.
 suite() {
-  python3 "$REPO/tools/test/emu_test.py" "$OUT" --stock "$OM3_STOCK" >"$RES/$1.txt" 2>&1 || true
+  python3 "$REPO/tests/emu_test.py" "$OUT" --stock "$OM3_STOCK" >"$RES/$1.txt" 2>&1 || true
   grep -E '^(pass|known|FAIL) |^      ' "$RES/$1.txt" >"$RES/$1.lines" \
     || { echo "the suite printed no results with om-emu $2: see $RES/$1.txt"; exit 2; }
 }

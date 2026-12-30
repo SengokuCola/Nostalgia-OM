@@ -142,7 +142,10 @@ film:
     mov 71,d0
     call info,[d2,d3],12
     cmp 174,d0
+    beq 1f
+    cmp 175,d0
     bne reselect
+1:
     mov normal,d1
     call restore_view,[],4
 reselect:

@@ -113,7 +113,8 @@ function localize(data,lang,words,assets,mode2Label,edit) {
   // Neighbouring entries may themselves move during this pass.
   const offsets=Array.from({length:674},(_,i)=>data.readUInt32LE(table+16*i)-b.base);
   const lines = new Map([
-    [368,words.pictureMode],[350,words.fn],[451,words.peaking],[419,words.level],
+    [368,words.pictureMode],[350,words.fn],[278,words.filmBox],[277,words.fnFilmBox],
+    [451,words.peaking],[419,words.level],
     [418,words.zebra],[421,'W'],[422,'W:'+words.white],
     [534,'XPAN'],[535,'21:9'],[537,'5:4'],
     [586,words.vivid],[408,words.muted],[590,words.portrait],
@@ -121,7 +122,6 @@ function localize(data,lang,words,assets,mode2Label,edit) {
     [456,b.read(409)[0].text],[457,b.read(180)[0].text],
   ]);
   ensure(words.films.length===6,'expected six ART labels');
-  filmIds.forEach((id,i)=>lines.set(id,words.films[i]));
   if (mode2Label!==undefined) {
     lines.set(587,mode2Label);
     lines.set(637,mode2Label);

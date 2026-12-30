@@ -29,7 +29,7 @@ This page is for **v0.40.2**, the latest version. Not installed yet? Start with 
 3. The top row lists **COLOR 1–4, then FILM 1–20**. Turn to the film you want.
 
 Your films load from the camera's own memory as it starts. New card files (a `LOOKS.BIN` or `CURVES.BIN`) are read at
-the first half-press. The camera remembers the film you were on when you switch it off.
+the first half-press. If no record in `CURVES.BIN` matches a film after the new set is loaded, the camera keeps its previous curves. The camera remembers the film you were on when you switch it off.
 
 What each of the 20 film sims looks like: [the film sims](../README.md#the-20-film-sims).
 
@@ -50,7 +50,7 @@ The rows under Picture Mode change the film (or the COLOR) you're on, straight a
 | **RGB** | A tone curve for each of red, green and blue, five points from black to white: the front dial picks the point, the rear dial moves it (−7 to +7); **INFO** picks the colour. Photos only. |
 | **Color wheel (HSL)** | The colour wheel: change each colour's saturation, hue and brightness, and split toning (see below). |
 | **Split Tone Balance** | Where the split toning's two colours meet, −5 to +5: minus lets the shadow colour reach further up, plus the highlight colour further down. Only does something when the film has a split tone. |
-| **WB Compensation** | Shifts the colour balance: A–B (amber to blue) and G–M (green to magenta), −7 to +7. It is the camera's own WB compensation for the film's white balance mode, so the super control panel's White Balance screen shows the same value. Press **OK** to open the camera's own grid; **MENU** or **OK** brings you back. |
+| **WB Compensation** | Shifts the colour balance: A–B (amber to blue) and G–M (green to magenta), −7 to +7. The film has its own compensation. Editing it leaves the camera's WB settings alone. Press **OK** to open the camera's own grid; **MENU** or **OK** brings you back. |
 | **Highlight & Shadow** | The camera's own tone curve: brighter or darker shadows, midtones and highlights. |
 | **B/W** | Blacks and Whites on one grid, −7 to +7 each: left / right for Blacks, up / down for Whites. Plus lifts the blacks or brightens the whites; minus deepens or softens them. Press **OK** to open the grid; the row shows the values under its icon (e.g. +3/−2). |
 | **Contrast** | The camera's own contrast. |
@@ -122,37 +122,46 @@ Both are in the camera's **Button Function** menu, with the other buttons.
 
 ## The film's white balance
 
-Each film and COLOR remembers the white balance you last used with it (any mode, Custom WB with its Kelvin, and its
-WB compensation), as it keeps its HSL. Picking the film brings that white balance back; one that never had its own
-gets Auto with no compensation. Set a film's white balance in LookLab, or just change it on the camera while you're on
-that film: a change in the super control panel's White Balance screen goes into the film (it gets a "*"), and
-resetting the film brings its own back. The camera keeps one compensation per white balance mode, so if you switch
-the mode by hand, that mode's own compensation applies. The camera's own picture modes (Natural, Vivid, ...) keep the
-white balance the last film left.
+Commit a roll in Film Box with OK or a half-press to load its still-photo white balance. Browsing the labels
+leaves the current balance in place. Use the camera's WB control to change the mode or Custom WB temperature.
+The roll keeps your choice when you switch away and back. A half-press on the same roll keeps your adjustment.
+Turning film off restores the camera WB saved when you first loaded a roll in this session.
+
+In Spectra, use the camera white balance selector in the physical film editor to set the starting mode.
+An existing recipe with no mode stored selects Auto. The standard bank starts Portra 400 at 5200 K, Gold 200
+at 5500 K, Pro 400H at 5600 K and Vision3 500T and CineStill 800T at 3200 K. These are editable starting points.
+
+Each roll also has independent A–B and G–M compensation in Picture Mode. Capture uses an enabled shift once.
+With compensation disabled, the camera's own shift applies. The camera's per-mode grids and movie WB are separate.
+
+## ART bracketing
+
+The OM-3 build excludes COLOR 1–4 from ART BKT to avoid a restart with film grain enabled. A shutter event clears
+any older COLOR selections from the bracketing list. Other selected filters stay enabled.
 
 ## The film in your photos
 
 Applying a film in Film Box uses the same EXIF path as selecting it in Picture Mode. Browsing and cancelling keeps the previous film. Every JPEG taken on a FILM keeps the film in its EXIF: the name (Image Description, for example `FILM 9 Velvia 50`) and
 the whole recipe as a short code in the User Comment: the film as it was set when you took the photo, with your
-changes on the camera and the white balance. Open the JPEG in LookLab (**Open...**), or paste the
+changes on the camera and the white balance. Open the JPEG in Spectra (**Open...**), or paste the
 comment with **Paste link**, and the film is added to your films. Photos on COLOR 1–4 with your own settings, CRT, ART
 and MONO don't get one.
 
-## New films from LookLab
+## New films from Spectra
 
-The [LookLab](https://androidfanman.github.io/caduceus-om3/looklab/) is a web page for making and changing films on your
+[Spectra](https://github.com/SengokuCola/Nostalgia-OM/releases) is a desktop & local darkroom app for making and changing films on your
 computer, with a preview. It starts with the same 20 film sims.
 
-1. Make or change your films in LookLab.
+1. Make or change your films in Spectra.
 2. Save them as **`LOOKS.BIN`**, with *Firmware on the camera* set to **v0.28 or later**.
 3. Copy `LOOKS.BIN` into the card's `OM3MOD` folder, then switch on and half-press once.
 
 From v0.29 the camera takes the films into its own memory if it never had that set (an old `LOOKS.BIN` is ignored, so
-change anything to make a set new). A film you changed in LookLab starts again as you built it there; the
+change anything to make a set new). A film you changed in Spectra starts again as you built it there; the
 other films keep the changes you made on the camera, and your selection and Extras stay. To put one film back as built,
 hold OK on it in Picture Mode.
 
-More on LookLab: [how to use it](CONTROL_PANEL.md).
+More on Spectra: [how to use it](CONTROL_PANEL.md).
 
 ## Crop modes: XPan, 21:9 and 5:4 (v0.40-alpha)
 
@@ -168,7 +177,7 @@ Image Aspect has three more choices, on the super control panel and in the Image
 - **Switching on:** from v0.40-beta the crop is back as soon as the camera has started, with no half-press. (In
   v0.40-alpha the camera showed 16:9 or 4:3 until your first half-press.) The camera's green frame lines sit at the
   crop's edges.
-- Photos only. LookLab doesn't know the crops yet.
+- Photos only. Spectra doesn't know the crops yet.
 
 ## Choosing what the shooting screen shows (v0.40-beta)
 
@@ -192,7 +201,7 @@ labels and guides are part of the firmware. The card only brings films in, in th
 
 | File | What it is | Where it comes from |
 |---|---|---|
-| `LOOKS.BIN` | Films FILM 1–20, with their names: the camera takes them once, if it never had that set | The release or LookLab |
+| `LOOKS.BIN` | Films FILM 1–20, with their names: the camera takes them once, if it never had that set | The release or Spectra |
 | `EDITS.BIN`, `BUNDLES.BIN` | Your changes and Extras from versions before v0.29: copied into the camera at the first start | Written by the camera before v0.29 |
 | `GUIDES.BIN`, `LABELS.BIN`, `TONES.BIN` | Code, labels and guides of versions before v0.29 (ignored from v0.29) | The release, before v0.29 |
 

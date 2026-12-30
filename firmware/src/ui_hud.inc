@@ -1,16 +1,12 @@
 /* ============================================================================
- * Dual-Style Full Custom UI Renderer & Interactive Matrix Engine (`ui_hud.inc`)
+ * Full Custom UI Renderer & Interactive Matrix Engine (`ui_hud.inc`)
  *
  * Implements pixel-faithful Rear TFT (`900 x 600`) & EVF (`800 x 600 -> 1024 x 768`)
- * hardware `OSD1` + `IMG1` + `IMG2` interfaces matching the 4 approved design sheets:
+ * hardware `OSD1` + `IMG1` + `IMG2` interfaces:
  *   Style 1 (`MF_CFG_THEME == 1`, Wetzlar Minimalist):
  *     - Screen 1A: Rear LCD `800x600` zero-overlay 4:3 view + `100x600` Right Telemetry Tower
  *     - Screen 1B: Rear LCD `2 x 4` Quick Status Matrix (`OK` toggle, front/rear dial live control)
  *     - Screen 1C: EVF 6% Rangefinder Brightline (or 65:24 XPan) + `#030305` OLED Prism Trough
- *   Style 2 (`MF_CFG_THEME == 2`, Tactile Mechanical Film):
- *     - Screen 2A: Rear LCD Film Back & Stainless `FILM MEMO HOLDER` (Torn Box Tab + Brass Loupe)
- *     - Screen 2B: Rear LCD `768x576` Brass Frame + `126x600` Rotating Mechanical Drums & Meter
- *     - Screen 2C: EVF 1972 OM-1 Left Match-Needle + 1-13 Microprism + 1984 OM-3 Multi-Spot Bar
  * ============================================================================ */
 
  .include "ui_hud_assets.inc"
@@ -25,19 +21,15 @@ ui_ok_down_us:    .long 0
 ui_ok_consumed:   .long 0
 ui_mat_touch_down:.long 0            /* M11 SCP touch-down hit code: 1..12 = tile 0..11, 13 = top close bar */
 ui_mat_touch_cmd: .long 0            /* M11 SCP completed tap published by .hook_fb_touch, consumed on GUI task */
-hud_active_mode:  .long 0            /* 0 = stock, 1 = Style 1 OSD1, 2 = Style 2 OSD1 */
+hud_active_mode:  .long 0            /* 0 = stock, 1 = Style 1 OSD1 */
 hud_painted_ch:   .long 0            /* 0 = none, 1 = EVF, 2 = TFT (strict fb_rim_bind ownership guard!) */
 hud_painted_key:  .long 0
 hud_rim_pitch:    .long 1664
 hud_busy:         .long 0            /* SDK Invariant 3: atomic DISPLAY/GUI single-owner lock */
 hud_base_id:      .long 0            /* Static RLE screen identity (unpack RLE only when this changes!) */
 hud_need_base:    .long 1            /* 1 = full RLE unpack needed, 0 = dirty-rect field update only */
-hud_av_last:      .long 255          /* Mechanical drum previous Av index */
-hud_av_anim:      .long 0            /* Signed vertical scroll offset (-12..+12 px, steps by 4/frame) */
-hud_tv_last:      .long 255          /* Mechanical drum previous Tv index */
-hud_tv_anim:      .long 0            /* Signed vertical scroll offset (-12..+12 px, steps by 4/frame) */
-hud_prev_snap:    .space 20, 0xff    /* Previous painted UI_SNAP[0..19] for zero-flicker field diff */
-hud_mat_prev:     .space 32, 0xff    /* SCP per-field dirty state: +0 cur,+4 fboff,+8 split,+12 shift,+16 wind,+20 card,+24 hud,+28 ev_x */
+hud_prev_snap:    .space 24, 0xff    /* Previous painted UI_SNAP[0..23] for zero-flicker field diff */
+hud_mat_prev:     .space 40, 0xff    /* SCP per-field dirty state: +0 cur,+4 fboff,+8 split,+12 shift,+16 wind,+20 card,+24 hud,+28 ev_x,+32 esnd,+36 evol */
 
 /* Uncached live telemetry snapshot (updated on GUI/Shooting task, read lock-free by DISPLAY): */
 ui_snap_data:
@@ -55,12 +47,29 @@ ui_snap_data:
  .byte 0                             /* +14: wb_mode:   sget(1578) */
  .byte 52                            /* +15: wb_k100:   sget(107)/100 */
  .byte 1                             /* +16: is_mode:   sget(157) */
- .byte 0                             /* +17: drive:     sget(3265) */
+ .byte 0                             /* +17: drive:     bit7=1222(silent), low7=sget(3265) */
  .byte 1                             /* +18: aspect:    sget(269) */
  .byte 0                             /* +19: pic_is_mono: 1 if MONO mode */
- .long 1                             /* +20: seq_hash */
+ .byte 2                             /* +20: quality:   sget(861) */
+ .byte 1                             /* +21: flash:     sget(17) */
+ .byte 0                             /* +22: face_eye:  sget(1712) */
+ .byte 0                             /* +23: pad */
+ .long 1                             /* +24: seq_hash */
 ui_str_buf:
  .space 32, 0
+ui_telem_data:
+ .byte 100                           /* +0: batt_lvl (0..100 or 0..3 from OlyApiPower::getBatteryLevel) */
+ .byte 0                             /* +1: bt_state (ds_get Item 0 +41) */
+ .byte 0                             /* +2: wifi_state (ds_get Item 0 +43) */
+ .byte 0                             /* +3: pad */
+ .short 0                            /* +4: focal_mm (ds_get Item 39, 0 = unknown) */
+ .short 0                            /* +6: shots_rem mirror */
+ .long 0                             /* +8: raw Item 39 word 0 (CADLOG probe) */
+ .long 0                             /* +12: raw Item 39 word 1 (CADLOG probe) */
+hud_prev_telem:
+ .space 8, 0xff
+ui_ds_scratch:
+ .space 96, 0
 
  .set UI_MATRIX_OPEN,  ui_matrix_open  + 0x40000000
  .set UI_MATRIX_CUR,   ui_matrix_cur   + 0x40000000
@@ -75,14 +84,13 @@ ui_str_buf:
  .set HUD_BUSY,        hud_busy        + 0x40000000
  .set HUD_BASE_ID,     hud_base_id     + 0x40000000
  .set HUD_NEED_BASE,   hud_need_base   + 0x40000000
- .set HUD_AV_LAST,     hud_av_last     + 0x40000000
- .set HUD_AV_ANIM,     hud_av_anim     + 0x40000000
- .set HUD_TV_LAST,     hud_tv_last     + 0x40000000
- .set HUD_TV_ANIM,     hud_tv_anim     + 0x40000000
  .set HUD_PREV_SNAP,   hud_prev_snap   + 0x40000000
  .set HUD_MAT_PREV,    hud_mat_prev    + 0x40000000
  .set UI_SNAP,         ui_snap_data    + 0x40000000
  .set UI_STR_BUF,      ui_str_buf      + 0x40000000
+ .set UI_TELEM,        ui_telem_data   + 0x40000000
+ .set HUD_PREV_TELEM,  hud_prev_telem  + 0x40000000
+ .set UI_DS_SCRATCH,   ui_ds_scratch   + 0x40000000
 
  .section .ext13,"ax"
 
@@ -97,8 +105,24 @@ ui_snap_from_si:
  beq 1f
  movhu (8,a1),d0
  mov UI_SNAP,a2
+ movhu d0,(6,a2)                     /* real SD remaining shots directly from si_upd stack (zero ds_get!) */
+ mov UI_TELEM,a2
  movhu d0,(6,a2)
 1:
+ mov (SI_FR + 44,a0),a1
+ cmp 0,a1
+ beq 2f
+ mov UI_TELEM,a2
+ movhu (4,a1),d0                     /* 2-byte aligned safe halfword read (Item 39 is at +1154 = 4n+2!) */
+ cmp 1,d0
+ bcs 15f
+ cmp 2001,d0
+ bcs 16f
+15:
+ clr d0
+16:
+ movhu d0,(4,a2)                     /* real lens focal length directly from si_upd stack */
+2:
  call ui_snap_update,[d2,d3,a2,a3],32
  /* Ensure FB_PAGES is ready as soon as FS_ON == 1 and custom theme is active */
  mov (FS_ON),d0
@@ -406,15 +430,32 @@ ui_snap_update:
  movbu d0,(16,a3)
  mov 3265,d0
  call sget,[],4
- movbu d0,(17,a3)
+ and 0x7f,d0
+ mov d0,d2
+ mov 1222,d0
+ call sget,[],4
+ cmp 0,d0
+ beq 61f
+ or 0x80,d2                          /* bit 7 = Silent Electronic Shutter ON (sid 1222 != 0) */
+61:
+ movbu d2,(17,a3)
  mov 269,d0
  call sget,[],4
  movbu d0,(18,a3)
+ mov 861,d0
+ call sget,[],4
+ movbu d0,(20,a3)
+ mov 17,d0
+ call sget,[],4
+ movbu d0,(21,a3)
+ mov 1712,d0
+ call sget,[],4
+ movbu d0,(22,a3)
 
- /* 9. Compute compact change hash over UI_SNAP[0..19] + custom UI globals */
+ /* 9. Compute compact change hash over UI_SNAP[0..23] + UI_TELEM[0..7] + custom UI globals */
  mov 0x811c9dc5,d0
  mov a3,a0
- mov 5,d2
+ mov 6,d2
 70:
  mov (a0),d1
  inc4 a0
@@ -423,6 +464,12 @@ ui_snap_update:
  add d1,d0
  add -1,d2
  bne 70b
+ mov UI_TELEM,a0
+ mov (0,a0),d1
+ xor d1,d0
+ mov (4,a0),d1
+ asl 2,d1
+ xor d1,d0
  mov (MF_CFG_THEME),d1
  asl 16,d1
  xor d1,d0
@@ -435,6 +482,12 @@ ui_snap_update:
  mov (MF_CFG_SPLIT),d1
  asl 6,d1
  xor d1,d0
+ mov (MF_CFG_ESND),d1
+ asl 18,d1
+ xor d1,d0
+ mov (MF_CFG_EVOL),d1
+ asl 20,d1
+ xor d1,d0
  mov (UI_MATRIX_OPEN),d1
  asl 4,d1
  xor d1,d0
@@ -443,7 +496,7 @@ ui_snap_update:
  mov (FB_OFF),d1
  xor d1,d0
  or 1,d0
- mov d0,(20,a3)
+ mov d0,(24,a3)
  ret [d2,d3,a2,a3],32
 
  .balign 4
@@ -514,7 +567,7 @@ ui_hud_event:
  cmp 0x100002f,d2
  beq ui_ev_take
 
- /* --- BOTH Style 1 (Classic Black-Red) & Style 2 (Skeuomorphic Film): OK opens 2x6 Super Control Panel! --- */
+ /* --- Classic Black-Red: OK opens 2x6 Super Control Panel! --- */
  mov (UI_MATRIX_OPEN),d0
  cmp 0,d0
  bne ui_ev_mat_open
@@ -553,7 +606,7 @@ ui_hud_event:
  bra ui_ev_take
 
 ui_ev_mat_open:
- /* Inside 2x6 Super Control Panel (Style 1 & Style 2):
+ /* Inside 2x6 Super Control Panel:
   * Swallow shooting-area touch events (0x03000072..0x03000078) so stock Touch-AF / Touch-Shutter
   * NEVER fires underneath our overlay (actual tile taps are handled via .hook_fb_touch -> UI_MAT_TOUCH_CMD). */
  cmp 0x03000072,d2
@@ -635,11 +688,11 @@ ui_ev_mat_open:
 26:
  cmp 0,d0
  bge 261f
- add 12,d0
+ add 18,d0
 261:
- cmp 12,d0
+ cmp 18,d0
  bcs 262f
- add -12,d0
+ add -18,d0
 262:
  mov d0,(UI_MATRIX_CUR)
  clr d0
@@ -706,62 +759,85 @@ ui_ev_pass:
  ret [d2,d3,a2,a3],32
 
 /* ----------------------------------------------------------------------------
- * ui_matrix_step_val: `call ui_matrix_step_val,[d2,d3,a2,a3],28`
- *   d0 = +1 or -1 step for focused Leica M11 tile `UI_MATRIX_CUR` (`0..11`):
- *     Row 0: 0=AF, 1=METER, 2=WB, 3=FILM, 4=DRIVE, 5=RATIO
- *     Row 1: 6=IS, 7=SPLIT, 8=SHIFT, 9=WIND, 10=CARD, 11=HUD
+ * ui_matrix_step_val: `call ui_matrix_step_val,[d2,d3,a2,a3],36`
+ *   d0 = +1 or -1 step for focused 3x6 SCP tile `UI_MATRIX_CUR` (`0..17`):
+ *     Row 0: 0=ISO,   1=WB,    2=AF,    3=FACE,  4=DRIVE, 5=IS
+ *     Row 1: 6=METER, 7=QUAL,  8=RATIO, 9=FLASH, 10=E-SND, 11=FILM
+ *     Row 2: 12=E-VOL,13=SPLIT,14=SHIFT,15=WIND, 16=CARD, 17=HUD
  * ---------------------------------------------------------------------------- */
 ui_matrix_step_val:
  mov d0,d3                           /* step = +/-1 */
  mov (UI_MATRIX_CUR),d2
- cmp 3,d2
- beq ui_ms_film
- cmp 7,d2
- beq ui_ms_assist
- cmp 8,d2
- beq ui_ms_shift
- cmp 9,d2
- beq ui_ms_wind
  cmp 10,d2
- beq ui_ms_card
+ beq ui_ms_esnd
  cmp 11,d2
+ beq ui_ms_film
+ cmp 12,d2
+ beq ui_ms_evol
+ cmp 13,d2
+ beq ui_ms_assist
+ cmp 14,d2
+ beq ui_ms_shift
+ cmp 15,d2
+ beq ui_ms_wind
+ cmp 16,d2
+ beq ui_ms_card
+ cmp 17,d2
  beq ui_ms_hud
 
- /* Native settings (0=AF, 1=METER, 2=WB, 4=DRIVE, 5=RATIO, 6=IS) via sx_set(rc_in, 0, sid, new_val) */
+ /* Native settings via sx_set(rc_in, 0, sid, new_val) */
  mov (rc_in),a0
  cmp 0,a0
  beq ui_ms_done
  cmp 0,d2
  bne 10f
- mov 289,d0                          /* Tile 0: AF Mode (0..4) */
- mov 5,a2
- bra ui_ms_cycle
+ bra ui_ms_iso                       /* Tile 0: ISO (sid=6) */
 10:
  cmp 1,d2
  bne 11f
- mov 1,d0                            /* Tile 1: Metering (0..4) */
- mov 5,a2
- bra ui_ms_cycle
-11:
- cmp 2,d2
- bne 12f
- /* Tile 2: WB cycle across REAL OM-3 presets (0 Auto, 6 Sunny, 7 Cloudy, 8 Shade, 1 Tungsten, 3 Fluor) */
- mov 1578,d0
+ mov 1578,d0                         /* Tile 1: WB */
  mov ui_wb_cycle_tab,a1
  mov 6,a2
  bra ui_ms_tab_cycle
+11:
+ cmp 2,d2
+ bne 12f
+ mov 289,d0                          /* Tile 2: AF Mode (0..4) */
+ mov 5,a2
+ bra ui_ms_cycle
 12:
- cmp 4,d2
+ cmp 3,d2
  bne 13f
- /* Tile 4: Drive cycle across REAL OM-3 allowed values (0 S, 30 SEQ-L, 11 SEQ-H, 32 SIL, 5 2s, 4 12s) */
- mov 3265,d0
- mov ui_drv_cycle_tab,a1
- mov 7,a2
- bra ui_ms_tab_cycle
+ mov 1712,d0                         /* Tile 3: Face/Eye Priority (0..4) */
+ mov 5,a2
+ bra ui_ms_cycle
 13:
- cmp 5,d2
+ cmp 4,d2
  bne 14f
- /* Tile 5: Image Aspect (sid=269: 1=4:3, 2=3:2, 3=16:9, 4=1:1, 5=5:4, 6=65:24, 7=21:9) */
+ bra ui_ms_drive                     /* Tile 4: Drive (1222 + 3265) */
+14:
+ cmp 5,d2
+ bne 15f
+ mov 157,d0                          /* Tile 5: Stabilizer */
+ mov ui_is_cycle_tab,a1
+ mov 5,a2
+ bra ui_ms_tab_cycle
+15:
+ cmp 6,d2
+ bne 16f
+ mov 1,d0                            /* Tile 6: Metering (0..4) */
+ mov 5,a2
+ bra ui_ms_cycle
+16:
+ cmp 7,d2
+ bne 17f
+ mov 861,d0                          /* Tile 7: Image Quality (0..4) */
+ mov 5,a2
+ bra ui_ms_cycle
+17:
+ cmp 8,d2
+ bne 18f
+ /* Tile 8: Image Aspect (sid=269: 1=4:3, 2=3:2, 3=16:9, 4=1:1, 5=5:4, 6=65:24, 7=21:9) */
  mov 269,d0
  call sget,[],4
  add d3,d0
@@ -779,11 +855,79 @@ ui_matrix_step_val:
  mov 0,a1
  call sx_set,[d2,d3,a2,a3],68
  bra ui_ms_done
-14:
- /* Tile 6: Stabilizer (sid=157: real OM-3 allowed values 0=OFF, 4=AUTO, 1=IS 1, 2=IS 2, 3=IS 3) */
- mov 157,d0
- mov ui_is_cycle_tab,a1
+18:
+ /* Tile 9: Flash Mode (sid=17: 0..4) */
+ mov 17,d0
  mov 5,a2
+ bra ui_ms_cycle
+
+ui_ms_iso:
+ /* Tile 0: Step ISO (sid=6) across AUTO(0), 200(1280), 400(1536), 800(1792), 1600(2048), 3200(2304), 6400(2560) */
+ mov 6,d0
+ call sget,[],4
+ mov ui_iso_cycle_tab,a1
+ clr d1
+191:
+ mov d1,d2
+ asl 1,d2
+ movhu (d2,a1),d2
+ cmp d2,d0
+ beq 192f
+ inc d1
+ cmp 7,d1
+ bcs 191b
+ clr d1
+192:
+ add d3,d1
+ cmp 0,d1
+ bge 193f
+ mov 6,d1
+193:
+ cmp 7,d1
+ bcs 194f
+ clr d1
+194:
+ asl 1,d1
+ movhu (d1,a1),d1
+ mov 6,d0
+ mov (rc_in),a0
+ mov 0,a1
+ call sx_set,[d2,d3,a2,a3],68
+ bra ui_ms_done
+
+ui_ms_esnd:
+ /* Tile 10: Custom E-Shutter Sound (MF_CFG_ESND 0..3) + instant preview */
+ mov (MF_CFG_ESND),d0
+ add d3,d0
+ cmp 0,d0
+ bge 195f
+ mov 3,d0
+195:
+ cmp 4,d0
+ bcs 196f
+ clr d0
+196:
+ mov d0,(MF_CFG_ESND)
+ mov d0,(mf_ram + 92)
+ call mf_wr,[d2,d3,a2,a3],20
+ bra ui_ms_done
+
+ui_ms_evol:
+ /* Tile 12: Custom E-Shutter Volume (MF_CFG_EVOL 0..5 -> 1..6) + preview */
+ mov (MF_CFG_EVOL),d0
+ add d3,d0
+ cmp 0,d0
+ bge 197f
+ mov 5,d0
+197:
+ cmp 6,d0
+ bcs 198f
+ clr d0
+198:
+ mov d0,(MF_CFG_EVOL)
+ mov d0,(mf_ram + 96)
+ call mf_wr,[d2,d3,a2,a3],20
+ bra ui_ms_done
 
 ui_ms_tab_cycle:
  /* Smart rule-aware allowed-value table stepper:
@@ -990,9 +1134,71 @@ ui_ms_done:
 ui_wb_cycle_tab:
  .byte 0, 6, 7, 8, 1, 3, 0, 0        /* Auto, 5300K Sunny, 6000K Cloudy, 7500K Shade, 3000K Tungsten, 4000K Fluor */
 ui_drv_cycle_tab:
- .byte 0, 30, 11, 32, 24, 5, 4, 0    /* S, SEQ-L, SEQ-H, SIL, 12S/C, 2S, 12S */
+ .byte 0x00, 0x80, 0x1e, 0xa0, 0x05, 0x04, 0, 0 /* bit7=1222(silent), bits0..6=3265: S, SIL, SEQ-L, SIL-L(32), 2S, 12S */
 ui_is_cycle_tab:
  .byte 0, 4, 1, 2, 3, 0, 0, 0        /* OFF, AUTO, IS 1, IS 2, IS 3 */
+ .balign 2
+ui_iso_cycle_tab:
+ .short 0, 1280, 1536, 1792, 2048, 2304, 2560, 0 /* AUTO, 200, 400, 800, 1600, 3200, 6400 */
+
+ui_ms_drive:
+ /* d3 = +/-1 step for Tile 4 (Drive): match current (1222<<7 | 3265) in ui_drv_cycle_tab[0..5],
+  * step cleanly, and apply 1222 (Silent Mode) and 3265 (Drive Mode) via sx_set(rc_in, 0, sid, val)
+  * (same direct SettingManager path used by every other native SCP tile). */
+ mov 3265,d0
+ call sget,[],4
+ and 0x7f,d0
+ mov d0,d2
+ mov 1222,d0
+ call sget,[],4
+ cmp 0,d0
+ beq 1f
+ or 0x80,d2
+1:
+ mov d2,(4,sp)                       /* old packed (silent<<7 | drv) */
+ mov ui_drv_cycle_tab,a1
+ clr d1
+2:
+ movbu (d1,a1),d0
+ cmp d2,d0
+ beq 3f
+ inc d1
+ cmp 6,d1
+ bcs 2b
+ clr d1
+3:
+ add d3,d1
+ cmp 0,d1
+ bge 4f
+ mov 5,d1
+4:
+ cmp 6,d1
+ bcs 5f
+ clr d1
+5:
+ movbu (d1,a1),d2                    /* target packed byte: bit7=silent, low7=3265 */
+ /* Only write 1222 (Silent Mode) if bit7 actually changed! */
+ mov (4,sp),d0
+ xor d2,d0
+ btst 0x80,d0
+ beq 7f
+ clr d1
+ btst 0x80,d2
+ beq 6f
+ mov 1,d1
+6:
+ mov (rc_in),a0
+ mov 0,a1
+ mov 1222,d0
+ call sx_set,[d2,d3,a2,a3],68
+7:
+ mov d2,d1
+ and 0x7f,d1
+ mov (rc_in),a0
+ mov 0,a1
+ mov 3265,d0
+ call sx_set,[d2,d3,a2,a3],68
+ bra ui_ms_done
 
 /* ============================================================================
  * GUI-TASK PERIODIC POLL: `ui_hud_gui_poll`
@@ -1002,6 +1208,27 @@ ui_is_cycle_tab:
  *   the instant GUI leaves `0x0801` (e.g. MENU / Playback / SCP / RecView).
  * ============================================================================ */
 ui_hud_gui_poll:
+ .ifdef OM3_AIRDROP
+ mov (AD_SPLASH_FB_UC),d0
+ cmp 0,d0
+ beq 1018f
+ mov (0x9bb90060),d1
+ mov (0x9bb88060),d0
+ or d0,d1
+ and 0x10,d1
+ bne 1018f
+ mov (AD_SPLASH_FB_UC),d0
+ call ad_present_fb,[d2,d3,a2,a3],24
+1018:
+ mov (AD_REQ_UC),d0
+ cmp 0,d0
+ beq 1019f
+ mov (lg_tid),d0
+ cmp 0,d0
+ bgt 1019f
+ call lg_mkw,[d2,d3,a2,a3],32
+1019:
+ .endif
  mov (FS_ON),d0
  cmp 1,d0
  bne ui_hgp_done
@@ -1024,9 +1251,9 @@ ui_hud_gui_poll:
  beq 10f
  clr d0
  mov d0,(UI_MAT_TOUCH_CMD)
- cmp 13,d2
+ cmp 19,d2
  bne 11f
- /* Tapped top jet-black bar (y < 64): close M11 SCP cleanly back to Live View */
+ /* Tapped top jet-black bar (y < 56): close 3x6 SCP cleanly back to Live View */
  clr d0
  mov d0,(UI_MATRIX_OPEN)
  mov d0,(UI_MAT_TOUCH_DOWN)
@@ -1035,7 +1262,7 @@ ui_hud_gui_poll:
 11:
  cmp 1,d2
  bcs 10f
- cmp 12,d2
+ cmp 18,d2
  bhi 10f
  add -1,d2                           /* tapped tile index 0..11 */
  mov (UI_MATRIX_CUR),d0
@@ -1054,14 +1281,24 @@ ui_hud_gui_poll:
  mov d0,(HUD_PAINTED_KEY)
 10:
 
- /* Refresh live camera telemetry snapshot safely on GUI task */
+ /* Refresh live camera telemetry snapshot safely on GUI task (skip when Film Box owns screen) */
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ bne 101f
  call ui_snap_update,[d2,d3,a2,a3],32
+101:
 
  /* Unified SDK Active Display Channel Detector (1=EVF, 2=TFT, 0=transitioning) */
  call sdk_vsc_active_ch,[],0
  cmp 0,d0
  beq ui_hgp_done
+ mov d0,d2
  call ui_hud_tick,[d2,d3,a2,a3],36
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ beq ui_hgp_done
+ mov d2,d0
+ call sdk_filmbox_tick,[d2,d3,a2,a3],28
  bra ui_hgp_done
 
 ui_hgp_yield:
@@ -1073,6 +1310,15 @@ ui_hgp_yield:
  mov d0,(UI_MATRIX_OPEN)
  mov d0,(UI_MAT_TOUCH_DOWN)
  mov d0,(UI_MAT_TOUCH_CMD)
+ .ifdef OM3_A53_BENCH
+ mov (A53_PROG),d0
+ cmp 0,d0
+ beq ui_hgp_done
+ mov (A53_EVF_PAGE),d0
+ cmp 0,d0
+ beq ui_hgp_done
+ call fs_darkroom_return,[d2,d3,a2,a3],24
+ .endif
  bra ui_hgp_done
 
 ui_hgp_leave:
@@ -1153,28 +1399,9 @@ ui_hud_tick:
  clr d2
  mov d2,(UI_MATRIX_OPEN)
 10:
- /* SDK Detent Animator: trigger smooth 6-frame (±15 -> 0 px) wheel roll on Av / Tv change */
- mov UI_SNAP,a2
- movbu (2,a2),d0
- mov HUD_AV_LAST,a0
- mov HUD_AV_ANIM,a1
- call sdk_anim_trigger,[],0
- movbu (1,a2),d0
- mov HUD_TV_LAST,a0
- mov HUD_TV_ANIM,a1
- call sdk_anim_trigger,[],0
- mov (FB_PAGES),a2
-
- /* Build composite paint_key = (ch << 29) | (theme << 27) | ((hud & 3) << 25) | (seq_hash & 0x01ffffff) ^ anim */
+ /* Build composite paint_key = (ch << 29) | (theme << 27) | ((hud & 3) << 25) | (seq_hash & 0x01ffffff) */
  mov UI_SNAP,a0
- mov (20,a0),d2
- and 0x01ffffff,d2
- mov (HUD_AV_ANIM),d1
- asl 19,d1
- xor d1,d2
- mov (HUD_TV_ANIM),d1
- asl 13,d1
- xor d1,d2
+ mov (24,a0),d2
  and 0x01ffffff,d2
  mov (MF_CFG_HUD),d1
  and 3,d1
@@ -1275,16 +1502,20 @@ ui_hud_tick:
  call hud_paint_clean_opt,[d2,d3,a2,a3],32
  bra ui_ht_painted
 16:
- /* Dispatch to one of the 5 live screens! */
+ /* Dispatch to one of the 3 live screens! */
  mov (4,sp),d0                       /* 1=EVF, 2=TFT */
- mov (MF_CFG_THEME),d1               /* 1=Leica, 2=Film */
- cmp 1,d1
- bne ui_ht_paint_s2
  cmp 1,d0
  beq ui_ht_do_s1_evf
  mov (UI_MATRIX_OPEN),d0
  cmp 0,d0
  bne ui_ht_do_s1_mat
+ mov (MF_CFG_HUD),d0
+ cmp 0,d0
+ bne 161f
+ mov a2,a0
+ call hud_paint_s1_lv_right,[d2,d3,a2,a3],48
+ bra ui_ht_painted
+161:
  mov a2,a0
  call hud_paint_s1_lv,[d2,d3,a2,a3],48
  bra ui_ht_painted
@@ -1297,25 +1528,8 @@ ui_ht_do_s1_evf:
  call hud_paint_s1_evf,[d2,d3,a2,a3],48
  bra ui_ht_painted
 
-ui_ht_paint_s2:
- cmp 1,d0
- beq ui_ht_do_s2_evf
- mov (UI_MATRIX_OPEN),d0
- cmp 0,d0
- bne ui_ht_do_s1_mat                 /* Style 2 Skeuomorphic Film Super Control Panel (uses hud_s2_mat_rle + p2!) */
- mov a2,a0
- call hud_paint_s2_lv,[d2,d3,a2,a3],48
- bra ui_ht_painted
-ui_ht_do_s2_evf:
- mov a2,a0
- call hud_paint_s2_evf,[d2,d3,a2,a3],48
-
 ui_ht_painted:
  call sdk_snap_commit,[],0
- mov HUD_AV_ANIM,a0
- call sdk_anim_step,[],0
- mov HUD_TV_ANIM,a0
- call sdk_anim_step,[],0
  mov (8,sp),d2
  mov d2,(HUD_PAINTED_KEY)
 
@@ -1355,7 +1569,7 @@ ui_ht_unlock:
  ret [d2,d3,a2,a3],36
 
 ui_ht_filmbox:
- /* ALL themes (Standard, Style 1 Classic Black-Red, Style 2 Skeuomorphic Film) use the original Film Box scroll!
+ /* ALL themes (Standard, Style 1 Classic Black-Red) use the original Film Box scroll!
   * Runs under atomic HUD_BUSY AFTER FB_SLOT != 0 (zero race with Live View HUD paint!):
   * unpacks clean Film Box surround + right preview border into FB_RIM and immediately binds OSD1 + theme rim palette! */
 ui_ht_fb_stock:
@@ -2289,9 +2503,11 @@ hud_str_std_full:   .asciz "OM-3 Color"
 hud_str_std_short:  .asciz "STD"
 
 /* ============================================================================
- * SCREEN 1A: STYLE 1 REAR LCD (`900 x 600`) WETZLAR MINIMALIST LIVE VIEW
- *   SDK Dirty-Rect Architecture: RLE unpacked ONCE on screen entry (`HUD_NEED_BASE`),
- *   subsequent ticks ONLY touch the specific dynamic number box that changed (<20 us!).
+ * SCREEN 1A: STYLE 1 REAR LCD (`900 x 600`) LEICA MINIMALIST 50px PILLARS + BOTTOM BAR
+ *   Left 50px Pillar  (`x=0..49`,   idx 48): Mode, Film, Drive, AF, IS, WB, Metering, SD Shots
+ *   Center 4:3 Frame  (`x=50..849`, clear):  Centered AF bracket (450, 288) + subtle horizon wings
+ *   Bottom 38px Bar   (`x=50..849`, idx 73): S / F / ISO (DIN 22) + Horizontal EV Ruler + EV value
+ *   Right 50px Pillar (`x=850..899`,idx 48): Battery %, Wi-Fi/BT Pill, Focal mm, E-SND, QUAL, RATIO, FACE, OK SCP
  * ============================================================================ */
 hud_paint_s1_lv:
  mov a0,(4,sp)                       /* rim_base */
@@ -2301,14 +2517,14 @@ hud_paint_s1_lv:
  mov hud_s1_lv_rle,a1
  mov 900,d0
  call hud_unpack_rle,[d2,d3,a2,a3],32
- /* Static center AF bracket drawn ONCE with base */
+ /* Centered AF bracket at (450, 288) drawn ONCE with base */
  mov (4,sp),a0
- mov 0x012c0190,d0
+ mov 0x012001c2,d0
  mov 58,d1
  call hud_draw_af_box,[d2,d3,a2,a3],32
 1001:
 
- /* 1. Mode letter [ M ] centered inside white badge at (850, 25) */
+ /* --- LEFT PILLAR 1: Mode letter [ M ] inside white badge at (25, 17) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
  bne 1010f
@@ -2319,19 +2535,19 @@ hud_paint_s1_lv:
  cmp d1,d0
  beq 1011f
  mov (4,sp),a0
- mov 0x00150342,d0                   /* clear white badge interior (834, 21, 32, 26) */
- mov 0x001a0020,d1
+ mov 0x0012000e,d0                   /* clear white badge interior (14, 18, 22, 22) */
+ mov 0x00160016,d1
  mov 58,a1
  call hud_fill_box,[d2,d3,a2,a3],28
 1010:
  call hud_fmt_mode,[],0
  mov (4,sp),a0
- mov 0x00190352,d0
+ mov 0x00110019,d0                   /* cx=25, y=17 */
  mov 0x01004544,d1
  call hud_draw_str,[d2,d3,a2,a3],64
 1011:
 
- /* 2. Red dot + Film short badge at y=64 */
+ /* --- LEFT PILLAR 2: Leica Red Dot (23, 56) + Film short name (25, 68) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
  bne 1020f
@@ -2347,179 +2563,227 @@ hud_paint_s1_lv:
  beq 1021f
 1019:
  mov (4,sp),a0
- mov 0x003e0336,d0                   /* clear (822, 62, 72, 18) -> #0A0A0C (idx 49) */
- mov 0x00120048,d1
- mov 49,a1
+ mov 0x00360002,d0                   /* clear (2, 54, 46, 30) -> pure black 48 */
+ mov 0x001e002e,d1
+ mov 48,a1
  call hud_fill_box,[d2,d3,a2,a3],28
 1020:
  mov (4,sp),a0
- mov 0x0044033a,d0
+ mov 0x00380017,d0                   /* red dot (23, 56, 5x5) */
  mov 0x00050005,d1
- mov 64,a1                           /* #E2001A red dot */
+ mov 64,a1
  mov (FB_OFF),d2
  cmp 0,d2
  beq 10f
- mov 53,a1                           /* muted dot when filter bypassed */
+ mov 53,a1
 10:
  call hud_fill_box,[d2,d3,a2,a3],28
  mov 1,d0
  call hud_fmt_film_name,[],0
  mov (4,sp),a0
- mov 0x00400344,d0
- mov 0x00023a38,d1
+ mov 0x00440019,d0                   /* cx=25, y=68 */
+ mov 0x01023a38,d1
  call hud_draw_str,[d2,d3,a2,a3],64
 1021:
 
- /* 3a. APERTURE (f/2.0 at y=178) — dirty-rect gated on UI_SNAP[2] */
+ /* --- LEFT PILLAR 3: DRIVE (25, 135, amber when Silent Electronic Shutter ON!) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
- bne 1030f
+ bne 1022f
  mov UI_SNAP,a0
- movbu (2,a0),d0
+ movbu (17,a0),d0
  mov HUD_PREV_SNAP,a1
- movbu (2,a1),d1
+ movbu (17,a1),d1
  cmp d1,d0
- beq 1031f
+ beq 1023f
  mov (4,sp),a0
- mov 0x00b00326,d0                   /* clear (806, 176, 88, 28) -> #0A0A0C (idx 49) */
- mov 0x001c0058,d1
- mov 49,a1
+ mov 0x00860002,d0                   /* clear (2, 134, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
  call hud_fill_box,[d2,d3,a2,a3],28
-1030:
+1022:
  mov UI_SNAP,a2
- movbu (2,a2),d0
- mov 1,d1
- call hud_fmt_av,[d2,a2],12
+ movbu (17,a2),d0
+ mov 0x01023a38,d1                   /* center, Micro 11, white */
+ btst 0x80,d0
+ beq 11f
+ mov 0x01024e4e,d1                   /* center, Micro 11, amber! */
+ and 0x7f,d0
+ mov hm_drv_sil,a1
+ cmp 0,d0
+ beq 12f
+ mov hm_drv_seql,a1
+ bra 12f
+11:
+ mov hm_drv_s,a1
+ cmp 0,d0
+ beq 12f
+ mov hm_drv_seql,a1
+ cmp 30,d0
+ beq 12f
+ mov hm_drv_seqh,a1
+ cmp 11,d0
+ beq 12f
+ mov hm_drv_sil,a1
+ cmp 32,d0
+ bne 115f
+ mov 0x01024e4e,d1
+ bra 12f
+115:
+ mov hm_drv_2s,a1
+ cmp 5,d0
+ beq 12f
+ mov hm_drv_12s,a1
+ cmp 4,d0
+ beq 12f
+ mov hm_drv_seqh,a1
+12:
  mov (4,sp),a0
- mov 0x00b20352,d0
- mov 0x01003a38,d1
+ mov 0x00870019,d0                   /* cx=25, y=135 */
  call hud_draw_str,[d2,d3,a2,a3],64
-1031:
+1023:
 
- /* 3b. SHUTTER (1/250 at y=260) — dirty-rect gated on UI_SNAP[1] */
+ /* --- LEFT PILLAR 4: AF Mode (25, 197) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
- bne 1040f
+ bne 1026f
  mov UI_SNAP,a0
- movbu (1,a0),d0
+ movbu (12,a0),d0
  mov HUD_PREV_SNAP,a1
- movbu (1,a1),d1
+ movbu (12,a1),d1
  cmp d1,d0
- beq 1041f
+ beq 1027f
  mov (4,sp),a0
- mov 0x01020326,d0                   /* clear (806, 258, 88, 28) -> #0A0A0C (idx 49) */
- mov 0x001c0058,d1
- mov 49,a1
+ mov 0x00c40002,d0                   /* clear (2, 196, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
  call hud_fill_box,[d2,d3,a2,a3],28
-1040:
+1026:
  mov UI_SNAP,a2
- movbu (1,a2),d0
- clr d1
- call hud_fmt_tv,[d2,a2],12
+ movbu (12,a2),d0
+ cmp 5,d0
+ bcs 15f
+ clr d0
+15:
+ mov hm_af_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
  mov (4,sp),a0
- mov 0x01040352,d0
- mov 0x01003a38,d1
+ mov 0x00c50019,d0                   /* cx=25, y=197 */
+ mov 0x01023a38,d1
  call hud_draw_str,[d2,d3,a2,a3],64
-1041:
+1027:
 
- /* 3c. ISO (AUTO / 400 at y=342) — dirty-rect gated on UI_SNAP[3] */
+ /* --- LEFT PILLAR 5: IS Mode (25, 259) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
- bne 1050f
+ bne 1028f
  mov UI_SNAP,a0
- movbu (3,a0),d0
+ movbu (16,a0),d0
  mov HUD_PREV_SNAP,a1
- movbu (3,a1),d1
+ movbu (16,a1),d1
  cmp d1,d0
- beq 1051f
+ beq 1029f
  mov (4,sp),a0
- mov 0x01540326,d0                   /* clear (806, 340, 88, 28) -> #0A0A0C (idx 49) */
- mov 0x001c0058,d1
- mov 49,a1
+ mov 0x01020002,d0                   /* clear (2, 258, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
  call hud_fill_box,[d2,d3,a2,a3],28
-1050:
+1028:
  mov UI_SNAP,a2
- movbu (3,a2),d0
- clr d1
- call hud_fmt_iso,[d2,a2],12
+ movbu (16,a2),d0
+ cmp 5,d0
+ bcs 16f
+ clr d0
+16:
+ mov hm_is_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
  mov (4,sp),a0
- mov 0x01560352,d0
- mov 0x01003a38,d1
+ mov 0x01030019,d0                   /* cx=25, y=259 */
+ mov 0x01023a38,d1
  call hud_draw_str,[d2,d3,a2,a3],64
-1051:
+1029:
 
- /* 4. Vertical EV Ruler active #E2001A tick & readout (y=450 center, 2px per 0.1 EV) */
+ /* --- LEFT PILLAR 6: WB (25, 321) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
- bne 1060f
+ bne 1090f
  mov UI_SNAP,a0
- movhu (4,a0),d0
+ movbu (14,a0),d0
  mov HUD_PREV_SNAP,a1
- movhu (4,a1),d1
+ movbu (14,a1),d1
  cmp d1,d0
- beq 25f
- /* Clear EV indicator & readout strip (823, 408, 72, 86) -> #0A0A0C (idx 49) and redraw ruler ticks */
+ beq 1091f
  mov (4,sp),a0
- mov 0x01980337,d0
- mov 0x00560048,d1
- mov 49,a1
+ mov 0x01400002,d0                   /* clear (2, 320, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
  call hud_fill_box,[d2,d3,a2,a3],28
- mov -18,d2
-1058:
- mov 450,d0
- add d2,d0
- add d2,d0
- asl 16,d0
- or 823,d0
- mov 0x00010008,d1
- mov 52,a1
- mov (4,sp),a0
- call hud_fill_box,[d2,d3,a2,a3],28
- add 3,d2
- cmp 18,d2
- ble 1058b
-1060:
+1090:
  mov UI_SNAP,a2
- movhu (4,a2),d0
- exth d0
- mov d0,d3                           /* ev_tenths */
- cmp -18,d0
- bge 20f
- mov -18,d0
-20:
- cmp 18,d0
- ble 21f
- mov 18,d0
-21:
- add d0,d0                           /* 2px per 0.1 EV */
- mov 450,d2
- sub d0,d2                           /* tick_y */
- mov d2,(8,sp)                       /* preserve tick_y across hud_fmt_ev! */
+ movbu (14,a2),d0
+ mov hm_wb_auto,a1
+ cmp 0,d0
+ beq 17f
+ mov hm_wb_5300,a1
+ cmp 6,d0
+ beq 17f
+ mov hm_wb_6000,a1
+ cmp 7,d0
+ beq 17f
+ mov hm_wb_7500,a1
+ cmp 8,d0
+ beq 17f
+ mov hm_wb_3000,a1
+ cmp 1,d0
+ beq 17f
+ mov hm_wb_4000,a1
+ cmp 3,d0
+ beq 17f
+ mov hm_wb_cwb,a1
+ cmp 9,d0
+ beq 17f
+ mov hm_wb_flsh,a1
+17:
  mov (4,sp),a0
- mov d2,d0
- asl 16,d0
- or 823,d0
- mov 0x0002000d,d1
- mov 64,a1                           /* #E2001A red bar */
- cmp 0,d3
- bne 22f
- mov 58,a1                           /* crisp white at 0.0 EV */
-22:
- call hud_fill_box,[d2,d3,a2,a3],28
- cmp 0,d3
- beq 25f
- mov d3,d0
- call hud_fmt_ev,[],0
- mov (4,sp),a0
- mov (8,sp),d0                       /* restore tick_y */
- add -6,d0
- asl 16,d0
- or 842,d0
- mov 0x0002403e,d1
+ mov 0x01410019,d0                   /* cx=25, y=321 */
+ mov 0x01023a38,d1
  call hud_draw_str,[d2,d3,a2,a3],64
-25:
+1091:
 
- /* 5. Remaining Still Shots at (850, 528) — dirty-rect gated on UI_SNAP[6..7] */
+ /* --- LEFT PILLAR 7: Metering (25, 387) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1096f
+ mov UI_SNAP,a0
+ movbu (13,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (13,a1),d1
+ cmp d1,d0
+ beq 1097f
+ mov (4,sp),a0
+ mov 0x01820002,d0                   /* clear (2, 386, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1096:
+ mov UI_SNAP,a2
+ movbu (13,a2),d0
+ cmp 5,d0
+ bcs 171f
+ clr d0
+171:
+ mov hm_mtr_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x01830019,d0                   /* cx=25, y=387 */
+ mov 0x01023d3b,d1                   /* silver-grey */
+ call hud_draw_str,[d2,d3,a2,a3],64
+1097:
+
+ /* --- LEFT PILLAR 8: Real SD Remaining Shots (25, 554) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
  bne 1070f
@@ -2530,9 +2794,9 @@ hud_paint_s1_lv:
  cmp d1,d0
  beq 1071f
  mov (4,sp),a0
- mov 0x020e032e,d0                   /* clear (814, 526, 72, 18) -> #0A0A0C (idx 49) */
- mov 0x00120048,d1
- mov 49,a1
+ mov 0x02280002,d0                   /* clear (2, 552, 46, 18) */
+ mov 0x0012002e,d1
+ mov 48,a1
  call hud_fill_box,[d2,d3,a2,a3],28
 1070:
  mov UI_SNAP,a2
@@ -2541,69 +2805,1003 @@ hud_paint_s1_lv:
  call hud_fmt_uint,[],0
  mov (4,sp),a0
  mov UI_STR_BUF,a1
- mov 0x02100352,d0
+ mov 0x022a0019,d0                   /* cx=25, y=554 */
  mov 0x01023a38,d1
  call hud_draw_str,[d2,d3,a2,a3],64
 1071:
 
- /* 6. Live Micro-Histogram (only redraw when base or EV changed!) */
+ /* --- RIGHT PILLAR 1: Dynamic Battery Bars (865..883, 21..25) + % (875, 31) --- */
  mov (HUD_NEED_BASE),d0
  cmp 0,d0
- bne 1080f
+ bne 1100f
+ mov UI_TELEM,a0
+ movbu (0,a0),d0
+ mov HUD_PREV_TELEM,a1
+ movbu (0,a1),d1
+ cmp d1,d0
+ beq 1105f
+1100:
+ mov (4,sp),a0
+ mov 0x00140360,d0                   /* clear battery interior (864, 20, 21, 7) */
+ mov 0x00070015,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov (4,sp),a0
+ mov 0x001e0354,d0                   /* clear % label (852, 30, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ /* Normalize batt_lvl: if <= 4 treat as 0..4 bars (25% each), else 0..100% */
+ mov UI_TELEM,a2
+ movbu (0,a2),d2
+ cmp 5,d2
+ bcc 1101f
+ mov 25,d0
+ mulu d0,d2
+1101:
+ cmp 100,d2
+ bls 1102f
+ mov 100,d2
+1102:
+ /* Pick bar color: >=50% green (67), >=20% amber (78), else red (64) */
+ mov 64,a1
+ cmp 20,d2
+ bcs 1103f
+ mov 78,a1
+ cmp 50,d2
+ bcs 1103f
+ mov 67,a1
+1103:
+ mov a1,(8,sp)                       /* save bar color */
+ /* Bar 1 (>0%) */
+ cmp 1,d2
+ bcs 1104f
+ mov (4,sp),a0
+ mov 0x00150361,d0                   /* (865, 21, 5, 5) */
+ mov 0x00050005,d1
+ mov (8,sp),a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ /* Bar 2 (>=35%) */
+ cmp 35,d2
+ bcs 1104f
+ mov (4,sp),a0
+ mov 0x00150368,d0                   /* (872, 21, 5, 5) */
+ mov 0x00050005,d1
+ mov (8,sp),a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ /* Bar 3 (>=70%) */
+ cmp 70,d2
+ bcs 1104f
+ mov (4,sp),a0
+ mov 0x0015036f,d0                   /* (879, 21, 5, 5) */
+ mov 0x00050005,d1
+ mov (8,sp),a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1104:
+ /* Draw percentage text "84%" */
+ mov d2,d0
+ mov UI_STR_BUF,a1
+ call hud_fmt_uint,[],0
+ mov '%',d0
+ movbu d0,(0,a1)
+ clr d0
+ movbu d0,(1,a1)
+ mov (4,sp),a0
+ mov UI_STR_BUF,a1
+ mov 0x001f036b,d0                   /* cx=875, y=31 */
+ mov 0x01023d3b,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1105:
+
+ /* --- RIGHT PILLAR 2: Wi-Fi / BT active indicator dots inside touch pill (855..895, 48..76) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1106f
+ mov UI_TELEM,a0
+ movbu (1,a0),d0
+ mov HUD_PREV_TELEM,a1
+ movbu (1,a1),d1
+ cmp d1,d0
+ bne 1106f
+ movbu (2,a0),d0
+ movbu (2,a1),d1
+ cmp d1,d0
+ beq 1109f
+1106:
+ /* Wi-Fi dot at (866, 66, 3x3): green (67) if active, dim grey (61) if off */
+ mov UI_TELEM,a2
+ movbu (2,a2),d0
+ mov 61,a1
+ cmp 0,d0
+ beq 1107f
+ mov 67,a1
+1107:
+ mov (4,sp),a0
+ mov 0x00420362,d0                   /* (866, 66, 3, 3) */
+ mov 0x00030003,d1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ /* BT status dot at (884, 70, 3x3): white (58) if active, slate (51) if off */
+ mov UI_TELEM,a2
+ movbu (1,a2),d0
+ mov 51,a1
+ cmp 0,d0
+ beq 1108f
+ mov 58,a1
+1108:
+ mov (4,sp),a0
+ mov 0x00460374,d0                   /* (884, 70, 3, 3) */
+ mov 0x00030003,d1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1109:
+
+ /* --- RIGHT PILLAR 3: Real Lens Focal Length (875, 108) "25mm" / "--mm" --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1110f
+ mov UI_TELEM,a0
+ movhu (4,a0),d0
+ mov HUD_PREV_TELEM,a1
+ movhu (4,a1),d1
+ cmp d1,d0
+ beq 1113f
+ mov (4,sp),a0
+ mov 0x006a0354,d0                   /* clear (852, 106, 46, 18) */
+ mov 0x0012002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1110:
+ mov UI_TELEM,a2
+ movhu (4,a2),d0
+ mov UI_STR_BUF,a1
+ cmp 0,d0
+ bne 1111f
+ mov '-',d1
+ movbu d1,(0,a1)
+ movbu d1,(1,a1)
+ add 2,a1
+ bra 1112f
+1111:
+ call hud_fmt_uint,[],0
+1112:
+ mov 'm',d1
+ movbu d1,(0,a1)
+ movbu d1,(1,a1)
+ clr d1
+ movbu d1,(2,a1)
+ mov (4,sp),a0
+ mov UI_STR_BUF,a1
+ mov 0x006c036b,d0                   /* cx=875, y=108 */
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1113:
+
+ /* --- RIGHT PILLAR 4: E-SND (875, 179, amber when SND 1..3) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1024f
+ mov HUD_MAT_PREV,a0
+ mov (32,a0),d1
+ mov (MF_CFG_ESND),d0
+ cmp d1,d0
+ beq 1025f
+ mov (4,sp),a0
+ mov 0x00b20354,d0                   /* clear (852, 178, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1024:
+ mov (MF_CFG_ESND),d0
+ mov HUD_MAT_PREV,a0
+ mov d0,(32,a0)
+ cmp 4,d0
+ bcs 13f
+ clr d0
+13:
+ mov d0,d2
+ mov hm_esnd_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov 0x01023d3b,d1                   /* muted grey when OFF */
+ cmp 0,d2
+ beq 14f
+ mov 0x01024e4e,d1                   /* amber when SND 1..3 */
+14:
+ mov (4,sp),a0
+ mov 0x00b3036b,d0                   /* cx=875, y=179 */
+ call hud_draw_str,[d2,d3,a2,a3],64
+1025:
+
+ /* --- RIGHT PILLAR 5: Quality pure typography (875, 234) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1092f
+ mov UI_SNAP,a0
+ movbu (20,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (20,a1),d1
+ cmp d1,d0
+ beq 1093f
+ mov (4,sp),a0
+ mov 0x00e80354,d0                   /* clear (852, 232, 46, 18) */
+ mov 0x0012002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1092:
+ mov UI_SNAP,a2
+ movbu (20,a2),d0
+ cmp 5,d0
+ bcs 18f
+ clr d0
+18:
+ mov hm_qual_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x00ea036b,d0                   /* cx=875, y=234 */
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1093:
+
+ /* --- RIGHT PILLAR 6: Aspect Ratio pure typography (875, 292) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1094f
+ mov UI_SNAP,a0
+ movbu (18,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (18,a1),d1
+ cmp d1,d0
+ beq 1095f
+ mov (4,sp),a0
+ mov 0x01220354,d0                   /* clear (852, 290, 46, 18) */
+ mov 0x0012002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1094:
+ mov UI_SNAP,a2
+ movbu (18,a2),d0
+ cmp 9,d0
+ bne 191f
+ mov hm_rat_34,a1
+ bra 193f
+191:
+ cmp 1,d0
+ bcs 192f
+ cmp 8,d0
+ bcc 192f
+ add -1,d0
+ bra 194f
+192:
+ clr d0
+194:
+ mov hm_rat_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+193:
+ mov (4,sp),a0
+ mov 0x0124036b,d0                   /* cx=875, y=292 */
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1095:
+
+ /* --- RIGHT PILLAR 7: Face / Subject Detection (875, 371) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1098f
+ mov UI_SNAP,a0
+ movbu (22,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (22,a1),d1
+ cmp d1,d0
+ beq 1099f
+ mov (4,sp),a0
+ mov 0x01720354,d0                   /* clear (852, 370, 46, 16) */
+ mov 0x0010002e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1098:
+ mov UI_SNAP,a2
+ movbu (22,a2),d0
+ cmp 4,d0
+ bcs 198f
+ mov 1,d0
+198:
+ mov hm_face_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x0173036b,d0                   /* cx=875, y=371 */
+ mov 0x01023d3b,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1099:
+
+ /* --- BOTTOM BAR 1: SHUTTER (x=96, y=568, DIN 22) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1040f
+ mov UI_SNAP,a0
+ movbu (1,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (1,a1),d1
+ cmp d1,d0
+ beq 1041f
+ mov (4,sp),a0
+ mov 0x0236005e,d0                   /* clear (94, 566, 108, 28) -> scrim 73 */
+ mov 0x001c006c,d1
+ mov 73,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1040:
+ mov UI_SNAP,a2
+ movbu (1,a2),d0
+ clr d1
+ call hud_fmt_tv,[d2,a2],12
+ mov (4,sp),a0
+ mov 0x02380060,d0                   /* x=96, y=568 (left-align, DIN 22) */
+ mov 0x00003a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1041:
+
+ /* --- BOTTOM BAR 2: APERTURE (x=218, y=568, DIN 22) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1030f
+ mov UI_SNAP,a0
+ movbu (2,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (2,a1),d1
+ cmp d1,d0
+ beq 1031f
+ mov (4,sp),a0
+ mov 0x023600d8,d0                   /* clear (216, 566, 98, 28) -> scrim 73 */
+ mov 0x001c0062,d1
+ mov 73,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1030:
+ mov UI_SNAP,a2
+ movbu (2,a2),d0
+ mov 1,d1
+ call hud_fmt_av,[d2,a2],12
+ mov (4,sp),a0
+ mov 0x023800da,d0                   /* x=218, y=568 (left-align, DIN 22) */
+ mov 0x00003a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1031:
+
+ /* --- BOTTOM BAR 3: ISO (x=354, y=568, DIN 22) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1050f
+ mov UI_SNAP,a0
+ movbu (3,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (3,a1),d1
+ cmp d1,d0
+ beq 1051f
+ mov (4,sp),a0
+ mov 0x02360160,d0                   /* clear (352, 566, 110, 28) -> scrim 73 */
+ mov 0x001c006e,d1
+ mov 73,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1050:
+ mov UI_SNAP,a2
+ movbu (3,a2),d0
+ clr d1
+ call hud_fmt_iso,[d2,a2],12
+ mov (4,sp),a0
+ mov 0x02380162,d0                   /* x=354, y=568 (left-align, DIN 22) */
+ mov 0x00003a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+1051:
+
+ /* --- BOTTOM BAR 4: Horizontal EV Pointer (cx=626, 5px/0.1EV clamped +-96) + Numeric EV (786, 568) --- */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 1060f
  mov UI_SNAP,a0
  movhu (4,a0),d0
  mov HUD_PREV_SNAP,a1
  movhu (4,a1),d1
  cmp d1,d0
- beq 1081f
+ beq 25f
  mov (4,sp),a0
- mov 0x0226001c,d0                   /* clear histogram box (28, 550, 76, 26) -> translucent dark 49 */
- mov 0x001a004c,d1
- mov 49,a1
+ mov 0x0235020c,d0                   /* clear pointer strip (524, 565, 206, 9) -> scrim 73 */
+ mov 0x000900ce,d1
+ mov 73,a1
  call hud_fill_box,[d2,d3,a2,a3],28
-1080:
- mov 24,d3
- clr d2                              /* i = 0..23 */
-30:
- mov hud_hist_curve,a0
- movbu (d2,a0),d1
- mov UI_SNAP,a0
- movhu (4,a0),d0
- exth d0
- asr 2,d0
- add d0,d1
- cmp 2,d1
- bge 33f
- mov 2,d1
-33:
- cmp 22,d1
- bls 34f
- mov 22,d1
-34:
- mov d1,d0
- mov 574,d1
- sub d0,d1                           /* y0 */
- asl 16,d1
- mov d2,a1
- mov a1,d0
- add d2,d0
- add d2,d0                           /* 3*i */
- add 30,d0
- or d1,d0                            /* (y0 << 16) | x0 */
- mov d0,d1
- lsr 16,d1
- mov 574,a1
- sub d1,a1
- mov a1,d1
- asl 16,d1
- or 2,d1                             /* (h << 16) | 2 */
  mov (4,sp),a0
+ mov 0x023602e8,d0                   /* clear EV numeric (744, 566, 86, 28) -> scrim 73 */
+ mov 0x001c0056,d1
+ mov 73,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+1060:
+ mov UI_SNAP,a2
+ movhu (4,a2),d0
+ exth d0
+ mov d0,d3                           /* ev_tenths */
+ cmp -20,d0
+ bge 20f
+ mov -20,d0
+20:
+ cmp 20,d0
+ ble 21f
+ mov 20,d0
+21:
+ /* dx = d0 * 5 - (d0 / 5) approx 4.8px/0.1EV -> 48px/1EV, 96px/2EV! Use d0*5 clamped -96..96 */
+ mov d0,d1
+ asl2 d0
+ add d1,d0                           /* d0 * 5 */
+ cmp -96,d0
+ bge 211f
+ mov -96,d0
+211:
+ cmp 96,d0
+ ble 212f
+ mov 96,d0
+212:
+ add 624,d0                          /* needle_x = 626 + dx - 2 */
+ or 0x02370000,d0                    /* y = 567 */
+ mov 0x00050005,d1                   /* 5x5 crisp indicator */
+ mov 64,a1                           /* #E2001A Leica red */
+ cmp 0,d3
+ bne 22f
+ mov 58,a1                           /* crisp white at 0.0 EV */
+22:
+ mov (4,sp),a0
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov d3,d0
+ call hud_fmt_ev,[],0
+ mov (4,sp),a0
+ mov 0x02380312,d0                   /* cx=786, y=568 (DIN 22) */
+ mov 0x0100403e,d1                   /* Leica red */
+ cmp 0,d3
+ bne 23f
+ mov 0x01003a38,d1                   /* white at 0.0 */
+23:
+ call hud_draw_str,[d2,d3,a2,a3],64
+25:
+ ret [d2,d3,a2,a3],48
+
+/* ============================================================================
+ * SCREEN 1A-R: STYLE 1 REAR LCD (`900 x 600`) CLASSIC LARGE-FONT RIGHT SIDEBAR
+ *   Active when MF_CFG_HUD == 0 (`STD`). Toggle INFO / SCP `HUD` for 50px Dual-Pillar (`EXP+`)!
+ *   Left Viewfinder (`x=0..795`, 100% clear) + Right 104px Sidebar (`x=796..899`, cx=848, idx 48).
+ * ============================================================================ */
+hud_paint_s1_lv_right:
+ mov a0,(4,sp)                       /* rim_base */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ beq 2001f
+ mov hud_s1_lv_right_rle,a1
+ mov 900,d0
+ call hud_unpack_rle,[d2,d3,a2,a3],32
+ /* Centered AF bracket at (400, 300) drawn ONCE with base */
+ mov (4,sp),a0
+ mov 0x012c0190,d0
+ mov 58,d1
+ call hud_draw_af_box,[d2,d3,a2,a3],32
+2001:
+
+ /* 1. Mode letter [ M ] inside white badge at (825, 16) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2010f
+ mov UI_SNAP,a0
+ movbu (0,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (0,a1),d1
+ cmp d1,d0
+ beq 2011f
+ mov (4,sp),a0
+ mov 0x0010032b,d0                   /* clear (811, 16, 28, 24) */
+ mov 0x0018001c,d1
  mov 58,a1
  call hud_fill_box,[d2,d3,a2,a3],28
- inc d2
- cmp d3,d2
- bcs 30b
-1081:
+2010:
+ call hud_fmt_mode,[],0
+ mov (4,sp),a0
+ mov 0x00100339,d0                   /* cx=825, y=16 */
+ mov 0x01004544,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2011:
+
+ /* 2. Dynamic Battery Bars (859..882, 21..26) + % (871, 32) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2012f
+ mov UI_TELEM,a0
+ movbu (0,a0),d0
+ mov HUD_PREV_TELEM,a1
+ movbu (0,a1),d1
+ cmp d1,d0
+ beq 2017f
+2012:
+ mov (4,sp),a0
+ mov 0x0014035a,d0                   /* clear batt interior (858, 20, 26, 8) */
+ mov 0x0008001a,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov (4,sp),a0
+ mov 0x001f0356,d0                   /* clear % (854, 31, 42, 16) */
+ mov 0x0010002a,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov UI_TELEM,a2
+ movbu (0,a2),d2
+ cmp 5,d2
+ bcc 2013f
+ mov 25,d0
+ mulu d0,d2
+2013:
+ cmp 100,d2
+ bls 2014f
+ mov 100,d2
+2014:
+ mov 64,a1
+ cmp 20,d2
+ bcs 2015f
+ mov 78,a1
+ cmp 50,d2
+ bcs 2015f
+ mov 67,a1
+2015:
+ mov a1,(8,sp)
+ cmp 1,d2
+ bcs 2016f
+ mov (4,sp),a0
+ mov 0x0015035b,d0                   /* (859, 21, 6, 6) */
+ mov 0x00060006,d1
+ mov (8,sp),a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ cmp 35,d2
+ bcs 2016f
+ mov (4,sp),a0
+ mov 0x00150363,d0                   /* (867, 21, 6, 6) */
+ mov 0x00060006,d1
+ mov (8,sp),a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ cmp 70,d2
+ bcs 2016f
+ mov (4,sp),a0
+ mov 0x0015036b,d0                   /* (875, 21, 6, 6) */
+ mov 0x00060006,d1
+ mov (8,sp),a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+2016:
+ mov d2,d0
+ mov UI_STR_BUF,a1
+ call hud_fmt_uint,[],0
+ mov '%',d0
+ movbu d0,(0,a1)
+ clr d0
+ movbu d0,(1,a1)
+ mov (4,sp),a0
+ mov UI_STR_BUF,a1
+ mov 0x00200367,d0                   /* cx=871, y=32 */
+ mov 0x01023d3b,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2017:
+
+ /* 3. Red dot + Film short name at y=56 */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2020f
+ mov UI_SNAP,a0
+ mov HUD_PREV_SNAP,a1
+ movbu (10,a0),d0
+ movbu (10,a1),d1
+ cmp d1,d0
+ bne 2019f
+ movbu (19,a0),d0
+ movbu (19,a1),d1
+ cmp d1,d0
+ beq 2021f
+2019:
+ mov (4,sp),a0
+ mov 0x00360324,d0                   /* clear (804, 54, 90, 18) */
+ mov 0x0012005a,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+2020:
+ mov (4,sp),a0
+ mov 0x003c032a,d0                   /* red dot (810, 60, 5x5) */
+ mov 0x00050005,d1
+ mov 64,a1
+ mov (FB_OFF),d2
+ cmp 0,d2
+ beq 10f
+ mov 53,a1
+10:
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov 1,d0
+ call hud_fmt_film_name,[],0
+ mov (4,sp),a0
+ mov 0x00380336,d0                   /* x=822, y=56 */
+ mov 0x00023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2021:
+
+ /* 4. DRIVE (left x=824, y=82) + E-SND (right x=872, y=82) + Focal mm (cx=848, y=100) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2022f
+ mov UI_SNAP,a0
+ movbu (17,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (17,a1),d1
+ cmp d1,d0
+ bne 2022f
+ mov HUD_MAT_PREV,a0
+ mov (32,a0),d1
+ mov (MF_CFG_ESND),d0
+ cmp d1,d0
+ bne 2022f
+ mov UI_TELEM,a0
+ movhu (4,a0),d0
+ mov HUD_PREV_TELEM,a1
+ movhu (4,a1),d1
+ cmp d1,d0
+ beq 2025f
+2022:
+ mov (4,sp),a0
+ mov 0x00500322,d0                   /* clear (802, 80, 94, 36) */
+ mov 0x0024005e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ /* DRIVE */
+ mov UI_SNAP,a2
+ movbu (17,a2),d0
+ mov 0x01023a38,d1
+ btst 0x80,d0
+ beq 2023f
+ mov 0x01024e4e,d1
+ mov hm_drv_sil,a1
+ bra 2024f
+2023:
+ mov hm_drv_s,a1
+ cmp 0,d0
+ beq 2024f
+ mov hm_drv_seqh,a1
+2024:
+ mov (4,sp),a0
+ mov 0x00520338,d0                   /* cx=824, y=82 */
+ call hud_draw_str,[d2,d3,a2,a3],64
+ /* E-SND */
+ mov (MF_CFG_ESND),d0
+ mov HUD_MAT_PREV,a0
+ mov d0,(32,a0)
+ cmp 4,d0
+ bcs 20241f
+ clr d0
+20241:
+ mov d0,d2
+ mov hm_esnd_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov 0x01023d3b,d1
+ cmp 0,d2
+ beq 20242f
+ mov 0x01024e4e,d1
+20242:
+ mov (4,sp),a0
+ mov 0x00520368,d0                   /* cx=872, y=82 */
+ call hud_draw_str,[d2,d3,a2,a3],64
+ /* Focal length (848, 100) */
+ mov UI_TELEM,a2
+ movhu (4,a2),d0
+ mov UI_STR_BUF,a1
+ cmp 0,d0
+ bne 20243f
+ mov '-',d1
+ movbu d1,(0,a1)
+ movbu d1,(1,a1)
+ add 2,a1
+ bra 20244f
+20243:
+ call hud_fmt_uint,[],0
+20244:
+ mov 'm',d1
+ movbu d1,(0,a1)
+ movbu d1,(1,a1)
+ clr d1
+ movbu d1,(2,a1)
+ mov (4,sp),a0
+ mov UI_STR_BUF,a1
+ mov 0x00640350,d0                   /* cx=848, y=100 */
+ mov 0x01023d3b,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2025:
+
+ /* 5. BIG APERTURE (f/2.8 at cx=848, y=144, DIN 22) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2030f
+ mov UI_SNAP,a0
+ movbu (2,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (2,a1),d1
+ cmp d1,d0
+ beq 2031f
+ mov (4,sp),a0
+ mov 0x008e0322,d0                   /* clear (802, 142, 94, 28) */
+ mov 0x001c005e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+2030:
+ mov UI_SNAP,a2
+ movbu (2,a2),d0
+ mov 1,d1
+ call hud_fmt_av,[d2,a2],12
+ mov (4,sp),a0
+ mov 0x00900350,d0                   /* cx=848, y=144 */
+ mov 0x01003a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2031:
+
+ /* 6. BIG SHUTTER (1/250 at cx=848, y=206, DIN 22) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2040f
+ mov UI_SNAP,a0
+ movbu (1,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (1,a1),d1
+ cmp d1,d0
+ beq 2041f
+ mov (4,sp),a0
+ mov 0x00cc0322,d0                   /* clear (802, 204, 94, 28) */
+ mov 0x001c005e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+2040:
+ mov UI_SNAP,a2
+ movbu (1,a2),d0
+ clr d1
+ call hud_fmt_tv,[d2,a2],12
+ mov (4,sp),a0
+ mov 0x00ce0350,d0                   /* cx=848, y=206 */
+ mov 0x01003a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2041:
+
+ /* 7. BIG ISO (AUTO / 1600 at cx=848, y=268, DIN 22) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2050f
+ mov UI_SNAP,a0
+ movbu (3,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movbu (3,a1),d1
+ cmp d1,d0
+ beq 2051f
+ mov (4,sp),a0
+ mov 0x010a0322,d0                   /* clear (802, 266, 94, 28) */
+ mov 0x001c005e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+2050:
+ mov UI_SNAP,a2
+ movbu (3,a2),d0
+ clr d1
+ call hud_fmt_iso,[d2,a2],12
+ mov (4,sp),a0
+ mov 0x010c0350,d0                   /* cx=848, y=268 */
+ mov 0x01003a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2051:
+
+ /* 8. Vertical EV Ruler (y=366 center) + BIG DIN-22 EV readout */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2060f
+ mov UI_SNAP,a0
+ movhu (4,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movhu (4,a1),d1
+ cmp d1,d0
+ beq 2065f
+ mov (4,sp),a0
+ mov 0x01440326,d0                   /* clear (806, 324, 90, 88) */
+ mov 0x0058005a,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov -18,d2
+2058:
+ mov 366,d0
+ add d2,d0
+ add d2,d0
+ asl 16,d0
+ or 812,d0
+ mov 0x00010008,d1
+ mov 53,a1
+ mov (4,sp),a0
+ call hud_fill_box,[d2,d3,a2,a3],28
+ add 3,d2
+ cmp 18,d2
+ ble 2058b
+2060:
+ mov UI_SNAP,a2
+ movhu (4,a2),d0
+ exth d0
+ mov d0,d3
+ cmp -18,d0
+ bge 2061f
+ mov -18,d0
+2061:
+ cmp 18,d0
+ ble 2062f
+ mov 18,d0
+2062:
+ add d0,d0
+ mov 366,d2
+ sub d0,d2
+ mov (4,sp),a0
+ mov d2,d0
+ asl 16,d0
+ or 812,d0
+ mov 0x0002000d,d1
+ mov 64,a1
+ cmp 0,d3
+ bne 2063f
+ mov 58,a1
+2063:
+ call hud_fill_box,[d2,d3,a2,a3],28
+ mov d3,d0
+ call hud_fmt_ev,[],0
+ mov (4,sp),a0
+ mov 0x01610360,d0                   /* cx=864, y=353 (DIN 22!) */
+ mov 0x0100403e,d1
+ cmp 0,d3
+ bne 2064f
+ mov 0x01003a38,d1
+2064:
+ call hud_draw_str,[d2,d3,a2,a3],64
+2065:
+
+ /* 9. Compact 2-column secondary status (y=432..498): AF/IS, WB/QUAL, RATIO/MTR */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2070f
+ mov UI_SNAP,a0
+ mov HUD_PREV_SNAP,a1
+ mov (12,a0),d0
+ mov (12,a1),d1
+ cmp d1,d0
+ bne 2070f
+ mov (16,a0),d0
+ mov (16,a1),d1
+ cmp d1,d0
+ bne 2070f
+ mov (20,a0),d0
+ mov (20,a1),d1
+ cmp d1,d0
+ beq 2075f
+2070:
+ mov (4,sp),a0
+ mov 0x01ae0322,d0                   /* clear (802, 430, 94, 78) */
+ mov 0x004e005e,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+ /* Row 1: AF (824, 434) | IS (872, 434) */
+ mov UI_SNAP,a2
+ movbu (12,a2),d0
+ cmp 5,d0
+ bcs 2071f
+ clr d0
+2071:
+ mov hm_af_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x01b20338,d0
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+ mov UI_SNAP,a2
+ movbu (16,a2),d0
+ cmp 5,d0
+ bcs 2072f
+ clr d0
+2072:
+ mov hm_is_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x01b20368,d0
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+ /* Row 2: WB (824, 460) | QUAL (872, 460) */
+ mov UI_SNAP,a2
+ movbu (14,a2),d0
+ mov hm_wb_auto,a1
+ cmp 0,d0
+ beq 2073f
+ mov hm_wb_5300,a1
+ cmp 6,d0
+ beq 2073f
+ mov hm_wb_cwb,a1
+2073:
+ mov (4,sp),a0
+ mov 0x01cc0338,d0
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+ mov UI_SNAP,a2
+ movbu (20,a2),d0
+ cmp 5,d0
+ bcs 2074f
+ clr d0
+2074:
+ mov hm_qual_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x01cc0368,d0
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+ /* Row 3: RATIO (824, 486) | MTR (872, 486) */
+ mov UI_SNAP,a2
+ movbu (18,a2),d0
+ cmp 9,d0
+ bne 20741f
+ mov hm_rat_34,a1
+ bra 20743f
+20741:
+ cmp 1,d0
+ bcs 20742f
+ cmp 8,d0
+ bcc 20742f
+ add -1,d0
+ bra 207421f
+20742:
+ clr d0
+207421:
+ mov hm_rat_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+20743:
+ mov (4,sp),a0
+ mov 0x01e60338,d0
+ mov 0x01023d3b,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+ mov UI_SNAP,a2
+ movbu (13,a2),d0
+ cmp 5,d0
+ bcs 20744f
+ clr d0
+20744:
+ mov hm_mtr_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (4,sp),a0
+ mov 0x01e60368,d0
+ mov 0x01023d3b,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2075:
+
+ /* 10. Real SD Remaining Shots (860, 528) */
+ mov (HUD_NEED_BASE),d0
+ cmp 0,d0
+ bne 2080f
+ mov UI_SNAP,a0
+ movhu (6,a0),d0
+ mov HUD_PREV_SNAP,a1
+ movhu (6,a1),d1
+ cmp d1,d0
+ beq 2081f
+ mov (4,sp),a0
+ mov 0x020c033e,d0                   /* clear (830, 524, 66, 20) */
+ mov 0x00140042,d1
+ mov 48,a1
+ call hud_fill_box,[d2,d3,a2,a3],28
+2080:
+ mov UI_SNAP,a2
+ movhu (6,a2),d0
+ mov UI_STR_BUF,a1
+ call hud_fmt_uint,[],0
+ mov (4,sp),a0
+ mov UI_STR_BUF,a1
+ mov 0x0210035c,d0                   /* cx=860, y=528 */
+ mov 0x01023a38,d1
+ call hud_draw_str,[d2,d3,a2,a3],64
+2081:
  ret [d2,d3,a2,a3],48
 
 /* hud_draw_af_box: `call hud_draw_af_box,[d2,d3,a2,a3],32`
@@ -2733,9 +3931,8 @@ hud_hist_curve:
  *   Zone 3 (y=370..556): 2 x 6 rounded-outline quick tiles (12 live-interactive controls)
  * ============================================================================ */
 /* ============================================================================
- * SCREEN 1B / 2M: ZERO-FLICKER DUAL-THEME 2x6 SUPER CONTROL PANEL (`900 x 600`)
+ * SCREEN 1B: CLASSIC 2x6 SUPER CONTROL PANEL (`900 x 600`)
  *   - Style 1 (`MF_CFG_THEME == 1`): Leica M11 Black-Red (`hud_s1_mat_rle`, `hud_pal_leica`)
- *   - Style 2 (`MF_CFG_THEME == 2`): Skeuomorphic Mechanical Film (`hud_s2_mat_rle`, `hud_pal_film`)
  *   ZERO-FLICKER INVARIANT:
  *     - Unpacks base RLE ONLY when `HUD_NEED_BASE != 0` (opening SCP or switching theme).
  *     - Every subsequent frame compares each field individually against `HUD_PREV_SNAP` & `HUD_MAT_PREV`
@@ -2744,11 +3941,6 @@ hud_hist_curve:
 hud_paint_s1_mat:
  mov a0,(4,sp)                       /* (4,sp) = rim_base */
  mov hud_mat_pal_s1,a1
- mov (MF_CFG_THEME),d0
- cmp 2,d0
- bne 100f
- mov hud_mat_pal_s2,a1
-100:
  mov a1,(8,sp)                       /* (8,sp) = theme color table ptr */
  mov (HUD_NEED_BASE),d0
  mov d0,(12,sp)                      /* (12,sp) = need_base (0 or 1) */
@@ -2757,11 +3949,6 @@ hud_paint_s1_mat:
 
  /* Full base RLE unpack ONCE on SCP entry / theme change */
  mov hud_s1_mat_rle,a1
- mov (MF_CFG_THEME),d0
- cmp 2,d0
- bne 101f
- mov hud_s2_mat_rle,a1
-101:
  mov (4,sp),a0
  mov 900,d0
  call hud_unpack_rle,[d2,d3,a2,a3],32
@@ -2772,7 +3959,7 @@ hud_paint_s1_mat:
  or 0x02020000,d1                    /* right, Micro 11 */
  mov hm_lbl_om3,a1
  mov (4,sp),a0
- mov 0x001a0320,d0                   /* x=800, y=26 */
+ mov 0x00160320,d0                   /* x=800, y=22 */
  call hud_draw_str,[d2,d3,a2,a3],64
 
  /* Reset prev_cur = -1 and prev_ev_x = -1 so full initial draw stamps every field once */
@@ -2797,7 +3984,7 @@ hud_paint_s1_mat:
  movbu (0,a2),d0                     /* bar_bg */
  mov d0,a1
  mov (4,sp),a0
- mov 0x00160044,d0                   /* x=68, y=22 */
+ mov 0x00120044,d0                   /* x=68, y=18 */
  mov 0x00160076,d1                   /* 118 x 22 */
  call hud_fill_box,[d2,d3,a2,a3],28
  mov UI_SNAP,a2
@@ -2829,7 +4016,7 @@ hud_paint_s1_mat:
  or 0x00020000,d1                    /* left, Micro 11 */
  mov UI_STR_BUF,a1
  mov (4,sp),a0
- mov 0x001a0046,d0                   /* x=70, y=26 */
+ mov 0x00160046,d0                   /* x=70, y=22 */
  call hud_draw_str,[d2,d3,a2,a3],64
 115:
 
@@ -2853,7 +4040,7 @@ hud_paint_s1_mat:
  movbu (0,a2),d0                     /* bar_bg */
  mov d0,a1
  mov (4,sp),a0
- mov 0x001600c2,d0                   /* x=194, y=22 */
+ mov 0x001200c2,d0                   /* x=194, y=18 */
  mov 0x00160154,d1                   /* 340 x 22 */
  call hud_fill_box,[d2,d3,a2,a3],28
  clr d0
@@ -2867,7 +4054,7 @@ hud_paint_s1_mat:
 3:
  or 0x00020000,d1                    /* left, Micro 11 */
  mov (4,sp),a0
- mov 0x001a00c4,d0                   /* x=196, y=26 */
+ mov 0x001600c4,d0                   /* x=196, y=22 */
  call hud_draw_str,[d2,d3,a2,a3],64
 125:
 
@@ -2891,9 +4078,9 @@ hud_paint_s1_mat:
  movbu (1,a2),d0                     /* card_bg */
  mov d0,a1
  mov (4,sp),a0
- mov 0x00600000,d0                   /* y=96 */
+ mov 0x00480000,d0                   /* y=72 */
  or d2,d0
- mov 0x00220004,d1                   /* 4 x 34 */
+ mov 0x001e0004,d1                   /* 4 x 30 */
  call hud_fill_box,[d2,d3,a2,a3],28
  /* Restore any of the 19 ticks (-9..+9, tx = 450 + i*26) overlapping [prev_ev_x .. prev_ev_x+3] */
  mov -9,d3
@@ -2919,15 +4106,15 @@ hud_paint_s1_mat:
  mov mdr,d0                          /* 0 = major tick */
  cmp 0,d0
  bne 132f
- /* Major tick: (tx-1, 102, 2x21) tick_maj + (tx-1, 126, 2x5) tick_min */
+ /* Major tick: (tx-1, 76, 2x19) tick_maj + (tx-1, 98, 2x5) tick_min */
  mov (8,sp),a2
  movbu (7,a2),d0                     /* tick_maj */
  mov d0,a1
  mov (4,sp),a0
  mov (28,sp),d0
  add -1,d0
- or 0x00660000,d0                    /* y=102 */
- mov 0x00150002,d1                   /* 2 x 21 */
+ or 0x004c0000,d0                    /* y=76 */
+ mov 0x00130002,d1                   /* 2 x 19 */
  call hud_fill_box,[d2,d3,a2,a3],28
  mov (8,sp),a2
  movbu (8,a2),d0                     /* tick_min */
@@ -2935,20 +4122,20 @@ hud_paint_s1_mat:
  mov (4,sp),a0
  mov (28,sp),d0
  add -1,d0
- or 0x007e0000,d0                    /* y=126 */
+ or 0x00620000,d0                    /* y=98 */
  mov 0x00050002,d1                   /* 2 x 5 */
  call hud_fill_box,[d2,d3,a2,a3],28
  bra 134f
 132:
- /* Minor tick: (tx-1, 110, 2x13) tick_min */
+ /* Minor tick: (tx-1, 84, 2x11) tick_min */
  mov (8,sp),a2
  movbu (8,a2),d0                     /* tick_min */
  mov d0,a1
  mov (4,sp),a0
  mov (28,sp),d0
  add -1,d0
- or 0x006e0000,d0                    /* y=110 */
- mov 0x000d0002,d1                   /* 2 x 13 */
+ or 0x00540000,d0                    /* y=84 */
+ mov 0x000b0002,d1                   /* 2 x 11 */
  call hud_fill_box,[d2,d3,a2,a3],28
 134:
  inc d3
@@ -2976,8 +4163,8 @@ hud_paint_s1_mat:
  add 448,d0                          /* new_ev_x */
  mov HUD_MAT_PREV,a0
  mov d0,(28,a0)                      /* record prev_ev_x */
- or 0x00600000,d0                    /* y0 = 96 */
- mov 0x00220004,d1                   /* 4 x 34 px glowing needle */
+ or 0x00480000,d0                    /* y0 = 72 */
+ mov 0x001e0004,d1                   /* 4 x 30 px glowing needle */
  mov (8,sp),a2
  movbu (9,a2),d2                     /* needle normal */
  cmp -20,d3
@@ -3008,7 +4195,7 @@ hud_paint_s1_mat:
  movbu (1,a2),d0                     /* card_bg */
  mov d0,a1
  mov (4,sp),a0
- mov 0x00dc0038,d0                   /* x=56, y=220 */
+ mov 0x00a40038,d0                   /* x=56, y=164 */
  mov 0x00220068,d1                   /* 104 x 34 */
  call hud_fill_box,[d2,d3,a2,a3],28
  call hud_fmt_mode,[],0
@@ -3019,7 +4206,7 @@ hud_paint_s1_mat:
  or d2,d1
  or 0x01000000,d1                    /* center */
  mov (4,sp),a0
- mov 0x00e2006c,d0                   /* cx=108, y=226 */
+ mov 0x00aa006c,d0                   /* cx=108, y=170 */
  call hud_draw_str,[d2,d3,a2,a3],64
 141:
 
@@ -3038,7 +4225,7 @@ hud_paint_s1_mat:
  movbu (1,a2),d0
  mov d0,a1
  mov (4,sp),a0
- mov 0x00dc00b8,d0                   /* x=184, y=220 */
+ mov 0x00a400b8,d0                   /* x=184, y=164 */
  mov 0x00220084,d1                   /* 132 x 34 */
  call hud_fill_box,[d2,d3,a2,a3],28
  mov UI_SNAP,a2
@@ -3052,7 +4239,7 @@ hud_paint_s1_mat:
  or d2,d1
  or 0x01000000,d1
  mov (4,sp),a0
- mov 0x00e200fa,d0                   /* cx=250, y=226 */
+ mov 0x00aa00fa,d0                   /* cx=250, y=170 */
  call hud_draw_str,[d2,d3,a2,a3],64
 143:
 
@@ -3071,7 +4258,7 @@ hud_paint_s1_mat:
  movbu (1,a2),d0
  mov d0,a1
  mov (4,sp),a0
- mov 0x00dc0158,d0                   /* x=344, y=220 */
+ mov 0x00a40158,d0                   /* x=344, y=164 */
  mov 0x00220094,d1                   /* 148 x 34 */
  call hud_fill_box,[d2,d3,a2,a3],28
  mov UI_SNAP,a2
@@ -3085,7 +4272,7 @@ hud_paint_s1_mat:
  or d2,d1
  or 0x01000000,d1
  mov (4,sp),a0
- mov 0x00e201a2,d0                   /* cx=418, y=226 */
+ mov 0x00aa01a2,d0                   /* cx=418, y=170 */
  call hud_draw_str,[d2,d3,a2,a3],64
 145:
 
@@ -3104,7 +4291,7 @@ hud_paint_s1_mat:
  movbu (1,a2),d0
  mov d0,a1
  mov (4,sp),a0
- mov 0x00dc0206,d0                   /* x=518, y=220 */
+ mov 0x00a40206,d0                   /* x=518, y=164 */
  mov 0x00220090,d1                   /* 144 x 34 */
  call hud_fill_box,[d2,d3,a2,a3],28
  mov UI_SNAP,a2
@@ -3118,7 +4305,7 @@ hud_paint_s1_mat:
  or d2,d1
  or 0x01000000,d1
  mov (4,sp),a0
- mov 0x00e2024e,d0                   /* cx=590, y=226 */
+ mov 0x00aa024e,d0                   /* cx=590, y=170 */
  call hud_draw_str,[d2,d3,a2,a3],64
 147:
 
@@ -3137,7 +4324,7 @@ hud_paint_s1_mat:
  movbu (2,a2),d0                     /* ev_box_bg */
  mov d0,a1
  mov (4,sp),a0
- mov 0x00dc02ca,d0                   /* x=714, y=220 */
+ mov 0x00a402ca,d0                   /* x=714, y=164 */
  mov 0x00220070,d1                   /* 112 x 34 */
  call hud_fill_box,[d2,d3,a2,a3],28
  mov UI_SNAP,a2
@@ -3156,28 +4343,24 @@ hud_paint_s1_mat:
  or d2,d1
  or 0x01000000,d1
  mov (4,sp),a0
- mov 0x00e20302,d0                   /* cx=770, y=226 */
+ mov 0x00aa0302,d0                   /* cx=770, y=170 */
  call hud_draw_str,[d2,d3,a2,a3],64
 149:
 
- /* --- ZONE 3: Per-Tile Dirty Redraw across all 12 Tiles (0..11) --- */
+ /* --- ZONE 3: Per-Tile Dirty Redraw across all 18 Tiles (3x6: 0..17) --- */
  mov (UI_MATRIX_CUR),d0
- cmp 12,d0
+ cmp 18,d0
  bcs 150f
  clr d0
 150:
- mov d0,(24,sp)                      /* (24,sp) = cur (0..11) */
+ mov d0,(24,sp)                      /* (24,sp) = cur (0..17) */
  mov HUD_MAT_PREV,a0
  mov (0,a0),d1
- mov d1,(20,sp)                      /* (20,sp) = prev_cur (-1 or 0..11) */
+ mov d1,(20,sp)                      /* (20,sp) = prev_cur (-1 or 0..17) */
 
  clr d2
 hud_mat_tile_loop:
- mov d2,(16,sp)                      /* tile_idx 0..11 */
- /* Repaint tile d2 ONLY IF:
-  *   1. need_base != 0, OR
-  *   2. focus changed AND (d2 == cur || d2 == prev_cur), OR
-  *   3. tile d2's own backing value changed! */
+ mov d2,(16,sp)                      /* tile_idx 0..17 */
  mov (12,sp),d0
  cmp 0,d0
  bne hud_mt_do_paint
@@ -3196,20 +4379,19 @@ hud_mat_tile_loop:
  mov HUD_MAT_PREV,a2
  cmp 0,d2
  bne 161f
- movbu (12,a0),d0; movbu (12,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (3,a0),d0; movbu (3,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 161:
  cmp 1,d2
  bne 162f
- movbu (13,a0),d0; movbu (13,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (14,a0),d0; movbu (14,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 162:
  cmp 2,d2
  bne 163f
- movbu (14,a0),d0; movbu (14,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (12,a0),d0; movbu (12,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 163:
  cmp 3,d2
  bne 164f
- movbu (10,a0),d0; movbu (10,a1),d1; cmp d1,d0; bne hud_mt_do_paint
- mov (FB_OFF),d0; mov (4,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (22,a0),d0; movbu (22,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 164:
  cmp 4,d2
  bne 165f
@@ -3217,38 +4399,68 @@ hud_mat_tile_loop:
 165:
  cmp 5,d2
  bne 166f
- movbu (18,a0),d0; movbu (18,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (16,a0),d0; movbu (16,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 166:
  cmp 6,d2
  bne 167f
- movbu (16,a0),d0; movbu (16,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (13,a0),d0; movbu (13,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 167:
  cmp 7,d2
  bne 168f
- mov (MF_CFG_SPLIT),d0; mov (8,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (20,a0),d0; movbu (20,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 168:
  cmp 8,d2
  bne 169f
- mov (MF_CFG_SHIFT),d0; mov (12,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (18,a0),d0; movbu (18,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 169:
  cmp 9,d2
  bne 170f
- mov (MF_CFG_WIND),d0; mov (16,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ movbu (21,a0),d0; movbu (21,a1),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 170:
  cmp 10,d2
  bne 171f
- mov (MF_CFG_CARD),d0; mov (20,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+ mov (MF_CFG_ESND),d0; mov (32,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
 171:
+ cmp 11,d2
+ bne 172f
+ movbu (10,a0),d0; movbu (10,a1),d1; cmp d1,d0; bne hud_mt_do_paint
+ mov (FB_OFF),d0; mov (4,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+172:
+ cmp 12,d2
+ bne 173f
+ mov (MF_CFG_EVOL),d0; mov (36,a2),d1; cmp d1,d0; bne hud_mt_do_paint
+ mov (MF_CFG_ESND),d0; mov (32,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+173:
+ cmp 13,d2
+ bne 174f
+ mov (MF_CFG_SPLIT),d0; mov (8,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+174:
+ cmp 14,d2
+ bne 175f
+ mov (MF_CFG_SHIFT),d0; mov (12,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+175:
+ cmp 15,d2
+ bne 176f
+ mov (MF_CFG_WIND),d0; mov (16,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+176:
+ cmp 16,d2
+ bne 177f
+ mov (MF_CFG_CARD),d0; mov (20,a2),d1; cmp d1,d0; bne hud_mt_do_paint; bra hud_mt_next
+177:
  mov (MF_CFG_HUD),d0; mov (24,a2),d1; cmp d1,d0; beq hud_mt_next
 
 hud_mt_do_paint:
  mov (16,sp),d2
  mov d2,d0
- mov 370,d1
+ mov 282,d1                          /* row 0: y=282 */
  cmp 6,d2
  bcs 20f
  add -6,d0
- mov 470,d1
+ mov 376,d1                          /* row 1: y=376 */
+ cmp 12,d2
+ bcs 20f
+ add -6,d0
+ mov 470,d1                          /* row 2: y=470 */
 20:
  asl 1,d0
  mov hud_mat_col_x,a0
@@ -3256,7 +4468,7 @@ hud_mt_do_paint:
  mov d3,(28,sp)                      /* tx0 */
  mov d1,(32,sp)                      /* ty0 */
 
- /* Draw tile background + border cleanly (focused vs normal) */
+ /* Draw tile background + border cleanly (focused vs normal, 128 x 82) */
  mov (8,sp),a2                       /* theme_tab */
  mov (16,sp),d0
  mov (24,sp),d1                      /* cur */
@@ -3280,7 +4492,7 @@ hud_mt_do_paint:
  mov d0,a1
  mov (4,sp),a0
  mov (32,sp),d0
- add 84,d0
+ add 80,d0
  asl 16,d0
  mov (28,sp),d1
  add 4,d1
@@ -3297,7 +4509,7 @@ hud_mt_do_paint:
  asl 16,d0
  mov (28,sp),d1
  or d1,d0
- mov 0x004e0002,d1                   /* left 2 x 78 */
+ mov 0x004a0002,d1                   /* left 2 x 74 */
  call hud_fill_box,[d2,d3,a2,a3],28
 
  mov (8,sp),a2
@@ -3310,7 +4522,7 @@ hud_mt_do_paint:
  mov (28,sp),d1
  add 126,d1
  or d1,d0
- mov 0x004e0002,d1                   /* right 2 x 78 */
+ mov 0x004a0002,d1                   /* right 2 x 74 */
  call hud_fill_box,[d2,d3,a2,a3],28
 
  mov (8,sp),a2
@@ -3323,17 +4535,15 @@ hud_mt_do_paint:
  mov (28,sp),d1
  add 3,d1
  or d1,d0
- mov 0x0050007a,d1                   /* 122 x 80 interior (preserves rounded corners!) */
+ mov 0x004c007a,d1                   /* 122 x 76 interior */
  call hud_fill_box,[d2,d3,a2,a3],28
  bra 25f
 
 22:
  /* NORMAL (UNFOCUSED) TILE: restore 1px outer border (tile_bdr) + clear old 2nd-px edge (tile_bg) */
- /* Skip border redraw on initial base RLE paint (need_base==1 already drew crisp rounded borders!) */
  mov (12,sp),d0
  cmp 0,d0
  bne 25f
- /* Restore top/bottom/left/right 1px outer border in tile_bdr + 124x82 interior in tile_bg */
  movbu (4,a2),d0                     /* tile_bdr */
  mov d0,a1
  mov (4,sp),a0
@@ -3350,7 +4560,7 @@ hud_mt_do_paint:
  mov d0,a1
  mov (4,sp),a0
  mov (32,sp),d0
- add 85,d0
+ add 81,d0
  asl 16,d0
  mov (28,sp),d1
  add 4,d1
@@ -3367,7 +4577,7 @@ hud_mt_do_paint:
  asl 16,d0
  mov (28,sp),d1
  or d1,d0
- mov 0x004e0001,d1                   /* left 1 x 78 */
+ mov 0x004a0001,d1                   /* left 1 x 74 */
  call hud_fill_box,[d2,d3,a2,a3],28
 
  mov (8,sp),a2
@@ -3380,10 +4590,9 @@ hud_mt_do_paint:
  mov (28,sp),d1
  add 127,d1
  or d1,d0
- mov 0x004e0001,d1                   /* right 1 x 78 */
+ mov 0x004a0001,d1                   /* right 1 x 74 */
  call hud_fill_box,[d2,d3,a2,a3],28
 
- /* Clear inner 2nd-pixel border ring (preserving original crisp rounded corners!) & 122x80 interior in tile_bg */
  mov (8,sp),a2
  movbu (3,a2),d0                     /* tile_bg */
  mov d0,a1
@@ -3402,7 +4611,7 @@ hud_mt_do_paint:
  mov d0,a1
  mov (4,sp),a0
  mov (32,sp),d0
- add 84,d0
+ add 80,d0
  asl 16,d0
  mov (28,sp),d1
  add 4,d1
@@ -3420,7 +4629,7 @@ hud_mt_do_paint:
  mov (28,sp),d1
  add 1,d1
  or d1,d0
- mov 0x004e0001,d1                   /* inner left 1 x 78 */
+ mov 0x004a0001,d1                   /* inner left 1 x 74 */
  call hud_fill_box,[d2,d3,a2,a3],28
 
  mov (8,sp),a2
@@ -3433,7 +4642,7 @@ hud_mt_do_paint:
  mov (28,sp),d1
  add 126,d1
  or d1,d0
- mov 0x004e0001,d1                   /* inner right 1 x 78 */
+ mov 0x004a0001,d1                   /* inner right 1 x 74 */
  call hud_fill_box,[d2,d3,a2,a3],28
 
  mov (8,sp),a2
@@ -3446,7 +4655,7 @@ hud_mt_do_paint:
  mov (28,sp),d1
  add 3,d1
  or d1,d0
- mov 0x0050007a,d1                   /* 122 x 80 interior */
+ mov 0x004c007a,d1                   /* 122 x 76 interior */
  call hud_fill_box,[d2,d3,a2,a3],28
 
 25:
@@ -3460,7 +4669,7 @@ hud_mt_do_paint:
 hud_mt_next:
  mov (16,sp),d2
  inc d2
- cmp 12,d2
+ cmp 18,d2
  bcs hud_mat_tile_loop
 
  /* Commit HUD_MAT_PREV state for next frame's zero-flicker diff */
@@ -3472,11 +4681,13 @@ hud_mt_next:
  mov (MF_CFG_WIND),d0; mov d0,(16,a0)
  mov (MF_CFG_CARD),d0; mov d0,(20,a0)
  mov (MF_CFG_HUD),d0; mov d0,(24,a0)
+ mov (MF_CFG_ESND),d0; mov d0,(32,a0)
+ mov (MF_CFG_EVOL),d0; mov d0,(36,a0)
 
  ret [d2,d3,a2,a3],56
 
  .balign 4
-/* Theme palette tables for Dual-Theme SCP (24 B each):
+/* Classic SCP palette (24 B):
  * +0 bar_bg, +1 card_bg, +2 ev_box_bg, +3 tile_bg, +4 tile_bdr, +5 foc_bg, +6 foc_bdr,
  * +7 tick_maj, +8 tick_min, +9 needle, +10 needle_hi, +11 big_font,
  * +12 ink_white(u16), +14 ink_amber(u16), +16 ink_muted(u16), +18 ink_hdr(u16), +20 ink_foc_hdr(u16), +22 canvas_bg, +23 pad */
@@ -3484,20 +4695,15 @@ hud_mat_pal_s1:
  .byte 48, 50, 51, 49, 79, 54, 64, 58, 79, 78, 64, 0
  .short 0x3a38, 0x4e4e, 0x3d3b, 0x4f4f, 0x4c4b
  .byte 48, 0
-hud_mat_pal_s2:
- .byte 48, 51, 48, 49, 53, 69, 68, 60, 79, 72, 68, 1
- .short 0x3c3a, 0x4746, 0x3e3d, 0x4f4f, 0x4746
- .byte 50, 0
-
  .balign 2
 hud_mat_col_x: .short 36, 176, 316, 456, 596, 736
  .balign 4
 hm_lbl_om3:   .asciz "OM-3"
-hm_tile_hdrs: .ascii "AF\0METER\0WB\0FILM\0DRIVE\0RATIO\0IS\0SPLIT\0SHIFT\0WIND\0CARD\0HUD\0"
+hm_tile_hdrs: .ascii "ISO\0WB\0AF\0FACE\0DRIVE\0IS\0METER\0QUAL\0RATIO\0FLASH\0E-SND\0FILM\0E-VOL\0SPLIT\0SHIFT\0WIND\0CARD\0HUD\0"
 
 /* hud_paint_m11_tile: `call hud_paint_m11_tile,[d2,d3,a2,a3],40`
- *   d0 = tile_idx (0..11), d1 = tx0, d2 = ty0, a0 = theme_tab.
- *   Draws centered top micro-header (y0+14) + centered live value (y0+42). */
+ *   d0 = tile_idx (0..17), d1 = tx0, d2 = ty0, a0 = theme_tab.
+ *   Draws centered top micro-header (y0+12) + centered live value (y0+38). */
 hud_paint_m11_tile:
  mov d0,(4,sp)                       /* tile_idx */
  mov d1,(8,sp)                       /* tx0 */
@@ -3507,12 +4713,12 @@ hud_paint_m11_tile:
  add FB_RIM_OFFSET,a0
  mov a0,(16,sp)                      /* rim_base */
 
- /* 1. Centered micro-header (tx0 + 64, ty0 + 14) */
+ /* 1. Centered micro-header (tx0 + 64, ty0 + 12) */
  mov hm_tile_hdrs,a0
  call lg_nth,[],0
  mov a0,a1                           /* header C-str */
  mov (12,sp),d0
- add 14,d0
+ add 12,d0
  asl 16,d0
  mov (8,sp),d1
  add 64,d1
@@ -3529,7 +4735,7 @@ hud_paint_m11_tile:
  mov (16,sp),a0
  call hud_draw_str,[d2,d3,a2,a3],64
 
- /* 2. Resolve live value string (a1) for tile 0..11 */
+ /* 2. Resolve live value string (a1) for tile 0..17 */
  mov UI_SNAP,a2
  mov (4,sp),d0
  cmp 0,d0
@@ -3554,31 +4760,27 @@ hud_paint_m11_tile:
  beq hmt_9
  cmp 10,d0
  beq hmt_10
- bra hmt_11
+ cmp 11,d0
+ beq hmt_11
+ cmp 12,d0
+ beq hmt_12
+ cmp 13,d0
+ beq hmt_13
+ cmp 14,d0
+ beq hmt_14
+ cmp 15,d0
+ beq hmt_15
+ cmp 16,d0
+ beq hmt_16
+ bra hmt_17
 
-hmt_0: /* AF Mode (289) */
- movbu (12,a2),d0
- cmp 5,d0
- bcs 1f
- clr d0
-1:
- mov hm_af_strs,a0
- call lg_nth,[],0
- mov a0,a1
+hmt_0: /* ISO (sid=6, UI_SNAP[3]) */
+ movbu (3,a2),d0
+ clr d1
+ call hud_fmt_iso,[d2,a2],12
  bra hmt_draw_din
 
-hmt_1: /* Metering (1) */
- movbu (13,a2),d0
- cmp 5,d0
- bcs 1f
- clr d0
-1:
- mov hm_mtr_strs,a0
- call lg_nth,[],0
- mov a0,a1
- bra hmt_draw_din
-
-hmt_2: /* White Balance (1578: real OM-3 codes 0=Auto, 6=5300K, 7=6000K, 8=7500K, 1=3000K, 3=4000K, 9=CWB, 17=Flash) */
+hmt_1: /* White Balance (1578) */
  movbu (14,a2),d0
  mov hm_wb_auto,a1
  cmp 0,d0
@@ -3607,37 +4809,42 @@ hmt_2: /* White Balance (1578: real OM-3 codes 0=Auto, 6=5300K, 7=6000K, 8=7500K
  mov hm_wb_1tch,a1
  bra hmt_draw_din
 
-hmt_3: /* Film Look (compact: "F01".."F20" or "STD" / "OFF") */
- mov (FB_OFF),d0
- cmp 0,d0
- beq 1f
- mov hm_s_off,a1
- bra hmt_draw_din
-1:
- movbu (10,a2),d0                    /* film_slot 0..20 */
- cmp 0,d0
- bne 2f
- mov hm_s_std,a1
- bra hmt_draw_din
-2:
- mov UI_STR_BUF,a1
- mov 'F',d1
- movbu d1,(0,a1)
- mov 10,d2
- ext d0
- div d2,d0                           /* d0 = tens, mdr = ones */
- mov mdr,d1
- add '0',d0
- movbu d0,(1,a1)
- add '0',d1
- movbu d1,(2,a1)
+hmt_2: /* AF Mode (289) */
+ movbu (12,a2),d0
+ cmp 5,d0
+ bcs 1f
  clr d0
- movbu d0,(3,a1)
- mov UI_STR_BUF,a1
- bra hmt_draw_amber
+1:
+ mov hm_af_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ bra hmt_draw_din
 
-hmt_4: /* Drive (3265: real OM-3 codes 0=S, 30=SEQ-L, 11=SEQ-H, 32=SIL, 5=2S, 4=12S) */
+hmt_3: /* Face/Eye Priority (1712) */
+ movbu (22,a2),d0
+ cmp 5,d0
+ bcs 1f
+ clr d0
+1:
+ mov d0,d3
+ mov hm_face_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ cmp 0,d3
+ bne hmt_draw_amber
+ bra hmt_draw_din
+
+hmt_4: /* Drive (bit7=Silent 1222, low7=3265) */
  movbu (17,a2),d0
+ btst 0x80,d0
+ beq 1f
+ and 0x7f,d0
+ mov hm_drv_sil,a1
+ cmp 0,d0
+ beq hmt_draw_amber
+ mov hm_drv_seql,a1
+ bra hmt_draw_amber
+1:
  mov hm_drv_s,a1
  cmp 0,d0
  beq hmt_draw_din
@@ -3649,7 +4856,7 @@ hmt_4: /* Drive (3265: real OM-3 codes 0=S, 30=SEQ-L, 11=SEQ-H, 32=SIL, 5=2S, 4=
  beq hmt_draw_din
  mov hm_drv_sil,a1
  cmp 32,d0
- beq hmt_draw_din
+ beq hmt_draw_amber
  mov hm_drv_2s,a1
  cmp 5,d0
  beq hmt_draw_din
@@ -3659,7 +4866,46 @@ hmt_4: /* Drive (3265: real OM-3 codes 0=S, 30=SEQ-L, 11=SEQ-H, 32=SIL, 5=2S, 4=
  mov hm_drv_seqh,a1
  bra hmt_draw_din
 
-hmt_5: /* Aspect Ratio (269: 1=4:3, 2=3:2, 3=16:9, 4=1:1, 5=5:4, 6=65:24, 7=21:9, 9=3:4) */
+hmt_5: /* Stabilizer (157) */
+ movbu (16,a2),d0
+ mov hm_s_off,a1
+ cmp 0,d0
+ beq hmt_draw_din
+ mov hm_is_auto,a1
+ cmp 4,d0
+ beq hmt_draw_din
+ mov hm_is_1,a1
+ cmp 1,d0
+ beq hmt_draw_din
+ mov hm_is_2,a1
+ cmp 2,d0
+ beq hmt_draw_din
+ mov hm_is_3,a1
+ bra hmt_draw_din
+
+hmt_6: /* Metering (1) */
+ movbu (13,a2),d0
+ cmp 5,d0
+ bcs 1f
+ clr d0
+1:
+ mov hm_mtr_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ bra hmt_draw_din
+
+hmt_7: /* Image Quality (861) */
+ movbu (20,a2),d0
+ cmp 5,d0
+ bcs 1f
+ clr d0
+1:
+ mov hm_qual_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ bra hmt_draw_din
+
+hmt_8: /* Aspect Ratio (269) */
  movbu (18,a2),d0
  cmp 9,d0
  bne 15f
@@ -3680,24 +4926,75 @@ hmt_5: /* Aspect Ratio (269: 1=4:3, 2=3:2, 3=16:9, 4=1:1, 5=5:4, 6=65:24, 7=21:9
  mov a0,a1
  bra hmt_draw_din
 
-hmt_6: /* Stabilizer (157: real OM-3 codes 0=OFF, 4=AUTO, 1=IS 1, 2=IS 2, 3=IS 3) */
- movbu (16,a2),d0
- mov hm_s_off,a1
- cmp 0,d0
- beq hmt_draw_din
- mov hm_is_auto,a1
- cmp 4,d0
- beq hmt_draw_din
- mov hm_is_1,a1
- cmp 1,d0
- beq hmt_draw_din
- mov hm_is_2,a1
- cmp 2,d0
- beq hmt_draw_din
- mov hm_is_3,a1
+hmt_9: /* Flash Mode (17) */
+ movbu (21,a2),d0
+ cmp 5,d0
+ bcs 1f
+ clr d0
+1:
+ mov hm_flash_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
  bra hmt_draw_din
 
-hmt_7: /* Split-Prism Focus Assist (MF_CFG_SPLIT) */
+hmt_10: /* Custom E-Shutter Sound (MF_CFG_ESND 0..3) */
+ mov (MF_CFG_ESND),d0
+ cmp 4,d0
+ bcs 1f
+ clr d0
+1:
+ mov d0,d3
+ mov hm_esnd_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ cmp 0,d3
+ bne hmt_draw_amber
+ bra hmt_draw_din
+
+hmt_11: /* Film Look (F01..F20 / STD / OFF) */
+ mov (FB_OFF),d0
+ cmp 0,d0
+ beq 1f
+ mov hm_s_off,a1
+ bra hmt_draw_din
+1:
+ movbu (10,a2),d0
+ cmp 0,d0
+ bne 2f
+ mov hm_s_std,a1
+ bra hmt_draw_din
+2:
+ mov UI_STR_BUF,a1
+ mov 'F',d1
+ movbu d1,(0,a1)
+ mov 10,d2
+ ext d0
+ div d2,d0
+ mov mdr,d1
+ add '0',d0
+ movbu d0,(1,a1)
+ add '0',d1
+ movbu d1,(2,a1)
+ clr d0
+ movbu d0,(3,a1)
+ mov UI_STR_BUF,a1
+ bra hmt_draw_amber
+
+hmt_12: /* Custom E-Shutter Volume (MF_CFG_EVOL 0..5 -> 1..6) */
+ mov (MF_CFG_EVOL),d0
+ cmp 6,d0
+ bcs 1f
+ mov 3,d0
+1:
+ mov hm_evol_strs,a0
+ call lg_nth,[],0
+ mov a0,a1
+ mov (MF_CFG_ESND),d0
+ cmp 0,d0
+ bne hmt_draw_amber
+ bra hmt_draw_din
+
+hmt_13: /* Split-Prism Focus Assist (MF_CFG_SPLIT) */
  mov (MF_CFG_SPLIT),d0
  mov hm_s_off,a1
  cmp 0,d0
@@ -3705,7 +5002,7 @@ hmt_7: /* Split-Prism Focus Assist (MF_CFG_SPLIT) */
  mov hm_s_on,a1
  bra hmt_draw_amber
 
-hmt_8: /* Multi-frame Shift (MF_CFG_SHIFT: 0=OFF, 1=XPAN, 2=APSC) */
+hmt_14: /* Multi-frame Shift (MF_CFG_SHIFT: 0=OFF, 1=XPAN, 2=APSC) */
  mov (MF_CFG_SHIFT),d0
  cmp 3,d0
  bcs 1f
@@ -3719,7 +5016,7 @@ hmt_8: /* Multi-frame Shift (MF_CFG_SHIFT: 0=OFF, 1=XPAN, 2=APSC) */
  bne hmt_draw_amber
  bra hmt_draw_din
 
-hmt_9: /* Manual Film Wind Lock (MF_CFG_WIND) */
+hmt_15: /* Manual Film Wind Lock (MF_CFG_WIND) */
  mov (MF_CFG_WIND),d0
  mov hm_s_off,a1
  cmp 0,d0
@@ -3727,7 +5024,7 @@ hmt_9: /* Manual Film Wind Lock (MF_CFG_WIND) */
  mov hm_s_lock,a1
  bra hmt_draw_amber
 
-hmt_10: /* Cyber Card (MF_CFG_CARD: 0=OFF, 1..5=C1..C5) */
+hmt_16: /* Cyber Card (MF_CFG_CARD: 0=OFF, 1..5=C1..C5) */
  mov (MF_CFG_CARD),d0
  cmp 6,d0
  bcs 1f
@@ -3741,7 +5038,7 @@ hmt_10: /* Cyber Card (MF_CFG_CARD: 0=OFF, 1..5=C1..C5) */
  bne hmt_draw_amber
  bra hmt_draw_din
 
-hmt_11: /* View HUD Density (MF_CFG_HUD: 0..3) */
+hmt_17: /* View HUD Density (MF_CFG_HUD: 0..3) */
  mov (MF_CFG_HUD),d0
  and 3,d0
  mov hm_hud_strs,a0
@@ -3759,7 +5056,7 @@ hmt_draw_amber:
  or 0x01000000,d1                    /* center, DIN 22 */
 hmt_commit:
  mov (12,sp),d0
- add 42,d0                           /* y0 + 42 */
+ add 38,d0                           /* y0 + 38 */
  asl 16,d0
  mov (8,sp),d2
  add 64,d2                           /* cx = x0 + 64 */
@@ -3769,8 +5066,14 @@ hmt_commit:
  ret [d2,d3,a2,a3],40
 
  .balign 4
-hm_af_strs:  .ascii "S-AF\0C-AF\0MF\0S+MF\0TRK\0"
-hm_mtr_strs: .ascii "ESP\0CTR\0SPOT\0HI\0SHD\0"
+hm_af_strs:    .ascii "S-AF\0C-AF\0MF\0S+MF\0TRK\0"
+hm_mtr_strs:   .ascii "ESP\0CTR\0SPOT\0HI\0SHD\0"
+hm_is_strs:    .ascii "OFF\0IS 1\0IS 2\0IS 3\0AUTO\0"
+hm_qual_strs:  .ascii "LF\0LN\0RAW+F\0RAW+N\0RAW\0"
+hm_flash_strs: .ascii "AUTO\0FILL\0OFF\0SLOW\0SLW2\0"
+hm_face_strs:  .ascii "OFF\0FACE\0EYE-A\0EYE-R\0EYE-L\0"
+hm_esnd_strs:  .ascii "OFF\0SND 1\0SND 2\0SND 3\0"
+hm_evol_strs:  .ascii "VOL 1\0VOL 2\0VOL 3\0VOL 4\0VOL 5\0VOL 6\0"
 hm_drv_s:    .asciz "S"
 hm_drv_seql: .asciz "SEQ-L"
 hm_drv_seqh: .asciz "SEQ-H"
@@ -3971,673 +5274,3 @@ hud_paint_s1_evf:
  call hud_draw_str,[d2,d3,a2,a3],64
 
  ret [d2,d3,a2,a3],48
-
-/* ============================================================================
- * SCREEN 2B: STYLE 2 REAR LCD (`900 x 600`) MECHANICAL DRUM LIVE VIEW
- *   SDK Dirty-Rect Architecture + 4-Frame Physical Mechanical Drum Roll Animation!
- * ============================================================================ */
-hud_paint_s2_lv:
- mov a0,(4,sp)                       /* rim_base */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- beq 2001f
- mov hud_s2_lv_rle,a1
- mov 900,d0
- call hud_unpack_rle,[d2,d3,a2,a3],32
- /* Static center AF bracket drawn ONCE with base */
- mov (4,sp),a0
- mov 0x012c0184,d0
- mov 60,d1
- call hud_draw_af_box,[d2,d3,a2,a3],32
-2001:
-
- /* 1. Bottom-Left Frosted Darkroom Film Pill (x=28, y=556) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2010f
- mov UI_SNAP,a0
- mov HUD_PREV_SNAP,a1
- movbu (10,a0),d0
- movbu (10,a1),d1
- cmp d1,d0
- bne 2009f
- movbu (19,a0),d0
- movbu (19,a1),d1
- cmp d1,d0
- beq 2011f
-2009:
- mov (4,sp),a0
- mov 0x02280016,d0                   /* clear pill interior (22, 552, 198, 22) -> frosted pill 74 */
- mov 0x001600c6,d1
- mov 74,a1
- call hud_fill_box,[d2,d3,a2,a3],28
-2010:
- clr d0
- call hud_fmt_film_name,[],0
- mov (4,sp),a0
- mov 0x022c001c,d0
- mov 0x0002474e,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-2011:
-
- /* 2. Window 1: Knurled Mode Drum [ M ] at (837, 32) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2020f
- mov UI_SNAP,a0
- movbu (0,a0),d0
- mov HUD_PREV_SNAP,a1
- movbu (0,a1),d1
- cmp d1,d0
- beq 2021f
- mov (4,sp),a0
- mov 0x001a032a,d0                   /* clear mode window interior (810, 26, 54, 34) -> #0C0B0A */
- mov 0x00220036,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
-2020:
- call hud_fmt_mode,[],0
- mov (4,sp),a0
- mov 0x00200345,d0
- mov 0x01013c3a,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-2021:
-
- /* 3. Window 2: Rotating APERTURE f/ Drum (dirty-rect + 4-frame vertical roll animation!) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2030f
- mov (HUD_AV_ANIM),d0
- cmp 0,d0
- bne 2029f
- mov UI_SNAP,a0
- movbu (2,a0),d0
- mov HUD_PREV_SNAP,a1
- movbu (2,a1),d1
- cmp d1,d0
- beq 2031f
-2029:
- mov (4,sp),a0
- mov 0x00740314,d0                   /* clear Aperture drum interior (788, 116, 86, 92) -> #0C0B0A (keeps red pointer!) */
- mov 0x005c0056,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
-2030:
- mov (HUD_AV_ANIM),d3                /* signed scroll offset dy = -12..+12 px */
- mov d3,(8,sp)
- mov UI_SNAP,a2
- movbu (2,a2),d2                     /* av_idx */
- cmp 31,d2
- bcc 25f
- /* Prev full stop (av_idx - 3) at y = 120 + dy */
- cmp 3,d2
- bcs 21f
- mov d2,d0
- add -3,d0
- clr d1
- call hud_fmt_av,[d2,a2],12
- mov 120,d0
- mov (8,sp),d1
- add d1,d0
- cmp 116,d0
- bge 2032f
- mov 116,d0
-2032:
- asl 16,d0
- or 835,d0
- mov (4,sp),a0
- mov 0x01023e3d,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-21:
- /* Next full stop (av_idx + 3) at y = 188 + dy */
- mov UI_SNAP,a2
- movbu (2,a2),d2
- cmp 28,d2
- bcc 25f
- mov d2,d0
- add 3,d0
- clr d1
- call hud_fmt_av,[d2,a2],12
- mov 188,d0
- mov (8,sp),d1
- add d1,d0
- cmp 194,d0
- ble 2033f
- mov 194,d0
-2033:
- asl 16,d0
- or 835,d0
- mov (4,sp),a0
- mov 0x01023e3d,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-25:
- /* Current f-stop in Classic Zuiko Emerald Green (#85E085) at y = 147 + dy! */
- mov UI_SNAP,a2
- movbu (2,a2),d0
- clr d1
- call hud_fmt_av,[d2,a2],12
- mov 147,d0
- mov (8,sp),d1
- add d1,d0
- asl 16,d0
- or 835,d0
- mov (4,sp),a0
- mov 0x0101413f,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-2031:
-
- /* 4. Window 3: Rotating SHUTTER SEC Drum (dirty-rect + 4-frame vertical roll animation!) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2040f
- mov (HUD_TV_ANIM),d0
- cmp 0,d0
- bne 2039f
- mov UI_SNAP,a0
- movbu (1,a0),d0
- mov HUD_PREV_SNAP,a1
- movbu (1,a1),d1
- cmp d1,d0
- beq 2041f
-2039:
- mov (4,sp),a0
- mov 0x00f40314,d0                   /* clear Shutter drum interior (788, 244, 86, 92) -> #0C0B0A (keeps red pointer!) */
- mov 0x005c0056,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
-2040:
- mov (HUD_TV_ANIM),d3
- mov d3,(8,sp)
- mov UI_SNAP,a2
- movbu (1,a2),d2                     /* tv_idx */
- cmp 64,d2
- bcc 35f
- cmp 3,d2
- bcs 31f
- mov d2,d0
- add -3,d0
- mov 1,d1
- call hud_fmt_tv,[d2,a2],12
- mov 248,d0
- mov (8,sp),d1
- add d1,d0
- cmp 244,d0
- bge 2042f
- mov 244,d0
-2042:
- asl 16,d0
- or 835,d0
- mov (4,sp),a0
- mov 0x01023e3d,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-31:
- mov UI_SNAP,a2
- movbu (1,a2),d2
- cmp 61,d2
- bcc 35f
- mov d2,d0
- add 3,d0
- mov 1,d1
- call hud_fmt_tv,[d2,a2],12
- mov 316,d0
- mov (8,sp),d1
- add d1,d0
- cmp 322,d0
- ble 2043f
- mov 322,d0
-2043:
- asl 16,d0
- or 835,d0
- mov (4,sp),a0
- mov 0x01023e3d,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-35:
- mov UI_SNAP,a2
- movbu (1,a2),d0
- mov d0,d3
- mov 1,d1
- call hud_fmt_tv,[d2,a2],12
- mov 275,d0
- mov (8,sp),d1
- add d1,d0
- asl 16,d0
- or 835,d0
- mov (4,sp),a0
- mov 0x01003c3a,d1
- cmp 36,d3                           /* 1/60s classic flash-sync orange-red! */
- bne 36f
- mov 0x01004442,d1
-36:
- call hud_draw_str,[d2,d3,a2,a3],64
-2041:
-
- /* 5. Window 4: ASA / ISO Pull-Window at (834, 386) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2050f
- mov UI_SNAP,a0
- movbu (3,a0),d0
- mov HUD_PREV_SNAP,a1
- movbu (3,a1),d1
- cmp d1,d0
- beq 2051f
- mov (4,sp),a0
- mov 0x017c0314,d0                   /* clear ISO interior (788, 380, 86, 32) -> #0C0B0A */
- mov 0x00200056,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
-2050:
- mov UI_SNAP,a2
- movbu (3,a2),d0
- clr d1
- call hud_fmt_iso,[d2,a2],12
- mov (4,sp),a0
- mov 0x01820342,d0
- mov 0x01003c3a,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-2051:
-
- /* 6. Window 5: Live Swinging Galvanometer Needle from (837, 529) -> (tip_x, 492) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2060f
- mov UI_SNAP,a0
- movhu (4,a0),d0
- mov HUD_PREV_SNAP,a1
- movhu (4,a1),d1
- cmp d1,d0
- beq 2061f
- mov (4,sp),a0
- mov 0x01ea0326,d0                   /* clear needle swing zone (806, 490, 62, 36) -> #0C0B0A */
- mov 0x0024003e,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- /* Restore the 13 curved galvanometer arc ticks before drawing ivory needle! */
- mov (4,sp),a0
- call sdk_draw_s2_meter_ticks,[d2,d3,a2,a3],28
-2060:
- mov UI_SNAP,a2
- movhu (4,a2),d0
- exth d0
- cmp -14,d0
- bge 40f
- mov -14,d0
-40:
- cmp 14,d0
- ble 41f
- mov 14,d0
-41:
- add d0,d0                           /* 2px horizontal deflection per 0.1 EV (+ is left!) */
- mov 837,d1
- sub d0,d1                           /* tip_x */
- mov 492,d0
- asl 16,d0
- or d1,d0
- mov d0,d1                           /* d1 = (492 << 16) | tip_x */
- mov 0x02110345,d0                   /* d0 = (529 << 16) | 837 */
- mov (4,sp),a0
- mov 60,a1                           /* Ivory physical needle */
- call hud_draw_line,[d2,d3,a2,a3],48
- /* Re-stamp seasoned brass pivot cap (834, 526, 6x6) on top of needle base */
- mov (4,sp),a0
- mov 0x020e0342,d0
- mov 0x00060006,d1
- mov 57,a1                           /* seasoned brass specular crest */
- call hud_fill_box,[d2,d3,a2,a3],28
-2061:
-
- /* 7. Bottom EXP Brass Counter at (860, 565) */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- bne 2070f
- mov UI_SNAP,a0
- movhu (8,a0),d0
- mov HUD_PREV_SNAP,a1
- movhu (8,a1),d1
- cmp d1,d0
- beq 2071f
- mov (4,sp),a0
- mov 0x02310346,d0                   /* clear EXP interior (838, 561, 46, 20) -> #0C0B0A */
- mov 0x0014002e,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
-2070:
- mov UI_SNAP,a2
- movhu (8,a2),d0
- mov UI_STR_BUF,a1
- call hud_fmt_2dig,[],0
- mov UI_STR_BUF,a1
- mov (4,sp),a0
- mov 0x0235035c,d0
- mov 0x0102474e,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-2071:
- ret [d2,d3,a2,a3],48
-
-/* ============================================================================
- * SCREEN 2C: STYLE 2 EVF (`800 x 600 -> 1024 x 768`) CLASSIC OM OPTICAL SLR FINDER
- * ============================================================================ */
-hud_paint_s2_evf:
- mov a0,(4,sp)                       /* rim_base */
- mov (HUD_NEED_BASE),d0
- cmp 0,d0
- beq 2001f
- mov hud_s2_evf_rle,a1
- mov 800,d0
- call hud_unpack_rle,[d2,d3,a2,a3],32
- /* 1. Procedural OM 1-13 Dual-Ring + 45-deg Diamond Microprism Collar drawn ONCE! */
- mov (4,sp),a0
- call hud_draw_1_13_reticle,[d2,d3,a2,a3],28
- bra 2002f
-2001:
- /* Fast dirty-rect clear of left match-needle interior + bottom tungsten readout interiors */
- mov (4,sp),a0
- mov 0x00b40016,d0                   /* left needle cutout (22, 180, 35, 188) -> frosted OM-1 cutout 73 */
- mov 0x00bc0023,d1
- mov 73,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- /* Re-stamp fixed =[ ]= center claw markers at y=268 and y=280 */
- mov (4,sp),a0
- mov 0x010c0014,d0
- mov 0x00020010,d1
- mov 60,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x01180014,d0
- mov 0x00020010,d1
- mov 60,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- /* Clear bottom tungsten window interiors (Av, Tv, ASA, EXP) using warm tungsten dark idx 69! */
- mov (4,sp),a0
- mov 0x02320014,d0                   /* f/ window interior (20, 562, 68, 28) -> warm tungsten 69 */
- mov 0x001c0044,d1
- mov 69,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x02320064,d0                   /* Tv window interior (100, 562, 68, 28) -> warm tungsten 69 */
- mov 0x001c0044,d1
- mov 69,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x023800cc,d0                   /* ASA value (204, 568, 52, 18) -> #090A08 48 */
- mov 0x00120034,d1
- mov 48,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x023202d8,d0                   /* EXP value (728, 562, 52, 28) -> warm tungsten 69 */
- mov 0x001c0034,d1
- mov 69,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- /* Reset all 19 cells in the 1984 OM-3 -3..0..+3 Multi-Spot bar so no ghost segment trails! */
- mov (4,sp),a0
- call sdk_clear_s2_evf_spotbar,[d2,d3,a2,a3],28
-2002:
-
- /* 2. Left 1972 OM-1 Live Swinging Match-Needle (rests inside =[ ]= claw at y=274 for 0.0 EV!) */
- mov UI_SNAP,a2
- movhu (4,a2),d0
- exth d0
- cmp -30,d0
- bge 10f
- mov -30,d0
-10:
- cmp 30,d0
- ble 11f
- mov 30,d0
-11:
- mov d0,d1
- add d1,d0
- add d1,d0                           /* 3px per 0.1 EV */
- mov 274,d2
- sub d0,d2                           /* tip_y = 274 - 3*ev_tenths */
- mov d2,d1
- asl 16,d1
- or 23,d1                            /* needle tip (23, tip_y) inside claw */
- mov d2,d0
- asr 1,d0
- add 137,d0                          /* right pivot slope (55, 137 + tip_y/2) */
- asl 16,d0
- or 55,d0
- mov d0,(8,sp)
- mov d1,(12,sp)
- mov (4,sp),a0
- mov 60,a1                           /* crisp ivory match-needle (even row) */
- call hud_draw_line,[d2,d3,a2,a3],48
- /* Second 1px offset stroke so needle stays razor-solid on BOTH fields of interlaced EVF! */
- mov (8,sp),d0
- add 0x00010000,d0
- mov (12,sp),d1
- add 0x00010000,d1
- mov (4,sp),a0
- mov 60,a1
- call hud_draw_line,[d2,d3,a2,a3],48
-
- /* 3. Top-Right Frosted Optical Tag: active film name beside [MF 裂像] */
- clr d0
- call hud_fmt_film_name,[],0
- mov (4,sp),a0
- mov 0x0016025a,d0
- mov 0x0002474e,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-
- /* 4. Bottom 2700K Warm Tungsten Prism Windows: f/2.8 (x=54), 500s (x=134), ASA 400 (x=212) */
- mov UI_SNAP,a2
- movbu (2,a2),d0
- mov 1,d1
- call hud_fmt_av,[d2,a2],12
- mov (4,sp),a0
- mov 0x02300036,d0
- mov 0x0101474e,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-
- mov UI_SNAP,a2
- movbu (1,a2),d0
- mov 1,d1
- call hud_fmt_tv,[d2,a2],12
- mov (4,sp),a0
- mov 0x02300086,d0
- mov 0x0100474e,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-
- mov UI_SNAP,a2
- movbu (3,a2),d0
- clr d1
- call hud_fmt_iso,[d2,a2],12
- mov (4,sp),a0
- mov 0x023600d4,d0
- mov 0x00023c3a,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-
- /* 5. Center 1984 OM-3 -3..0..+3 Segmented LCD Bar (center pillar + live illuminated segments) */
- mov (4,sp),a0
- mov 0x023a018e,d0
- mov 0x00100005,d1
- mov 60,a1                           /* crisp white center '0' pillar */
- call hud_fill_box,[d2,d3,a2,a3],28
-
- mov UI_SNAP,a2
- movhu (4,a2),d0
- exth d0
- /* Convert tenths to 1/3-EV segment index (-9..+9): seg = tenths / 3 */
- mov d0,d3
- cmp 0,d3
- beq 45f
- bgt 30f
- /* Negative segments: -1 .. seg */
- clr d0
- sub d3,d0
- add 1,d0                            /* round 0.2..0.3 EV cleanly to segment 1 */
- clr d1
- mov d1,mdr
- mov 3,d1
- divu d1,d0
- cmp 9,d0
- bls 22f
- mov 9,d0
-22:
- mov d0,d2                           /* count 1..9 */
- cmp 0,d2
- beq 45f
-23:
- mov d2,d0
- mov 12,d1
- mulu d1,d0
- mov 400,d1
- sub d0,d1
- add -3,d1                           /* sx - 3 */
- mov 0x023d0000,d0
- or d1,d0
- mov 0x000a0007,d1
- mov (4,sp),a0
- mov 71,a1                           /* 2700K warm amber segment */
- call hud_fill_box,[d2,d3,a2,a3],28
- add -1,d2
- bne 23b
- bra 45f
-
-30:
- add 1,d0                            /* round 0.2..0.3 EV cleanly to segment 1 */
- clr d1
- mov d1,mdr
- mov 3,d1
- divu d1,d0
- cmp 9,d0
- bls 32f
- mov 9,d0
-32:
- mov d0,d2
- cmp 0,d2
- beq 45f
-33:
- mov d2,d0
- mov 12,d1
- mulu d1,d0
- add 397,d0
- mov 0x023d0000,d1
- or d0,d1
- mov d1,d0
- mov 0x000a0007,d1
- mov (4,sp),a0
- mov 71,a1
- cmp 6,d2
- bls 34f
- mov 68,a1                           /* cinnabar highlight past +2 EV */
-34:
- call hud_fill_box,[d2,d3,a2,a3],28
- add -1,d2
- bne 33b
-45:
-
- /* 6. Right [EXP 24] 2700K Prism Counter at (754, 560) */
- mov UI_SNAP,a2
- movhu (8,a2),d0
- mov UI_STR_BUF,a1
- call hud_fmt_2dig,[],0
- mov UI_STR_BUF,a1
- mov (4,sp),a0
- mov 0x023002f2,d0
- mov 0x0101474e,d1
- call hud_draw_str,[d2,d3,a2,a3],64
-
- ret [d2,d3,a2,a3],48
-
-/* hud_draw_1_13_reticle: procedural OM 1-13 dual-ring (r=42, r=76) + 45-deg microprism collar */
-hud_draw_1_13_reticle:
- mov a0,(4,sp)
- mov (HUD_RIM_PITCH),a3
- mov -78,d3                          /* dy = -78..78 */
-1:
- mov 272,d0
- add d3,d0                           /* y = 272 + dy */
- mov a3,d1
- mulu d1,d0
- mov (4,sp),a2
- add d0,a2                           /* row ptr */
- mov d3,d0
- mul d0,d0
- mov d0,(8,sp)                       /* dy^2 */
- mov -78,d2                          /* dx = -78..78 */
-2:
- mov d2,d0
- mul d0,d0
- mov (8,sp),d1
- add d1,d0                           /* d2 = dx^2 + dy^2 */
- cmp 6041,d0
- bcc 7f
- mov 400,d1
- add d2,d1                           /* x = 400 + dx */
- cmp 5896,d0
- bcs 3f
- mov 76,d0                           /* outer shadow rim */
- movbu d0,(d1,a2)
- bra 7f
-3:
- cmp 5660,d0
- bcc 5f
- cmp 1700,d0
- bcs 7f
- cmp 1831,d0
- bcs 5f
- cmp 1920,d0
- bls 7f
- cmp 5520,d0
- bcc 7f
- /* Annulus: 45-deg diamond microprism grid ((x+y)&7)==0 or ((x-y)&7)==0 */
- mov 272,a0
- add d3,a0
- mov a0,d0
- add d1,d0                           /* x + y */
- mov d0,a1
- and 7,d0
- beq 4f
- mov d1,d0
- mov a0,a1
- sub a1,d0                           /* x - y */
- and 7,d0
- bne 7f
- mov 76,d0
- movbu d0,(d1,a2)
- bra 7f
-4:
- mov a1,d0
- and 15,d0
- mov 76,d0
- bne 41f
- mov 75,d0
-41:
- movbu d0,(d1,a2)
- bra 7f
-5:
- mov 75,d0                           /* inner/outer optical ring */
- movbu d0,(d1,a2)
-7:
- inc d2
- cmp 79,d2
- blt 2b
- inc d3
- cmp 79,d3
- blt 1b
-
- /* Horizontal split-image bisector & cardinal ticks */
- mov (4,sp),a0
- mov 0x01100168,d0
- mov 0x00010051,d1
- mov 75,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x01110168,d0
- mov 0x00010051,d1
- mov 76,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x00ba0190,d0
- mov 0x00080001,d1
- mov 75,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- mov (4,sp),a0
- mov 0x015e0190,d0
- mov 0x00080001,d1
- mov 75,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- ret [d2,d3,a2,a3],28
-

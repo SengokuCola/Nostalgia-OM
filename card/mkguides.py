@@ -48,7 +48,7 @@ def fit(txt):
         c = np.nonzero((raster('o', fs, sq) > 128).any(axis=0))[0]
         if c.max() - c.min() + 1 >= OW: break
     a = raster(txt, fs, sq)
-    while a.shape[1] > 100 and sq > 0.5:
+    while a.shape[1] > 100 and sq > 0.4:
         sq = round(sq - 0.02, 2); a = raster(txt, fs, sq)
     return a, fs, sq
 

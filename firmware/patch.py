@@ -77,6 +77,9 @@ def parse(data):
     return comps
 
 
+SYSTEM_FILES = ('GUIDES.BIN', 'LABELS.BIN', 'TONES.BIN', 'A53BENCH.DAT', 'S2SHIFT.DAT', 'AIRDROP.DAT')
+
+
 def sha(b):
     return hashlib.sha256(b).hexdigest()
 
@@ -213,6 +216,11 @@ def main():
                 rel = ans
     rdir = ROOT / 'releases' / rel
     patch = json.loads((rdir / 'patch.json').read_text())
+    # Older kits do not have a system file manifest.
+    for name, digest in patch.get('system_sha256', {}).items():
+        if name not in SYSTEM_FILES or not (rdir / name).is_file() or sha((rdir / name).read_bytes()) != digest:
+            print(f'Stopped: missing, unsupported or mismatched system file {name}')
+            return 1
     print(f'{patch["name"]} ({patch["version"]})')
     try:
         if a.stock:
@@ -252,7 +260,7 @@ def main():
     )
     if any((out / 'OM3MOD' / name).exists() for name in ('LOOKS.BIN', 'CURVES.BIN', 'PROFILES.BIN', 'PHYS.BIN')):
         film_files = []
-    cards = [n for n in ('GUIDES.BIN', 'LABELS.BIN', 'TONES.BIN', 'A53BENCH.DAT', 'S2SHIFT.DAT') if (rdir / n).is_file()]   # built-in UI guides + A53 darkroom & shift stitcher engines
+    cards = [n for n in SYSTEM_FILES if (rdir / n).is_file()]
     for sub in ('DCOLYMP', 'restore') + (('OM3MOD',) if cards or film_files else ()):
         (out / sub).mkdir(parents=True, exist_ok=True)
     (out / 'DCOLYMP' / 'E1479999.BIN').write_bytes(pkg)

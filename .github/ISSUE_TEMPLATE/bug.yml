@@ -1,5 +1,5 @@
 name: Report a problem
-description: Something isn't working on the camera or in LookLab.
+description: Something isn't working on the camera or in Spectra.
 body:
   - type: markdown
     attributes:
@@ -17,7 +17,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what the camera (or LookLab) did instead.
+      description: What you did, what you expected, and what the camera (or Spectra) did instead.
     validations:
       required: true
   - type: textarea

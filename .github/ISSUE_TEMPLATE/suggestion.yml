@@ -1,5 +1,5 @@
 name: Suggest a feature
-description: An idea for the firmware, the films or LookLab.
+description: An idea for the firmware, the films or Spectra.
 body:
   - type: markdown
     attributes:
@@ -9,7 +9,7 @@ body:
     id: idea
     attributes:
       label: Your idea
-      description: What should the camera (or LookLab) do?
+      description: What should the camera (or Spectra) do?
     validations:
       required: true
   - type: textarea

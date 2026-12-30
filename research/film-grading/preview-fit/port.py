@@ -1,4 +1,4 @@
-# Python port of webapp/src/preview.ts colour path (WB, 12-sector engine, split bend) with tunable constants. No tone.
+# Python port of spectra/src/preview.ts colour path (WB, 12-sector engine, split bend) with tunable constants. No tone.
 import numpy as np
 CENTRE = np.array([12197, 9466, 8192, 6736, 3095, 30401, 28945, 27489, 24212, 20753, 16111, 15019]) / 32768 * 360
 WIDTH = np.array([3823, 5461, 3959, 2685, 5006, 9057, 6872, 2867, 4642, 6690, 8055, 5643]) / 32768 * 360

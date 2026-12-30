@@ -1,9 +1,9 @@
 // Render the 20 camera films (and a few extras) on sample photos with LookLab's own preview code.
-// cd webapp && npx vite-node ../research/showcase/films.ts -- RAW_DIR   (make.sh runs it)
+// cd spectra && npx vite-node ../research/showcase/films.ts -- RAW_DIR   (make.sh runs it)
 import fs from 'node:fs';
-import { renderLook } from '../../webapp/src/preview';
-import { CAMERA_FILMS } from '../../webapp/src/om3films';
-import type { Look } from '../../webapp/src/pack';
+import { renderLook } from '../../spectra/src/preview';
+import { CAMERA_FILMS } from '../../spectra/src/om3films';
+import type { Look } from '../../spectra/src/pack';
 const dir = process.argv[process.argv.length - 1];
 const load = (n: string) => { const d = JSON.parse(fs.readFileSync(`${dir}/${n}.rgba.json`, 'utf8')); return { width: d.w, height: d.h, data: new Uint8ClampedArray(fs.readFileSync(`${dir}/${n}.rgba`)) }; };
 const save = (src: { width: number; height: number }, out: string, data: Uint8ClampedArray) => {

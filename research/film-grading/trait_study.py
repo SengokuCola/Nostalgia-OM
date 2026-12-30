@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter
 
 
-SAMPLES = Path(__file__).resolve().parents[2] / "webapp/public/samples"
+SAMPLES = Path(__file__).resolve().parents[2] / "spectra/public/samples"
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 

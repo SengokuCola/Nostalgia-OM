@@ -1,4 +1,4 @@
-"""Scene-linear development of RGB Bayer RAWs and LookLab colour recipes."""
+"""Scene-linear development of RGB Bayer RAWs and Spectra colour recipes."""
 import argparse
 import hashlib
 import importlib.util
@@ -19,7 +19,7 @@ from scipy.ndimage import convolve, map_coordinates, uniform_filter
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "webapp/src/data"
+DATA = ROOT / "spectra/src/data"
 FIT = ROOT / "research/film-grading/preview-fit"
 XYZ_FROM_SRGB = np.array([[.4124564, .3575761, .1804375],
                           [.2126729, .7151522, .0721750],
@@ -541,7 +541,7 @@ def display_gamut(rgb, y):
 
 
 def tone_table(film):
-    # LookLab tone.ts: approximate the fixed-point splines in floating point on the same ROM knots.
+    # Spectra tone.ts: approximate the fixed-point splines in floating point on the same ROM knots.
     data = json.loads((DATA / "tone_hsm.json").read_text())
     base = np.array(data["base_lut"], dtype=float)
     tone = film.get("tone") or {}
@@ -692,7 +692,7 @@ def main():
     parser.add_argument("input", nargs="?", type=Path)
     parser.add_argument("output", nargs="?", type=Path, help="JPEG, PNG or TIFF")
     preset = parser.add_mutually_exclusive_group()
-    preset.add_argument("--film", help="LookLab library recipe (default: Neutral)")
+    preset.add_argument("--film", help="Spectra library recipe (default: Neutral)")
     preset.add_argument("--gold-profile", type=Path, help="Experimental Gold 200 negative/print JSON profile for RAW")
     parser.add_argument("--exposure", type=float, default=0.0, help="Scene-linear exposure offset in EV")
     parser.add_argument("--shoulder", type=float, help="Recipe shoulder knee, strictly between 0 and 1 (default: 0.65)")
@@ -734,7 +734,7 @@ def main():
                 parser.error("this JPEG already contains an OM-3 film recipe; use it as a direct reference")
             kelvin = film_kelvin(film)
             if kelvin:
-                # The scene illuminant was baked into a JPEG. Reproduce LookLab's
+                # The scene illuminant was baked into a JPEG. Reproduce Spectra's
                 # explicit daylight assumption here and report it to the caller.
                 a, b = [np.linalg.solve(XYZ_FROM_SRGB, illuminant_xyz(k)) for k in (5300, kelvin)]
                 ratios = a / b

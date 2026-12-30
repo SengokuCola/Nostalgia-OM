@@ -3,11 +3,12 @@
 Only UI words are translated. Film names, numeric glyphs and protocol data keep
 their original encoding. Install Ubuntu's fonts-noto-cjk package to build.
 """
+import os
 from functools import lru_cache
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-FONT = '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'
+FONT = os.environ.get('OM3_CJK_FONT', '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
 WORDS = {
     'Hue': '色相', 'Luminance': '明度', 'Saturation': '饱和度',
     'Shadows': '阴影', 'Highlights': '高光', 'Color': '颜色',

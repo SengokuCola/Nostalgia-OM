@@ -19,13 +19,13 @@ test('E068 import refuses overlapping code, tables or occupied OE0 space',()=>{
   assert.throws(()=>importToneOps([code],()=>Buffer.alloc(1)),/already in use/);
 });
 
-// Independent floating-point neutral axis of webapp/src/physical/hw_isp.ts.
+// Independent floating-point neutral axis of spectra/src/physical/hw_isp.ts.
 // Include the fine shadow knots and the signed Cb/Cr luma corrections.
 function referenceY33(file) {
   const index=x=>Math.max(0,Math.min(255,Math.round(x)));
   let prev=0;
   return Array.from({length:256},(_,i)=>{
-    const p=(i/255)**2.2*255*1.427/4, q=p<1?256+p*64:p;
+    const p=(i/255)**2.2*255*1.10/4, q=p<1?256+p*64:p;
     const lo=Math.floor(q), hi=lo===319?1:lo+1, t=q-lo;
     const [r,g,b]=[64,704,1344].map(pos=>
       (file.readUInt16LE(pos+lo*2)*(1-t)+file.readUInt16LE(pos+hi*2)*t)*255/4095);
@@ -45,7 +45,7 @@ function referenceWheel(file) {
   function develop(rgb) {
     const gamma=[0,1,2].map(ch=>{
       const k=clip(rgb.reduce((sum,v,j)=>sum+
-        file.readInt16LE(ch*6+j*2)/256*(v/255)**2.2*255*1.427/4,0));
+        file.readInt16LE(ch*6+j*2)/256*(v/255)**2.2*255*1.10/4,0));
       const q=k<1?256+64*k:k, i=Math.floor(q), t=q-i, p=64+640*ch;
       const next=i===319?1:i===255?255:i+1;
       return (file.readUInt16LE(p+2*i)*(1-t)+file.readUInt16LE(p+2*next)*t)*255/4095;
@@ -117,7 +117,7 @@ test('MN10300 converts OM3P and OM4H in the decoded E068 firmware',{
 
   const blank=Buffer.alloc(64);
   assert.deepEqual(convert(blank).curve,Array.from({length:256},(_,i)=>Math.round(i*1023/255)));
-  const vectors=JSON.parse(read('webapp/src/data/tone_hsm.json')).test_vectors;
+  const vectors=JSON.parse(read('spectra/src/data/tone_hsm.json')).test_vectors;
   for(const {h,s,m,lut} of vectors){
     const row=Buffer.from(blank);
     row.set([s,m,h],44);

@@ -8,7 +8,7 @@ const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 
 // Natural cubic spline basis. With fixed input nodes the ordinate is linear
 // in the knot displacements. Interpolate these weights in the camera instead
-// of solving two splines for every look, as webapp/src/tone.ts does.
+// of solving two splines for every look, as spectra/src/tone.ts does.
 function basis(x,k) {
   const n=x.length, y=x.map((_,i)=>Number(i===k));
   const m=new Array(n).fill(0), u=new Array(n).fill(0);
@@ -31,16 +31,18 @@ function tables() {
   const words=[], symbols=[];
   const mark=name=>symbols.push(name+' = '+hex(data+2*words.length)+';');
 
-  // webapp/src/physical/hw_isp.ts uses a 1.427 gain followed by a 1/4
-  // matrix attenuation. The final 64 samples subdivide the first interval.
+  // E-P1 LUT1 operates on post-ISP display-referred luminance (where 18% grey
+  // already sits near 128 rather than 117). Using 1.10/4 instead of OM-3's raw
+  // 1.427/4 (-0.38 EV) aligns neutral midtones and prevents highlight blowout.
+  // The final 64 samples subdivide the first interval.
   mark('y33_positions');
   for(let i=0;i<256;i++) {
-    const p=255*(i/255)**2.2*(1.427/4);
+    const p=255*(i/255)**2.2*(1.10/4);
     const q=p<1?256+p*64:p, k=Math.floor(q);
     words.push(64+2*k,64+2*(k===319?1:k+1),Math.round((q-k)*4096));
   }
 
-  // OM3_CAL.contrast and CON_X in webapp/src/preview.ts. E-P1 Y is
+  // OM3_CAL.contrast and CON_X in spectra/src/preview.ts. E-P1 Y is
   // already display-referred. Apply the contrast adjustment before H/S/M.
   mark('contrast_curves');
   const x=[0,.15,.3,.45,.6,.75,.85,.92,1];
@@ -64,7 +66,7 @@ function tables() {
   }
 
   // Reduce LookLab's overlapping 12 saturation sectors at the six E-P1
-  // axes R,Y,B,G,C,M (webapp/src/preview.ts, sectorLut + OM3_CAL).
+  // axes R,Y,B,G,C,M (spectra/src/preview.ts, sectorLut + OM3_CAL).
   // -128 on TruePic IV removes chroma. Do not assume OM-3 hue units.
   mark('sat_gains');
   const centre=[12197,9466,8192,6736,3095,30401,28945,27489,24212,20753,16111,15019];
@@ -83,7 +85,7 @@ function tables() {
   // The grey before each triplet removes casts at that particular exposure.
   // Resident from the first OE0 read, between film_setup and y_files.
   const probeBase=0x6f1b7200, samples=[];
-  const linear=v=>Math.round(256*255*(v/255)**2.2*(1.427/4));
+  const linear=v=>Math.round(256*255*(v/255)**2.2*(1.10/4));
   for(const mask of [4,6,1,2,3,5]){
     const axis=[4,2,1].map(bit=>mask&bit?1:-1);
     const [r,g,b]=axis;

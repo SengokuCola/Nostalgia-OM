@@ -3,8 +3,8 @@
 **Status: taken out of the Control Panel the same day it was built.** The owner tried it live and said "I don't like
 this … yet. Let's scrap it", and asked for notes so it can be made again. The photos are the preview again, with the
 colour frames first. The whole working version is kept on the branch **`feature/chart-lightbox`** (last commit
-`0588953`): `webapp/src/lightbox.ts`, its wiring in `webapp/src/main.ts` and `style.css`, and
-`webapp/tests/lightbox.test.ts`. To bring it back, start from that branch rather than from this page.
+`0588953`): `spectra/src/lightbox.ts`, its wiring in `spectra/src/main.ts` and `style.css`, and
+`spectra/tests/lightbox.test.ts`. To bring it back, start from that branch rather than from this page.
 
 ## The idea (owner)
 

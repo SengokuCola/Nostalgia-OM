@@ -1,4 +1,18 @@
-# Install Caduceus for OM-3
+# Install Nostalgia-OM on OM-3
+
+## v0.9.0 · OM SYSTEM OM-3 firmware 1.1
+
+Back up the card and your recipes first. Run Spectra directly on Windows x64 or unzip the universal macOS app. Choose OM-3, open 固件安装 and select the stock 1.1 file or use automatic download. The matching patch and card files are embedded. On macOS, select the mounted SD card root manually. Keep `restore/` on your computer. If exporting to a folder, copy `DCOLYMP/` and merge `OM3MOD/` onto the card. Keep your personal film files. Replace all six system files together.
+
+- `GUIDES.BIN`, `LABELS.BIN` and `TONES.BIN`
+- `A53BENCH.DAT`, `S2SHIFT.DAT` and `AIRDROP.DAT`
+
+Follow the OM-3 update steps in the [README](../README.md). Keep the modules on the card after updating. Select AirDrop or original Wi-Fi under the Wi-Fi button setting. For support, return to shooting before powering off, then check `OM3MOD/ADDIAG.TXT`.
+
+## Historical Caduceus instructions
+
+The following file lists only apply to older releases.
+
 
 > [!WARNING]
 > This is an unofficial, experimental change to the camera's firmware. You use it at your own risk (see
@@ -80,7 +94,7 @@ If it says **Stopped** instead of Done, nothing was written: see [If something g
    films) and **`CURVES.BIN`** (their Color Mix and RGB curves, from v0.30). Download both. Make a folder **`OM3MOD`** at
    the top of the card (it may be there already) and put both files in it. The camera copies them into its own memory at
    the first half-press; after that the card needs nothing of ours. (You can also make your own films in the
-   [LookLab](https://androidfanman.github.io/caduceus-om3/looklab/); `CURVES.BIN` is for the 20 standard films.)
+   [Spectra](https://github.com/SengokuCola/Nostalgia-OM/releases); `CURVES.BIN` is for the 20 standard films.)
 4. Eject the card properly before you take it out.
 
 The card should now look like this:
@@ -170,7 +184,7 @@ inside another folder), that the battery is full, and that you hold OK *before* 
 
 **There are no films in Picture Mode.** Half-press the shutter once after switching on (that loads them). The first
 time with v0.29, or after a Reset in the camera's menu, the camera needs `OM3MOD/LOOKS.BIN` on the card (step 3): check it is there and exactly 1,632
-bytes; if not, download it again, or save it again from LookLab. Check the update really went on: v0.27 adds
+bytes; if not, download it again, or save it again from Spectra. Check the update really went on: v0.27 adds
 rows called CRT, ART, COLOR and MONO to the camera's Button Function menu. If they aren't there, do step 4 again.
 
 **Settings change on the camera but the photo doesn't.** Before v0.29: the card's `GUIDES.BIN` isn't the one made
@@ -180,8 +194,8 @@ with this firmware; copy it again from `SD card files/OM3MOD`. (From v0.29 it's 
 from a menu or Picture Mode and when you switch off, so pulling the battery right after a change can lose that change.
 Before v0.29 they were saved on the card at the next half-press (a locked or full card can't be written).
 
-**New films from LookLab don't appear (v0.29).** The camera takes a `LOOKS.BIN` only if it never had that set
-of films. Change anything in LookLab, export again, and half-press once with the card in.
+**New films from Spectra don't appear (v0.29).** The camera takes a `LOOKS.BIN` only if it never had that set
+of films. Change anything in Spectra, export again, and half-press once with the card in.
 
 **The launcher says "Stopped: this is not the official …".** The firmware file it found is damaged, renamed or for
 another camera. Delete it and run the launcher again, so it downloads a fresh copy.

@@ -2,6 +2,8 @@
   "zh-CN": {
     "films": ["黑白 LEICA M", "柔光 PRO-MIST", "橙蓝 ORANGE & TEAL", "人像 EVERYTHING", "颗粒 TRI-X 400", "电影 CINE 800"],
     "fn": "按 Fn 选择影像模式",
+    "filmBox": "胶卷盒",
+    "fnFilmBox": "按 Fn 选择胶卷盒",
     "pictureMode": "影像模式",
     "peaking": "峰值对焦 (MF)",
     "level": "峰值强度",
@@ -14,6 +16,8 @@
   "zh-TW": {
     "films": ["黑白 LEICA M", "柔光 PRO-MIST", "橙藍 ORANGE & TEAL", "人像 EVERYTHING", "粗粒 TRI-X 400", "電影 CINE 800"],
     "fn": "按 Fn 選擇影像模式",
+    "filmBox": "膠卷盒",
+    "fnFilmBox": "按 Fn 選擇膠卷盒",
     "pictureMode": "影像模式",
     "peaking": "峰值對焦 (MF)",
     "level": "峰值強度",

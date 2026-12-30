@@ -6,7 +6,7 @@
 BUILD_DIR is a firmware/build.py --out folder (main.bin, p.elf). Each case is a test frame in the camera's buffer
 format (YCbYCr 4:2:2, rows `pitch` bytes apart: the padding past 2 W bytes must stay as it is): synthetic night scenes,
 odd sizes, a frame that fades out (8..24 % bright cells), daylight (no halation), dark (no glow), chroma at the clamp
-ends, and five CC0 / public-domain sample photos from webapp/public/samples. emu_hl.mjs runs `hl_run` on each in om-emu
+ends, and five CC0 / public-domain sample photos from spectra/public/samples. emu_hl.mjs runs `hl_run` on each in om-emu
 (single steps = instructions; FLUSH stubbed) and the result must equal model.halate's byte for byte, with the
 callee-saved registers, sp and a guard after the frame intact. Prints one line per case: steps, LOCK / FLUSH calls,
 the most instructions run under one lock. --profile adds steps per function (and per phase label in hl_run).
@@ -18,12 +18,12 @@ import numpy as np
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(REPO / 'tools' / 'test'))
+sys.path.insert(0, str(REPO / 'tests'))
 import model  # noqa: E402
 from emu_test import elf_symbols  # noqa: E402
 
 DRIVER = HERE / 'emu_hl.mjs'
-SAMPLES = REPO / 'webapp' / 'public' / 'samples'
+SAMPLES = REPO / 'spectra' / 'public' / 'samples'
 
 
 def smooth(rng, H, W, k):

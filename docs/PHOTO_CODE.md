@@ -1,7 +1,7 @@
 # Film in the photo (EXIF): text layout and the om3.1 code
 
 Caduceus for OM-3 v0.27 writes the film a JPEG was taken with into two EXIF text fields, so photos can be sorted by
-film and a shared photo can give its film back to LookLab.
+film and a shared photo can give its film back to Spectra.
 
 | Field | Text |
 |---|---|
@@ -12,7 +12,7 @@ Photos without a film (COLOR 1–4 with the user's own settings, CRT, ART, MONO,
 
 ## The code: `om3.1.` + 43 characters
 
-- A 64-byte LOOKS.BIN record of the film (layout: `card/mkprofiles.py`, `webapp/src/om3.ts` `profilesBin`).
+- A 64-byte LOOKS.BIN record of the film (layout: `card/mkprofiles.py`, `spectra/src/om3.ts` `profilesBin`).
   v0.27: the film as built (its LOOKS.BIN record). **v0.28: the film as it is set when the photo is taken**, with the
   changes made on the camera and the camera's WB (read at the half-press before the shot, `ex_live`; the film as built
   when there was none).
@@ -31,13 +31,13 @@ Photos without a film (COLOR 1–4 with the user's own settings, CRT, ART, MONO,
 - **v0.40: byte 48 is the Border**, -5..5 (minus = a black border, plus = white, 0 = none), read signed. It was the
   Art Effect byte, which v0.25 removed, so every older code has 0 there. **Byte 51** stays the grain level 0..3: v0.40's
   Film Grain 1..5 is written as 1-2 Low, 3 Medium, 4-5 High; Grain Size is not in the code.
-- **Compatibility rule:** new settings go into spare bytes with 0 = off. An older LookLab then still opens a
+- **Compatibility rule:** new settings go into spare bytes with 0 = off. An older Spectra then still opens a
   newer code (it skips what it doesn't know), and a newer one reads an older code's spare bytes as "off". Only a change
   that cannot follow that rule gets a new version (`om3.2.`). **v0.28 used the last spare byte (63)**: the next new
   setting needs `om3.2.`.
 - The camera is in the name, so another body can have its own code (for example `ep7.1.` for Caduceus on the E-P7)
   with the same text layout.
-- Reference: `firmware/photocode.py`; firmware `ex_cd1` / `ex_fill` (`firmware/src/editor.s`); LookLab
+- Reference: `firmware/photocode.py`; firmware `ex_cd1` / `ex_fill` (`firmware/src/editor.s`); Spectra
   `recordFromPhotoCode` / `lookFromPhotoCode` (paste the comment into the import box, or open the JPEG).
 - Developer kit for other sites and apps (field table, a standalone JavaScript reader, test examples, a demo page):
   `devkit/photo-code/`.

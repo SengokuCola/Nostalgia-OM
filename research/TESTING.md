@@ -1,7 +1,7 @@
 # Deterministic firmware tests
 
 Research, 2026-11-15. Status: analysis, with emulator runs where marked. Nothing here is camera-tested. The suite is
-built: seven emulator tests, the patch audit, and six static build checks, all run by `tools/test/emu_test.py`.
+built: seven emulator tests, the patch audit, and six static build checks, all run by `tests/emu_test.py`.
 
 A deterministic regression suite for the firmware is possible and cheap to start. The emulator, om-emu, gave
 byte-identical screenshots, card images, and settings files when one build ran the same script twice. om-emu also
@@ -19,7 +19,7 @@ Build the firmware, then point the runner at the build folder and at om-emu:
 
 ```sh
 python3 firmware/build.py --stock $OM3_STOCK --toolchain $OM3_TOOLCHAIN --out $OM3_WORK/out-NAME
-OM3_EMU=$OM3_WORK/om-emu/emu python3 tools/test/emu_test.py $OM3_WORK/out-NAME
+OM3_EMU=$OM3_WORK/om-emu/emu python3 tests/emu_test.py $OM3_WORK/out-NAME
 ```
 
 The static checks need the stock firmware. The runner takes it from `--stock`, else `$OM3_STOCK`, else
@@ -48,19 +48,19 @@ Options:
 `--without` shows whether a test can tell a fixed build from a broken one. Checked, emulator only:
 `--without out-M295 --only film-kept-with-no-half-press-after-pick` on EL13 is caught, and `boot-smoke` is `MISSED`.
 
-`known` marks a test listed in `KNOWN_FAILURES` in `tools/test/emu_test.py`, a bug the current release has. It does
+`known` marks a test listed in `KNOWN_FAILURES` in `tests/emu_test.py`, a bug the current release has. It does
 not fail the run. When a listed test passes, the runner says to remove it from the list.
 
 ### Before a pull request
 
-A pull request that changes `firmware/`, `card/`, `tools/emulator/`, or `tools/test/` needs a pass on its last commit:
+A pull request that changes `firmware/`, `card/`, `tools/emulator/`, or `tests/` needs a pass on its last commit:
 
 1. Commit everything.
 2. Build that commit with `firmware/build.py`.
 3. Run the whole suite on the build, with no `--only`.
 
 A full run that exits 0 on a clean checkout records the commit in `emu-test-pass.json` in the git folder. A
-`FAIL` removes the record. The hook in `.claude/settings.json` runs `tools/test/pr_gate.py` before `gh pr create`
+`FAIL` removes the record. The hook in `.claude/settings.json` runs `tests/pr_gate.py` before `gh pr create`
 and before an MCP tool that creates a pull request. It refuses the call when the record is missing or names
 another commit.
 
@@ -70,7 +70,7 @@ The runner records a pass only when that digest equals the checkout's and the tr
 commit cannot record one.
 
 The gate and the digest have unit tests that need no firmware:
-`python3 -m unittest tools/test/test_pr_gate.py tools/test/test_provenance.py` (12 and 4 tests, standard library only).
+`python3 -m unittest tests/test_pr_gate.py tests/test_provenance.py` (12 and 4 tests, standard library only).
 
 | Test | Checks |
 |---|---|
@@ -91,12 +91,15 @@ The gate and the digest have unit tests that need no firmware:
 | `new-film-set-taken-in-video-made-again-in-photo` | A new film set taken in video, then off: the next power-on in P and the turn to C1 make their films from the new set, no '*' (#86) |
 | `new-film-set-keeps-changes-to-films-it-left` | A new set that changes only films 19 and 20: FILM 2 on COLOR 1 keeps its Contrast change and its '*' (#86, what stays) |
 | `film-wb-mode-and-kelvin-set-on-pick` | A film with Custom WB 3200 K, picked: the camera's Kelvin (107, 1632) and the log's WB line say 3200 K (v0.28 film WB, kept as it was by #88) |
-| `film-wb-shift-set-in-the-camera-fine-tune` | Four films picked in turn (Custom WB A3 M2, Shade G4, Auto B5, Sunny none): each sets its shift as the camera's own fine-tune of its WB mode, the one with none 0 / 0, and video's fine-tune stays 0 (#88) |
+| `film-box-wb-roundtrip` | Switching across COLOR families, turning Film Box off and reloading the same roll restores the correct mode and temperature. |
+| `film-box-wb-manual` | Set Auto to Sunny with the camera's WB panel. Picking the same roll makes no WB write. Switching away and back restores Sunny. |
+| `film-box-wb-standard-bank` | Check the four shared roll temperatures in the standard bank and an Auto roll. |
+| `film-wb-stock-grids-unchanged` | Custom WB, Shade, Auto and Sunny leave native still and movie fine-tunes intact. |
 | `film-wb-shift-counts-once` | After a pick, the photo's WB reads (keys 34041 / 38521 through `wb_get`) get the film's shift once, not twice (#88) |
-| `wb-reads-add-no-film-shift` | `wb_get` called directly with each slot set-up gives the camera's own read and calls the getter once (#88; v0.21..v0.40 added the slot's shift there) |
-| `film-keeps-a-wb-shift-changed-in-the-panel` | The film's A-B changed in the super control panel's WB screen (A3 -> A4), another film, back: A4 again, and the film has a '*' (#88, owner's choice) |
-| `picture-mode-row-shows-the-panel-wb-shift` | After that change, Picture Mode opened with no half-press between: COLOR 1's slot holds A4 (#88) |
-| `picture-mode-row-wb-shift-sets-the-camera` | The WB Compensation row's fine-tune screen, A-B one step: the slot and the camera's own fine-tune both A4 (#88) |
+| `wb-reads-give-the-film-shift-on-color` | Capture uses the active COLOR compensation, ignores disabled slots and rejects out-of-range shifts (#99). |
+| `film-wb-panel-override-isolated` | A native Custom WB edit persists independently of the roll's A3 and the next roll's G4. |
+| `film-wb-panel-preserves-editor-shift` | The roll's A3 stays in its editor when the native grid changes. |
+| `film-edits-star-and-wb-isolation` | The grid updates the slot without the old camera write. Restoring a mix clears the flag on an inactive film while a real edit keeps it (#99, #161). |
 | `new-film-set-sets-the-film-wb` | A new set that changes the film on screen (3200 K -> 5000 K, new shift): the camera gets the new film's Kelvin and shift at once; after a power-off, leaving the film gives no '*' (#88, a v0.40 bug) |
 | `video-boot-after-photo-boot` | A video boot after a photo boot does no film or custom-mode work (#53) |
 | `debug-log-written-at-releases-only` | Three half-presses: the debug log is written at the three releases only, not at the half-presses (v0.30.3; the burst rule needs photos: camera-only) |
@@ -124,7 +127,7 @@ The gate and the digest have unit tests that need no firmware:
 | `live-view-gates-wait-for-section-6` | The three live-view hook sites (hook_mx, hook_tone, hook_lv), called directly with the camera's ready word at 0x1f, reach the stock code (lv_skip with d0 = 11), and at 0x3f our code (fix/section-gates, 2026-11-17) |
 | `patch-audit` | om-emu's audit finds no patched byte the camera does not load, and no task started at power-on |
 | `static:release-rebuild` | `firmware/patch.py` rebuilds the newest release byte for byte, and `SHA256SUMS` matches |
-| `static:hook-list` | The build's hooks equal `tools/test/hooks.json` |
+| `static:hook-list` | The build's hooks equal `tests/hooks.json` |
 | `static:hook-sections` | Each `.hook_*` section in `firmware/src/editor.s` has a hook entry, and the reverse |
 | `static:changed-bytes` | Every byte that differs from stock lies in a place the build may write |
 | `static:loader-end` | The loader's end word, read from the image, covers every section that uses it |
@@ -139,7 +142,7 @@ Results, emulator only:
 | EL13 (`feature/early-load`, which fixes that bug) | Exit 0, all pass |
 | v0.29.5 with 4 bytes patched into the gap after section 1 | `patch-audit` fails and names the address `0x6031f010` |
 
-Add a test as a list of `Boot` entries in `TESTS` in `tools/test/emu_test.py`. Each `Boot` takes a token string
+Add a test as a list of `Boot` entries in `TESTS` in `tests/emu_test.py`. Each `Boot` takes a token string
 for `tools/emulator/session_ed1.mjs` and regular expressions the debug log must match (`expect`) or must not match
 (`reject`). A film pick needs a half-press earlier in the same boot, because the films load only at a half-press.
 The debug log is written only at a half-press. The runner removes each boot's log from the card after reading
@@ -197,12 +200,12 @@ neither fails on any build tried. `video-boot-after-photo-boot` does catch its b
   `expect:isdef 7e11: 0, not 1`). The camera's own Noise Filter is poked into its byte (0x6295942d in om-emu, read by
   the stock getter 0x60063380); a setting write through the settings manager from the driver does not return.
 - The film numbers (`COLOR 1, FILM 1` for C1, `COLOR 2, FILM 6` for P) break when `BOOT1_ASSIGN_C1` or the newest
-  `LOOKS.BIN` changes. `BOOT1_ASSIGN_C1` is a constant in `tools/test/emu_test.py`.
+  `LOOKS.BIN` changes. `BOOT1_ASSIGN_C1` is a constant in `tests/emu_test.py`.
 
 ### The om-emu version
 
 `tools/emulator/om-emu.pin` names the om-emu commit that every workspace uses, and the date someone last checked
-upstream. `research/setup.sh` checks out that commit, and `tools/test/emu_test.py` stops when om-emu is at another
+upstream. `research/setup.sh` checks out that commit, and `tests/emu_test.py` stops when om-emu is at another
 one. After 7 days, setup and the runner warn that the pin is stale.
 
 To move the pin, run `tools/emulator/bump_om_emu.sh` on a branch made from `main`. It builds the checkout, runs the
@@ -274,9 +277,9 @@ Three layers, cheapest first. A change must pass each layer before the next one 
 
 | Layer | Runs | Time | Catches |
 |---|---|---|---|
-| Static build checks | `firmware/build.py` asserts, plus `tools/test/static_check.py` | Seconds | Wrong stock bytes, code outside proven space, stray writes, a changed hook list |
+| Static build checks | `firmware/build.py` asserts, plus `tests/static_check.py` | Seconds | Wrong stock bytes, code outside proven space, stray writes, a changed hook list |
 | Release rebuild | `static:release-rebuild`, from `firmware/patch.py --release vX` | Seconds | An unintended change to a shipped release |
-| Emulator tests | `tools/test/emu_test.py` | 10–30 s each, several side by side | Menu flow, saved settings across boots, card-file handling, start-up tasks, unloaded code |
+| Emulator tests | `tests/emu_test.py` | 10–30 s each, several side by side | Menu flow, saved settings across boots, card-file handling, start-up tasks, unloaded code |
 
 `emu_test.py` runs the static checks too, as the `static:*` tests. Built: all three layers. Not built: the card-file
 size and checksum check, and the editor, no-card, and damaged-`LOOKS.BIN` emulator tests under "Tests to add next".
@@ -293,11 +296,11 @@ size and checksum check, and the editor, no-card, and damaged-`LOOKS.BIN` emulat
 - The loader end word site, and `vf_end <= 0x6103f000`.
 - The final package checksums, and that only components 0 and 2 differ from stock.
 
-`tools/test/static_check.py` adds the checks below. They need the stock firmware, and numpy to decode it (the
+`tests/static_check.py` adds the checks below. They need the stock firmware, and numpy to decode it (the
 script falls back to `$OM3_WORK/venv/bin/python`). A check that cannot run counts as a failure. It runs alone as:
 
 ```sh
-python3 tools/test/static_check.py BUILD_DIR [--stock PATH] [--all-releases] [--write-hooks]
+python3 tests/static_check.py BUILD_DIR [--stock PATH] [--all-releases] [--write-hooks]
 ```
 
 The stock path comes from `--stock`, else `$OM3_STOCK`, else `$OM3_WORK/stock`. It takes about 3 s for the newest
@@ -306,7 +309,7 @@ release. `--all-releases` rebuilt all 23 releases byte for byte in 44 s. All pas
 | Check | Catches | Limit |
 |---|---|---|
 | `static:changed-bytes`: every byte that differs from stock lies in a hook section, an `.ext*` section, the loader end word, the built-in files region (0x60f99800 up to the loader end word), or a patch site in `hooks.json` | A stray write anywhere in the image | The 322 patch sites are a reviewed snapshot from the v0.29.5 build, not derived from source. A new stray write is caught. A byte changed inside an existing site's run is not, and a run may shrink when a patched pointer into our code moves and one of its bytes matches stock. |
-| `static:hook-list`: the build's hooks equal `tools/test/hooks.json` | A new hook nobody reviewed, such as one on the start-up path | `hooks.json` holds names, addresses, and lengths for 40 hooks, and no firmware bytes. |
+| `static:hook-list`: the build's hooks equal `tests/hooks.json` | A new hook nobody reviewed, such as one on the start-up path | `hooks.json` holds names, addresses, and lengths for 40 hooks, and no firmware bytes. |
 | `static:hook-sections`: every `.hook_*` section in `firmware/src/editor.s` has a hook entry, and the reverse | A hook assembled but not placed, or placed but not built | |
 | `static:loader-end`: the loader's end word, read back from the image, covers every section that uses it | Code past the loaded end, such as `.ext11` beyond 0x60f99800 | |
 | `static:section-order` (crop round 7b, 2026-11-17; fix/section-gates): from each hook and changed patch site in sections 1..5, follows our code's direct jumps, calls and branches (objdump of `p.elf`, `-z`) and flags any later-section address reached or named, and any pointer into our later code. It keeps going past each crossing, with the later section as the new floor, so a path from section 5 on into 6 is found (hook_tone -> tone -> st_run). A jump or call right after `mov (0xa32de58c),dN; and MASK,dN; beq/bne` passes for any section up to MASK's lowest bit (the camera marks sections ready in order) | A hook on a path that runs while the camera starts jumping into code not copied yet, such as crop round 7's 0x6057fb1b, which boot-looped the camera; on main 78a809e: hook_mx, hook_tone (and its st_run), hook_lv | Indirect jumps and calls (`jmp (aN)`, `calls (aN)`) are not followed. The released paths it finds besides those three are listed in `LATE_RELEASED` (the shutter hook's, behind `hl_ok` / STATE; the stills hooks; the validator words): audited in research/NOTES.md "Section order audit" (2026-11-17), not proven. Needs the toolchain's objdump. |
@@ -323,7 +326,7 @@ is still found only on the camera.
 
 ### Emulator tests
 
-`tools/test/emu_test.py` runs the boots with `session_ed1.mjs`, because it can set the photo/video switch and print
+`tests/emu_test.py` runs the boots with `session_ed1.mjs`, because it can set the photo/video switch and print
 the editor's fields. It runs `session.mjs` once for the patch audit. `halation-matches-the-model` (2026-11-16, the
 faster halation h7) boots no camera: `research/halation/emu_check.py` calls the halation pass (`hl_run`) directly on
 ten small test frames and checks every byte against `research/halation/model.py`, the callee-saved registers and sp,

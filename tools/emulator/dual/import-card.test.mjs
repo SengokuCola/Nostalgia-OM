@@ -76,7 +76,7 @@ test('E068 shared OM3MOD card through the installed SD hook and Fn renderer',nat
       assert.ok(display.slots.every(s=>s.origin==='SD'));
       const g=await lcd({...opts,fn:true,options:r.options,state:r.state});
       assert.equal(g.name,r.sd[1].name,g.reason);
-      assert.deepEqual(g.trace.filmBox,['title','rail','previous','current','next','count']);
+      assert.deepEqual(g.trace.filmBox,first===1?['title','rail','previous','current','next','count','hint']:['title','rail','previous','current','next','count']);
       assert.equal(g.trace.labelOverride,false);
     }
     assert.equal(curves.size,20);
@@ -103,9 +103,9 @@ test('E068 shared OM3MOD card through the installed SD hook and Fn renderer',nat
     const {sd,m,loaded}=run({'LOOKS.BIN':full});
     assert.deepEqual(loaded,[true,...none.slice(1)]);
     assert.equal(m.mem.ld8(0xaf1b7f02),1);
-    const pixels=()=>Buffer.from(Array.from({length:1572},(_,i)=>m.mem.ld8(0xaf63f000+i)));
+    const pixels=()=>Buffer.from(Array.from({length:2308},(_,i)=>m.mem.ld8(0xaf63f000+i)));
     const tile=pixels();
-    assert.equal(tile[4],0x40);
+    assert.equal(tile[4],80);
     assert.ok(importedLuts.get(sd[0]).slice(528,540).some(v=>v!==0));
     const opts={...seed,omCard:{'LOOKS.BIN':full}};
     const r=await ui({...opts,keys:['fn']});

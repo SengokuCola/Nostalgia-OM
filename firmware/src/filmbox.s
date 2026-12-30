@@ -5,7 +5,7 @@
 /* Film box. The shooting event task owns the cursor; DISPLAY only reads it.
  * Zero denotes closed, 1..20 are the LOOKS.BIN slots. */
 .set FB_CODE, 4201
-.set FB_TITLE, 0x7fb0
+.set FB_TITLE, 0x7fe0
 .section .hook_fb_key,"ax"
  jmp fb_dispatch
 
@@ -48,6 +48,14 @@ fb_handled:
 fb_event:
  mov a0,(4,sp)
  mov d0,d2
+ .ifdef OM3_AIRDROP
+ mov (AD_ACTIVE_UC),d0
+ cmp 1,d0
+ bne 1009f
+ jmp ad_key_intercept
+1009:
+ mov d2,d0
+ .endif
  cmp 0x1010007,d2
  beq fb_front_turn
  cmp 0x900004d,d2
@@ -325,6 +333,11 @@ fb_gui_clock:
  mov d0,(FB_LV_RESTORE)
  call fb_neutral_lv,[d2,d3,a2,a3],40
 103:
+ mov (FB_RETIRE),d0
+ cmp 0,d0
+ beq 1031f
+ call fb_retire_pages,[d2,d3,a2,a3],20
+1031:
  call ui_hud_gui_poll,[d2,d3,a2,a3],28
  mov (396,sp),d0
 2:
@@ -757,6 +770,8 @@ fb_date_toggle:
  mov d0,(mf_ram + 88)
  mov d0,(MF_CFG_DATE)
  call mf_wr,[d2,d3,a2,a3],20
+ clr d0
+ mov d0,(FB_PAINTED)
  jmp fb_take
  .balign 4
 fb_date_held: .long 0
@@ -950,13 +965,8 @@ fb_draw:
  mov fb_surround_palette,a3
  mov (MF_CFG_THEME),d0
  cmp 0,d0
- bne 0f
- mov fb_surround_palette_stock,a3
- bra 1f
-0:
- cmp 2,d0
  bne 1f
- mov fb_surround_palette_film,a3
+ mov fb_surround_palette_stock,a3
 1:
  movhu (a0),d2
  cmp 0,d2
@@ -2450,6 +2460,12 @@ fb_m11_touch:
  .endif
  mov (FB_SLOT),d0
  or d0,d1
+ .ifdef OM3_AIRDROP
+ mov (AD_ACTIVE_UC),d0
+ or d0,d1
+ mov (AD_RUNNING_UC),d0
+ or d0,d1
+ .endif
  cmp 0,d1
  bne 25f
  mov (MF_CFG_WIND),d0
@@ -2461,25 +2477,98 @@ fb_m11_touch:
 1:
  mov (MF_CFG_THEME),d0
  cmp 0,d0
- beq 99f                             /* enabled for BOTH Style 1 (Leica) & Style 2 (Skeuomorphic Film) SCP! */
+ .ifdef OM3_AIRDROP
+ bne 2f
+ /* Standard Theme (MF_CFG_THEME == 0) Top-Left Wi-Fi Icon Touch Shortcut:
+  *   AD_WIFI_BTN_UC == 0 (AirDrop, default) -> tap opens Multi-Select AirDrop Gallery!
+  *   AD_WIFI_BTN_UC == 1 (原版Wi-Fi) -> pass straight through to stock OM-3 Wi-Fi! */
+ mov (AD_WIFI_BTN_UC),d0
+ cmp 0,d0
+ bne 99f
+ mov (12,a2),d0
+ cmp 165,d0
+ bcc 99f
+ mov (16,a2),d0
+ cmp 110,d0
+ bcc 99f
+ mov (8,a2),d0
+ cmp 3,d0
+ beq 11f
+ cmp 4,d0
+ beq 11f
+ cmp 5,d0
+ bne 25f
+11:
+ mov 1,d0
+ mov d0,(AD_REQ_UC)
+ bra 25f
+2:
+ .else
+ beq 99f                             /* enabled for custom SCP! */
+ .endif
  mov (UI_MATRIX_OPEN),d0
  cmp 0,d0
- beq 99f
+ bne 5f
+ .ifdef OM3_AIRDROP
+ /* Custom HUD (MF_CFG_THEME == 1) Right-Pillar Wi-Fi Pill Touch Shortcut:
+  *   AD_WIFI_BTN_UC == 0 -> tap opens AirDrop Gallery; == 1 -> pass through! */
+ mov (AD_WIFI_BTN_UC),d0
+ cmp 0,d0
+ bne 3f
+ mov (12,a2),d0
+ cmp 836,d0
+ bcs 3f
+ mov (16,a2),d0
+ cmp 36,d0
+ bcs 3f
+ cmp 96,d0
+ bcc 3f
+ mov (8,a2),d0
+ cmp 3,d0
+ beq 21f
+ cmp 4,d0
+ beq 21f
+ cmp 5,d0
+ bne 25f
+21:
+ mov 1,d0
+ mov d0,(AD_REQ_UC)
+ bra 25f
+3:
+ .endif
+ /* Live View (UI_MATRIX_OPEN == 0) Bottom-Right OK · SCP Touch Shortcut (both Right-Sidebar & 50px layouts):
+  *   Tap (x >= 796, y >= 540) -> open 3x6 Black-Red SCP on touch-up (type==4) & suppress raw tap! */
+ mov (12,a2),d0
+ cmp 796,d0
+ bcs 99f
+ mov (16,a2),d0
+ cmp 540,d0
+ bcs 99f
+ mov (8,a2),d0
+ cmp 4,d0
+ bne 25f
+ mov 1,d0
+ mov d0,(UI_MATRIX_OPEN)
+ bra 25f
+5:
  clr d1
  mov (16,a2),d0                      /* y: 0..599 */
- cmp 64,d0
+ cmp 56,d0
  bcc 10f
- mov 13,d1                           /* top jet-black bar -> close M11 SCP */
+ mov 19,d1                           /* top jet-black bar -> close 3x6 SCP */
  bra 20f
 10:
- cmp 364,d0
+ cmp 278,d0
  bcs 20f
- cmp 569,d0
+ cmp 558,d0
  bcc 20f
  mov 1,d1                            /* row 0 (tiles 0..5 -> hit 1..6) */
- cmp 463,d0
+ cmp 370,d0
  bcs 11f
  mov 7,d1                            /* row 1 (tiles 6..11 -> hit 7..12) */
+ cmp 464,d0
+ bcs 11f
+ mov 13,d1                           /* row 2 (tiles 12..17 -> hit 13..18) */
 11:
  mov (12,a2),d0                      /* x: 0..899 */
  cmp 30,d0

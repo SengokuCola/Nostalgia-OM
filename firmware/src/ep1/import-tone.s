@@ -77,7 +77,7 @@ ordinary:
     asr 12,d0
     mov d0,(12,sp)
 
-    /* bwParams in webapp/src/tone.ts: lo, cB, cW and (hi-lo)*1025. */
+    /* bwParams in spectra/src/tone.ts: lo, cB, cW and (hi-lo)*1025. */
     clr d0
     mov d0,(16,sp)
     mov d0,(20,sp)

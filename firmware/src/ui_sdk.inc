@@ -2,9 +2,7 @@
  * OM-3 Display, VSC & HUD Hardware SDK (`ui_sdk.inc`)
  *
  * Centralizes all low-level VSC channel safety guards, display priority
- * arbitration, interlaced/progressive stride adaptation, dirty-rect state,
- * and smooth mechanical detent animation primitives behind a single,
- * race-free interface.
+ * arbitration, interlaced/progressive stride adaptation and dirty-rect state.
  *
  * Architectural Invariants enforced at this SDK boundary:
  *   1. Active-Channel Gate (`sdk_vsc_active_ch` / `sdk_vsc_ch_active`):
@@ -20,13 +18,6 @@
  *      Accepts any valid 8-aligned VSC `OSD1_DMALD` (`48..256`), mapping both
  *      progressive TFT (`104 -> 1664 B`) and real-hardware interlaced EVF
  *      (`208 -> 3328 B = 2 x 1664 B`) onto a unified 600-row canvas layout.
- *   4. Smooth Detent Animator (`sdk_anim_trigger` / `sdk_anim_step`):
- *      6-frame (±15 -> ±12 -> ±9 -> ±6 -> ±3 -> 0 px, ~100ms) mechanical wheel
- *      roll animation driven automatically on value transitions.
- *   5. Unified Modal Input Shield & Grouped-Dial Unpacker
- *      (`sdk_darkroom_busy` / `sdk_overlay_active` / `sdk_touch_in_range` / `sdk_dial_unpack`):
- *      Centralizes darkroom/stitching busy checks, Task 165 touch-shutter range detection
- *      (`0x03000070..0x0300007f`), modal overlay arbitration, and grouped dial `(4, a0)` decoding.
  * ============================================================================ */
 
  .section .ext13,"ax"
@@ -197,63 +188,13 @@ sdk_vsc_row_pitch:
  ret [],0
 
 /* ----------------------------------------------------------------------------
- * sdk_anim_trigger: `call sdk_anim_trigger,[],0` (leaf, clobbers d0, d1)
- *   Input: d0 = current discrete index, d1 = max_valid (31 or 64),
- *          a0 = &LAST_VAR, a1 = &ANIM_VAR.
- *   Launches 6-frame (±15 px, step 3/frame, ~100ms) tactile wheel roll animation.
- * ---------------------------------------------------------------------------- */
-sdk_anim_trigger:
- mov (a0),d1                         /* prev value */
- cmp d1,d0
- beq 9f
- mov d0,(a0)
- cmp 64,d1
- bcc 9f
- cmp 64,d0
- bcc 9f
- cmp d1,d0
- bgt 1f
- mov -15,d1
- bra 2f
-1:
- mov 15,d1
-2:
- mov d1,(a1)
-9:
- ret [],0
-
-/* ----------------------------------------------------------------------------
- * sdk_anim_step: `call sdk_anim_step,[],0` (leaf, clobbers d0)
- *   Input: a0 = &ANIM_VAR. Steps signed offset 3px closer to 0 per frame.
- * ---------------------------------------------------------------------------- */
-sdk_anim_step:
- mov (a0),d0
- cmp 0,d0
- beq 9f
- blt 1f
- add -3,d0
- cmp 0,d0
- bge 2f
- clr d0
- bra 2f
-1:
- add 3,d0
- cmp 0,d0
- ble 2f
- clr d0
-2:
- mov d0,(a0)
-9:
- ret [],0
-
-/* ----------------------------------------------------------------------------
  * sdk_snap_commit: `call sdk_snap_commit,[],0` (leaf, clobbers d0, d1, a0, a1)
- *   Snapshots UI_SNAP[0..19] -> HUD_PREV_SNAP[0..19] after a frame paint.
+ *   Snapshots UI_SNAP[0..23] -> HUD_PREV_SNAP[0..23] after a frame paint.
  * ---------------------------------------------------------------------------- */
 sdk_snap_commit:
  mov UI_SNAP,a0
  mov HUD_PREV_SNAP,a1
- mov 5,d1
+ mov 6,d1
 1:
  mov (a0),d0
  mov d0,(a1)
@@ -261,6 +202,12 @@ sdk_snap_commit:
  inc4 a1
  add -1,d1
  bne 1b
+ mov UI_TELEM,a0
+ mov HUD_PREV_TELEM,a1
+ mov (0,a0),d0
+ mov d0,(0,a1)
+ mov (4,a0),d0
+ mov d0,(4,a1)
  ret [],0
 
 /* ----------------------------------------------------------------------------
@@ -296,70 +243,6 @@ sdk_draw_s1_evf_ticks:
  inc d3
  cmp 9,d3
  bcs 1b
- ret [d2,d3,a2,a3],28
-
-/* ----------------------------------------------------------------------------
- * sdk_draw_s2_meter_ticks: `call sdk_draw_s2_meter_ticks,[d2,d3,a2,a3],28`
- *   Restores the 13 curved galvanometer arc ticks inside Style 2 Meter window
- *   after dirty-rect clearing of the needle swing area.
- *   Input: a0 = rim_base
- * ---------------------------------------------------------------------------- */
-sdk_draw_s2_meter_ticks:
- mov a0,(4,sp)
- mov sdk_s2_arc_tab,a2
- mov 13,d3
-1:
- movhu (0,a2),d0                     /* x */
- movhu (2,a2),d1                     /* y */
- movbu (4,a2),d2                     /* color_idx */
- asl 16,d1
- or d1,d0                            /* (y << 16) | x */
- mov 0x00050002,d1                   /* 2x5 crisp arc tick */
- mov (4,sp),a0
- mov d2,a1
- call hud_fill_box,[d2,d3,a2,a3],28
- add 6,a2
- add -1,d3
- bne 1b
- ret [d2,d3,a2,a3],28
-
- .balign 4
-sdk_s2_arc_tab:
- /* 13 curved galvanometer ticks: (x, y, color_idx, pad) across x=809..865, y=491..503 */
- .short 809, 502; .byte 66, 0        /* +3 cinnabar red */
- .short 813, 499; .byte 66, 0        /* +2.5 cinnabar */
- .short 818, 496; .byte 66, 0        /* +2 cinnabar */
- .short 822, 494; .byte 62, 0        /* +1.5 silver */
- .short 827, 492; .byte 62, 0        /* +1 silver */
- .short 832, 491; .byte 62, 0        /* +0.5 silver */
- .short 836, 490; .byte 60, 0        /* 0 center ivory */
- .short 841, 491; .byte 62, 0        /* -0.5 silver */
- .short 846, 492; .byte 62, 0        /* -1 silver */
- .short 850, 494; .byte 62, 0        /* -1.5 silver */
- .short 855, 496; .byte 62, 0        /* -2 silver */
- .short 859, 499; .byte 62, 0        /* -2.5 silver */
- .short 864, 502; .byte 62, 0        /* -3 silver */
-
-/* ----------------------------------------------------------------------------
- * sdk_clear_s2_evf_spotbar: `call sdk_clear_s2_evf_spotbar,[d2,d3,a2,a3],28`
- *   Resets all 19 dark LCD cells inside the 1984 OM-3 `-3..0..+3` Multi-Spot bar
- *   before lighting the active ivory segment (prevents ghost trails on EV change).
- *   Input: a0 = rim_base
- * ---------------------------------------------------------------------------- */
-sdk_clear_s2_evf_spotbar:
- mov a0,(4,sp)
- mov 289,d2                          /* x = 397 - 9*12 = 289, step 12 across -9..+9 (exact pixel match!) */
- mov 19,d3
-1:
- mov 0x023d0000,d0                   /* y = 573 */
- or d2,d0
- mov 0x000a0007,d1                   /* 7x10 unlit LCD segment */
- mov (4,sp),a0
- mov 50,a1                           /* unlit LCD segment */
- call hud_fill_box,[d2,d3,a2,a3],28
- add 12,d2
- add -1,d3
- bne 1b
  ret [d2,d3,a2,a3],28
 
 /* ----------------------------------------------------------------------------
@@ -444,3 +327,53 @@ sdk_dial_unpack:
  clr d0
 9:
  ret [],0
+
+/* ----------------------------------------------------------------------------
+ * sdk_filmbox_tick: `call sdk_filmbox_tick,[d2,d3,a2,a3],28`
+ *   Decouples Film Box left-panel IMG2 rendering from the stock DISPLAY
+ *   histogram callback (`fs_tick`): drives `fs_tick(1)` on Rear TFT (ch=2)
+ *   whenever Film Box is open (`FB_SLOT != 0`) and IMG2 is not yet live or
+ *   settled (first open, scroll queue pending, filter/date toggled, or stock
+ *   disabled IMG2), and cleanly closes Film Box if the active channel moved
+ *   to EVF (ch=1). No-op when IMG2 is already live and settled (zero conflict
+ *   with DISPLAY histogram updates when histogram is on).
+ *   Input: d0 = active VSC channel from `sdk_vsc_active_ch` (1=EVF, 2=TFT).
+ * ---------------------------------------------------------------------------- */
+sdk_filmbox_tick:
+ mov (FB_SLOT),d1
+ cmp 0,d1
+ beq 9f
+ cmp 1,d0
+ bne 1f
+ call fb_close,[d2,d3,a2,a3],24
+ bra 9f
+1:
+ cmp 2,d0
+ bne 9f
+ mov (FS_BUSY),d0
+ cmp 0,d0
+ bne 9f
+ /* Fast skip when IMG2 is already live on TFT, settled at phase 0, and queue is empty. */
+ mov (FS_OWNER),d0
+ cmp 1,d0
+ bne 5f
+ mov (FS_OWNER+4),d0
+ cmp 2,d0
+ bne 5f
+ mov (0x9bb90060),d0
+ and 0x10,d0
+ beq 5f
+ mov (FB_Q_WRITE),d0
+ mov (FB_Q_READ),d2
+ cmp d2,d0
+ bne 5f
+ mov (FB_OFF),d0
+ or d1,d0
+ mov (FB_PAINTED),d2
+ cmp d2,d0
+ beq 9f
+5:
+ mov 1,d0                            /* fs_tick(1) -> Rear TFT (ch=2) */
+ call fs_tick,[d2,d3,a2,a3],48
+9:
+ ret [d2,d3,a2,a3],28

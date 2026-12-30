@@ -8,6 +8,7 @@
 import { blockProfile } from './firmware.mjs';
 import { paintGlyph } from './lcd.mjs';
 import { filmAtlas,filmJob,boundedBitmap } from './film-box.mjs';
+import { FILM8 } from '../../../firmware/src/ep1/film-box.mjs';
 import { DIV_VALUES, resumeDiv } from './div.mjs';
 import { createScpu } from './scpu.mjs';
 import { createSwitch } from './boot-keys.mjs';
@@ -611,7 +612,7 @@ function displayProbe({mem, cpu}, devices, out, atlas) {
       const target = word(a + 4), op = mem.ld16(a);
       const w = mem.ld16(a + 34), rows = mem.ld16(a + 36);
       const x = mem.ld16(a + 14), y = mem.ld16(a + 16), pointer = word(a + 20);
-      if (op === 3 && !target && !w && !rows && pointer >= 0x60000000 && pointer <= 0x60ffff00) {
+      if (op === 3 && !target && !w && !rows && ((pointer >= 0x60000000 && pointer <= 0x60ffff00) || pointer === FILM8.lut)) {
         // The indexed-bitmap job uploads a 256-entry translation table.
         lookup = Uint8Array.from({length:256}, (_,i) => read(pointer+i));
         return;
@@ -645,14 +646,17 @@ function displayProbe({mem, cpu}, devices, out, atlas) {
         return;
       }
       if (op === 1 && (target === indexed || target === 0xaef97000) && mem.ld16(a + 12) === 3 && word(a + 40) === 4) {
+        const film = filmJob(atlas, mem, a);
         if (!lookup || !w || !rows || x + w > width || y + rows > height ||
-            pointer < 0xafc6f920 || pointer + 4 + w * rows > 0xb0000000 ||
+            (!film && (pointer < 0xafc6f920 || pointer + 4 + w * rows > 0xb0000000)) ||
             word(pointer) !== (7 << 24 | (w-1) << 12 | (rows-1)))
           throw new Blocked('Unsupported indexed OSD bitmap');
+        const srcRead = film ? boundedBitmap(film, read) : read;
         for (let j = 0; j < rows; j++)
           for (let i = 0; i < w; i++)
-            pixels[(y+j)*width+x+i] = lookup[read(pointer+4+j*w+i)];
-        out.bitmaps.push({pointer:h(pointer), x, y, width:w, height:rows, instruction:cpu.S.insns});
+            pixels[(y+j)*width+x+i] = lookup[srcRead(pointer+4+j*w+i)];
+        if (film) (out.filmBox??=[]).push({role:film.role,mode:film.mode,page:h(target),x,y,pointer:h(pointer)});
+        else out.bitmaps.push({pointer:h(pointer), x, y, width:w, height:rows, instruction:cpu.S.insns});
         return;
       }
       const film = filmJob(atlas,mem,a);
@@ -847,7 +851,7 @@ function keyProbe({cpu, mem, it}, report, version, keyInput, fnAssignment, menuK
             (press.code===h(0x0200000d) && pc===FN_HANDLER)) press.handler = h(pc);
         if (press.handler === h(FN_HANDLER) && pc === FN_BINDING) press.binding = R[0] >>> 0;
         if (press.binding === 362 && pc === FACE_HANDLER) press.boundHandler = h(pc);
-        if (press.binding === 174 && pc === FN_174_HANDLER) press.boundHandler = h(pc);
+        if ([174, 175].includes(press.binding) && pc === FN_174_HANDLER) press.boundHandler = h(pc);
         if (press.boundHandler === h(FN_174_HANDLER) && pc === OK_HANDLER) press.followUpHandler = h(pc);
       }
       // With the GPIO fixture the switch scanner, the original key
@@ -994,12 +998,12 @@ function run({blocks, headers, core, version, limit = 8_000_000, trace = false, 
   if (typeof imageClock !== 'boolean') return reject('Expected a boolean image clock setting');
   if (scpu !== undefined && (!app || scpu !== 'tx')) return reject('Unsupported SCPU fixture');
   if (keyInput !== 'firmware' && !(app && ['gpio', 'late'].includes(keyInput))) return reject('Unsupported key input');
-  if (fnAssignment !== undefined && (fnAssignment !== 174 || keyInput !== 'late' || usb !== 'detached'))
-    return reject('Fn assignment requires the detached late-key fixture and value 174');
-  if (!Array.isArray(menuKeys) || (menuKeys.length && fnAssignment !== 174) ||
+  if (fnAssignment !== undefined && (![174, 175].includes(fnAssignment) || keyInput !== 'late' || usb !== 'detached'))
+    return reject('Fn assignment requires the detached late-key fixture and value 174 or 175');
+  if (!Array.isArray(menuKeys) || (menuKeys.length && ![174, 175].includes(fnAssignment)) ||
       !Array.from(menuKeys).every((key,i) => typeof key === 'string' && Object.hasOwn(MENU_KEYS,key) &&
         (key !== 'ok' || i === menuKeys.length - 1)))
-    return reject('Menu keys require Fn assignment 174, left or right, and optional final OK');
+    return reject('Menu keys require Fn assignment 174 or 175, left or right, and optional final OK');
   if (calibration !== 'none' && !(app && calibration === 'firmware'))
     return reject('Unsupported calibration fixture');
   if (divResult !== undefined && (!app || calibration !== 'none' || !DIV_VALUES.includes(divResult)))

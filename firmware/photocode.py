@@ -2,7 +2,7 @@
 """The film's settings as a short code in a JPEG's UserComment (v0.27, editor.s ex_cd1; spec docs/PHOTO_CODE.md):
 "Caduceus FILM n Name om3.1.<43 characters>".
 
-om3.1 = a 64-byte LOOKS.BIN record of the film (card/mkprofiles.py; webapp/src/om3.ts profilesBin), one nibble
+om3.1 = a 64-byte LOOKS.BIN record of the film (card/mkprofiles.py; spectra/src/om3.ts profilesBin), one nibble
 each (value & 15), two to a byte (32 bytes), base64url without padding. Signed fields are -8..7, unsigned ones 0..15
 (UNSIGNED). Another camera (E-P7) would use its own name ("ep7.1.").
 v0.27: the film as built (its LOOKS.BIN record); bytes 57..63 spare (0).

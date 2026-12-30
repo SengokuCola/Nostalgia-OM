@@ -6,7 +6,7 @@
 SPEC.json: {"Portra 400": {"r": [5 points], "g": [5], "b": [5], "mix": [hR, sR, hG, sG, hB, sB]}, ...}, film names as
 in LOOKS.BIN's names (points at 0 / 25 / 50 / 75 / 100 %; every value -7..+7; a key left out = zeros). Films of the
 LOOKS.BIN not in SPEC get zeros. Each entry carries the CRC-32 of the LOOKS.BIN record it was made for, so the camera
-uses it only with that film. LookLab writes the same bytes (webapp, the CURVES.BIN export).
+uses it only with that film. Spectra writes the same bytes (spectra, the CURVES.BIN export).
 """
 import json, struct, sys, zlib
 

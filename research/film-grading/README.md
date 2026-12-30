@@ -26,7 +26,7 @@ the owner's camera. Lab notebook entry: `../NOTES.md`, "Film sims graded on the 
 ## How the looks were graded
 
 - **The camera's 20 (FILM 1–20):** graded against reference photos of each film (statistics kept outside the repo),
-  shot on the camera three times (v3, v5, v6). v6 is in `webapp/scripts/films.py` `GRADED`; the Control Panel's
+  shot on the camera three times (v3, v5, v6). v6 is in `spectra/scripts/films.py` `GRADED`; the Control Panel's
   `LOOKS.BIN` for the 20 is byte for byte the camera-tested v6 file.
 - **The other looks:** each recipe was rendered on the chart with the Control Panel preview; the solver then picked
   the sliders, WB and split tone that make the *camera* give that result (Red and the recipe's tone and Contrast are
@@ -35,7 +35,7 @@ the owner's camera. Lab notebook entry: `../NOTES.md`, "Film sims graded on the 
 
 ## Redoing it
 
-From `webapp/` (after `npm install`):
+From `spectra/` (after `npm install`):
 
 ```
 python3 scripts/films.py --recipes /tmp/recipes.json

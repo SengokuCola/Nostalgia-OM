@@ -6,8 +6,9 @@
  * - Kept in M at +0x3BE20 (after 'OM3R', before +0x3C000), the file's 432 bytes as they are, so any card works
  *   afterwards. cv_load (the films' load: the early load or the first half-press, no card) -> ck_load: the copy in M,
  *   when valid, gives ck_bi. lg_pr -> ck_card at the first half-press with a card: C:\OM3MOD\CURVES.BIN, taken when
- *   valid and not the copy in M (ck_wr, as ub_wr: only while the camera is not saving M; else ck_pend, retried at the
- *   next shutter event); then ck_bi again (el_card may have brought new films).
+ *   valid, not the copy in M and matching at least one film the camera has (#125) (ck_wr, as ub_wr: only while the
+ *   camera is not saving M; else ck_pend, retried at the next shutter event); then ck_bi again (el_card may have
+ *   brought new films).
  * - ck_bi[j] = the entry's values when its check equals film j's LOOKS record's CRC-32, else zero.
  * - A slot (cv_ram: 18 curve values, 6 mix, its byte 24 the flags, 25 zero) follows its film's built-in for each part
  *   whose flag is set: bit 0 the curves, bit 1 the mix, bit 7 the flags are set (a slot from test 8 or older has none:
@@ -555,8 +556,9 @@ ck_load:
  ret [d2,d3,a2,a3],20
 
 /* ck_card: `call ck_card,[d2,d3,a2,a3],24` from lg_pr (every shutter event, HLS task): a held-back write; once, at
- * the first shutter event with the films in and a card: C:\OM3MOD\CURVES.BIN, taken when valid and new (ck_st 1),
- * the same as the copy (2), not valid (3), none (0); then ck_bi from what the camera has now. */
+ * the first shutter event with the films in and a card: C:\OM3MOD\CURVES.BIN, taken when valid, new and matching at
+ * least one film the camera has now (ck_st 1), the same as the copy (2), not valid (3), none (0), valid and new but
+ * matching none of the films (4, #125: not taken, the copy in M stays); then ck_bi from what the camera has now. */
 ck_card:
  movbu (ck_pend),d0
  cmp 0,d0
@@ -609,19 +611,27 @@ ck_card:
  cmp 0,d0
  beq 6f
 2:
+ mov ck_buf,a0                    /* #125: taken only when it matches a film the camera has now (after el_card) */
+ call ck_mk,[d2,d3,a2,a3],24
+ mov (ck_nm),d0
+ cmp 0,d0
+ bne 5f
+ mov 4,d0
+ movbu d0,(ck_st)
+ bra 6f                           /* the copy in M and its ck_bi stay */
+5:
  mov 1,d0
  movbu d0,(ck_st)
  movbu d0,(ck_have)
  call ck_wr,[d2,d3,a2,a3],20
- mov ck_buf,a0
- bra 7f
+ bra 8f                           /* ck_bi already from the new file */
 6:
  movbu (ck_have),d0               /* the copy in M again: el_card may have brought new films */
  cmp 0,d0
  beq 9f
  mov CK_C,a0
-7:
  call ck_mk,[d2,d3,a2,a3],24
+8:
  call ck_fixall,[d2,d3,a2,a3],20
 9:
  ret [d2,d3,a2,a3],24
@@ -677,7 +687,7 @@ ck_cd:                            /* 1: the card pass is due */
  .byte 0
 ck_pend:                          /* 1: a write to M waits for the camera's own save */
  .byte 0
-ck_st:                            /* this power-on's card: 0 none, 1 taken, 2 the same, 3 not valid */
+ck_st:                            /* this power-on's card: 0 none, 1 taken, 2 the same, 3 not valid, 4 matches no film */
  .byte 0
 ck_map:                           /* curve value n (5 channel + point) -> its byte in a slot */
  .byte 0, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 16, 17

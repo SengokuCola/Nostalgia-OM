@@ -48,7 +48,7 @@ test('E068 converts OM3L labels and updates only their current and two adjacent 
   const convert=(d0,a0)=>run('OM3L',0x6f1b5000,{d0,a0,frame:20,mask:0xf0}).d0;
   const expected=filmBoxArt();
   const ram=Buffer.alloc(6*4096,0x55);
-  const lut=Buffer.from(Array.from({length:4096},(_,n)=>1+(n*17+(n>>4)*11+(n>>8)*7)%15));
+  const lut=Buffer.from(Array.from({length:4096},(_,n)=>80+(n*17+(n>>4)*11+(n>>8)*7)%176));
   mem.dbgWrite(gpu,ram);
   mem.dbgWrite(0x6f340000,lut);
   assert.equal(convert(1,0xaf634000),1); // no atlas yet
@@ -68,27 +68,23 @@ test('E068 converts OM3L labels and updates only their current and two adjacent 
       const p=i*4;
       return lut[(src[p]>>4)*256+(src[p+1]>>4)*16+(src[p+3]>>4)];
     });
-    for(const [w,offset] of [[56,pos],[44,pos+2048]]){
+    for(const [w,offset] of [[48,pos],[32,pos+2560]]){
       const sample=n=>Math.floor((n+0.5)*48/w);
-      ram.writeUInt32LE((1<<24)|((w-1)<<12)|(w-1),offset);
-      ram.fill(0,offset+4,offset+4+w*w/2);
-      const pixels=[];
+      ram.writeUInt32LE((7<<24)|((w-1)<<12)|(w-1),offset);
       for(let y=0;y<w;y++)for(let x=0;x<w;x++){
         const i=sample(y)*48+sample(x);
         const value=src[16+(i>>2)]>>(6-2*(i&3))&3;
-        pixels.push(colors[value]);
-        ram[offset+4+((w*y+x)>>1)]|=value<<(2+4*(x&1));
+        ram[offset+4+w*y+x]=colors[value];
       }
-      const decoded=[];
-      paintGlyph({pointer:gpu+offset,w,h:w,x:0,y:0},mem.ld8,colors,
-        (_x,_y,_w,_h,color)=>decoded.push(color));
-      assert.deepEqual(decoded,pixels);
     }
     const mode=slot+6;
     for(const [row,face] of [[mode,2],[mode-1,3],[(mode+1)%12,1]]){
       const at=80+104*row+20*face;
-      expected.writeUInt32LE(gpu+pos+(face===2?0:2048),at+4);
-      colors.forEach((value,i)=>expected.writeUInt16LE(value,at+12+2*i));
+      expected.writeUInt32LE(gpu+pos+(face===2?0:2560),at+4);
+      expected.writeUInt16LE(0x8007,at+12);
+      expected.writeUInt16LE(255,at+14);
+      expected.writeUInt16LE(255,at+16);
+      expected.writeUInt16LE(255,at+18);
     }
     assert.deepEqual(Buffer.from(mem.dbgRead(atlas,expected.length)),expected);
     assert.deepEqual(Buffer.from(mem.dbgRead(gpu,ram.length)),ram);

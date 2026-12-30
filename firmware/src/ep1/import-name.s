@@ -27,18 +27,23 @@ lookup:
     mov (16,a0),a0
     asl 4,d0
     add d0,a0
+    mov (0xaf1b7f10),d1
+    cmp 0,d1
+    beq check_art
+    add -56,d1
+    asl 4,d1
+    cmp d0,d1
+    bne check_art
+    mov 0xaf1b7f90,d0
+    bra 2f
+check_art:
     cmp 58*16,d0
     bcs out
     cmp 63*16,d0
     bhi out
-    mov (0xaf1b7f10),d1
-    add -56,d1
-    asl 4,d1
-    cmp d0,d1
-    bne 1f
-    mov 0xaf1b7f90,d0
-    bra 2f
-1:
+    mov (0xaf5e7ff4),d1
+    cmp 0x46424f58,d1
+    bne out
     add names+0x40000000-58*16,d0
 2:
     mov d0,a1

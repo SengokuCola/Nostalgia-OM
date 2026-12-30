@@ -15,7 +15,7 @@
  *     MFB+3 (0x7d83): 图卡位置 (0=左下, 1=居中, 2=右下)
  *     MFB+4 (0x7d84): 图卡预览 (0=关, 1=开)
  *   Gear -> 4. 信息 (page 0xe9, alongside EVF类型 / 信息设定):
- *     MFB+8 (0x7d88): 显示风格 (0=标准配色, 1=经典黑红, 2=拟物胶片)
+ *     MFB+8 (0x7d88): 显示风格 (0=标准配色, 1=经典黑红)
  *     MFB+9 (0x7d89): 取景显示 (0=标准, 1=曝光+张数, 2=仅曝光, 3=光学亮线) */
 
 .section .ext13,"ax"
@@ -52,6 +52,10 @@ mf_sync:
  mov d0,(MF_CFG_FILMEN)
  mov (mf_ram + 88),d0
  mov d0,(MF_CFG_DATE)
+ mov (mf_ram + 92),d0
+ mov d0,(MF_CFG_ESND)
+ mov (mf_ram + 96),d0
+ mov d0,(MF_CFG_EVOL)
  mov (FB_LAST),d0
  cmp 0,d0
  bne 11f
@@ -66,7 +70,7 @@ mf_sync:
  mov (UI_PAL_CUR),d1
  cmp d1,d0
  beq 9f
- cmp 3,d0
+ cmp 2,d0
  bcs 2f
  clr d0
 2:
@@ -106,6 +110,12 @@ mf_ld:
  bne 8f
  bra 82f
 80:
+ cmp 13,d0
+ bne 85f
+ cmp 92,d2
+ bne 8f
+ bra 82f
+85:
  cmp 12,d0
  bne 83f
  cmp 88,d2
@@ -129,6 +139,9 @@ mf_ld:
  bne 8f
  clr d0
  mov d0,(mf_ram + 88)             /* v11/v12 have no date back. Always migrate with it off. */
+ mov d0,(mf_ram + 92)             /* v11..v13 have no e-shutter sound: migrate with it off. */
+ mov 3,d0
+ mov d0,(mf_ram + 96)             /* default e-shutter volume = 3 (level 4/6). */
  mov mf_ram,a0
  mov a3,a1
  mov d2,d1
@@ -143,6 +156,10 @@ mf_ld:
  mov d0,(mf_ram + 80)             /* prev_pm = 2 (Natural) */
  mov 1,d0
  mov d0,(mf_ram + 84)             /* last_slot = 1 */
+ clr d0
+ mov d0,(mf_ram + 92)             /* esnd = 0 (关) */
+ mov 3,d0
+ mov d0,(mf_ram + 96)             /* evol = 3 (音量4) */
 81:
  mov (mf_ram + 88),d0
  cmp 2,d0
@@ -150,6 +167,18 @@ mf_ld:
  clr d0
  mov d0,(mf_ram + 88)
 84:
+ mov (mf_ram + 92),d0
+ cmp 4,d0
+ bcs 86f
+ clr d0
+ mov d0,(mf_ram + 92)
+86:
+ mov (mf_ram + 96),d0
+ cmp 6,d0
+ bcs 87f
+ mov 3,d0
+ mov d0,(mf_ram + 96)
+87:
  mov (mf_ram + 12),d0
  cmp 2,d0
  bcs 1f
@@ -200,7 +229,7 @@ mf_ld:
  mov d0,(mf_ram + 40)
 71:
  mov (mf_ram + 44),d0
- cmp 3,d0
+ cmp 2,d0                        /* retired theme 2 migrates to stock */
  bcs 72f
  clr d0
  mov d0,(mf_ram + 44)
@@ -269,6 +298,10 @@ mf_ld:
  mov d0,(mf_ram + 80)             /* prev_pm  = 2 (Natural) */
  mov 1,d0
  mov d0,(mf_ram + 84)             /* last_slot = 1 */
+ clr d0
+ mov d0,(mf_ram + 92)             /* esnd = 0 (关) */
+ mov 3,d0
+ mov d0,(mf_ram + 96)             /* evol = 3 (音量4) */
 7:
  call mf_sync,[],0
  /* Reconcile initial FB_OFF with live Picture Mode family on boot */
@@ -370,8 +403,28 @@ mf_get:
  bra 2f
 10:
  cmp 10,d0                        /* MFB+10 (胶卷滤镜): live sync with Picture Mode & Film Box */
- bne 1f
+ bne 11f
  call mf_film_live_get,[d2,d3,a2,a3],24
+ bra 2f
+11:
+ cmp 11,d0                        /* MFB+11 (电子快门音): mf_ram + 92 */
+ bne 12f
+ mov (mf_ram + 92),d0
+ bra 2f
+12:
+ cmp 12,d0                        /* MFB+12 (快门音量): mf_ram + 96 */
+ .ifdef OM3_AIRDROP
+ bne 13f
+ mov (mf_ram + 96),d0
+ bra 2f
+13:
+ cmp 13,d0                        /* Wi-Fi button */
+ bne 1f
+ mov (AD_WIFI_BTN_UC),d0
+ .else
+ bne 1f
+ mov (mf_ram + 96),d0
+ .endif
  bra 2f
 1:
  asl2 d0
@@ -419,13 +472,28 @@ mf_put:
  beq mf_put_fl
  cmp 10,d3
  beq mf_put_filmen
+ .ifdef OM3_AIRDROP
+ cmp 13,d3
+ beq mf_put_adbtn
+ .endif
  mov mf_max_tab,a0
  add d0,a0
  movbu (a0),d1
  mov d1,a1                        /* max_cnt in a1 */
+ cmp 11,d0
+ bne 30f
+ mov mf_ram + 92,a2
+ bra 32f
+30:
+ cmp 12,d0
+ bne 31f
+ mov mf_ram + 96,a2
+ bra 32f
+31:
  asl2 d0
  mov mf_ram + 12,a2
  add d0,a2
+32:
  mov (a2),d0                      /* cur_val */
  cmp 0,d2
  bne 1f
@@ -462,10 +530,12 @@ mf_put:
  call mf_sync,[],0
  call mf_wr,[d2,d3,a2,a3],20
  cmp mf_ram + 36,a2
- bne 9f
+ bne 8f
  mov d2,d0
  mov d3,d1
  call mf_shift_apply,[d2,d3,a2,a3],20
+ bra 9f
+8:
 9:
  ret [d2,d3,a2,a3],20
 
@@ -633,6 +703,30 @@ mf_put_fl:
  ret [d2,d3,a2,a3],20
 
 /* MFB+10 (胶卷滤镜): d2 = mode (0=set raw a3, 1=next, 2=prev). Bidirectional sync with Film Box & Picture Mode. */
+ .ifdef OM3_AIRDROP
+
+mf_put_adbtn:
+ cmp 0,d2
+ bne 8f
+ mov a3,d0
+ cmp 2,d0
+ bcc 9f
+ bra 7f
+8:
+ mov (AD_WIFI_BTN_UC),d0
+ xor 1,d0
+7:
+ mov (AD_WIFI_BTN_UC),d1
+ cmp d1,d0
+ beq 9f
+ mov d0,(AD_WIFI_BTN_UC)
+ mov 1,d0
+ mov d0,(AD_BTN_DIRT_UC)
+9:
+ ret [d2,d3,a2,a3],20
+
+
+ .endif
 mf_put_filmen:
  call mf_film_live_get,[d2,d3,a2,a3],24
  cmp 0,d2
@@ -827,6 +921,9 @@ mf_film_set_on:
  call fb_setting,[],4
  cmp 901,d0
  beq 4f
+ call fw_snapshot,[d2,d3,a2,a3],20
+ mov 1,d0
+ mov d0,(fw_enter)                /* 897 can expose the old COLOR before our 901 write */
  mov (rc_in),a0
  cmp 0,a0
  beq 40f
@@ -852,7 +949,15 @@ mf_film_set_on:
 41:
  mov 901,d0
  call ar_setv,[d2,a2],20
+ bra 91f
 9:
+ mov (SEC_READY),d0
+ btst 0x40,d0
+ beq 92f
+91:
+ clr d0
+ mov d0,(fw_enter)
+92:
  clr d0
  movbu d0,(mf_film_busy)
  mov (4,sp),d0
@@ -865,6 +970,18 @@ mf_film_set_off:
  call mf_ld,[d2,d3,a2,a3],20
  mov 1,d0
  movbu d0,(mf_film_busy)
+ mov (SEC_READY),d0
+ btst 0x40,d0
+ beq 8f
+ PVAL 8f
+ mov 4,d0                         /* no destination COLOR: save the departing film */
+ clr d1
+ clr d2
+ call fw_keep,[d2,d3,a2,a3],48
+ mov (rc_in),a0
+ mov 0,a1
+ call fw_restore,[d2,d3,a2,a3],28
+8:
  /* 1) If not called from Film Box browse, remember current active film slot before leaving COLOR */
  mov (FB_SLOT),d0
  cmp 0,d0
@@ -1242,8 +1359,13 @@ mf_fl_done:
  movhu d0,(a1)
  ret [d2,d3,a2,a3],20
 
-mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2, 3, 4, 2
-mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0, 0, 0, 1
+ .ifdef OM3_AIRDROP
+mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2, 2, 4, 2, 4, 6, 2
+mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0, 0, 0, 1, 0, 3, 0
+ .else
+mf_max_tab: .byte 2, 11, 6, 3, 2, 21, 3, 2, 2, 4, 2, 4, 6
+mf_def_tab: .byte 1, 5, 0, 2, 1, 0, 0, 0, 0, 0, 1, 0, 3
+ .endif
 
 /* ---- UTF-16LE strings for st_get (0x7f70 .. 0x7f97) ---- */
  .balign 4
@@ -1257,9 +1379,14 @@ mf_strs:
  .long mf_s_prev, mf_s_fl, mf_s_flall
  .long mf_s_shift, mf_s_sx3, mf_s_sx4
  .long mf_s_wind
- .long mf_s_theme, mf_s_th0, mf_s_th1, mf_s_th2
+ .long mf_s_theme, mf_s_th0, mf_s_th1, mf_s_th0 /* retain reserved string id 0x7f91 */
  .long mf_s_hud, mf_s_hud0, mf_s_hud1, mf_s_hud2, mf_s_hud3
  .long mf_s_filmen
+ .long mf_s_esnd, mf_s_es1, mf_s_es2, mf_s_es3
+ .long mf_s_evol, mf_s_ev1, mf_s_ev2, mf_s_ev3, mf_s_ev4, mf_s_ev5, mf_s_ev6
+ .ifdef OM3_AIRDROP
+ .long mf_s_adbtn, mf_s_adb0, mf_s_adb1
+ .endif
 
  .balign 2
 mf_s_split: .hword 0x5206, 0x50cf, 0x5bf9, 0x7126, 0                /* 分像对焦 */
@@ -1295,13 +1422,28 @@ mf_s_wind:  .hword 0x624b, 0x52a8, 0x8fc7, 0x7247, 0                /* 手动过
 mf_s_theme: .hword 0x663e, 0x793a, 0x98ce, 0x683c, 0                /* 显示风格 */
 mf_s_th0:   .hword 0x6807, 0x51c6, 0x914d, 0x8272, 0                /* 标准配色 */
 mf_s_th1:   .hword 0x7ecf, 0x5178, 0x9ed1, 0x7ea2, 0                /* 经典黑红 */
-mf_s_th2:   .hword 0x62df, 0x7269, 0x80f6, 0x7247, 0                /* 拟物胶片 */
 mf_s_hud:   .hword 0x53d6, 0x666f, 0x663e, 0x793a, 0                /* 取景显示 */
 mf_s_hud0:  .hword 0x6807, 0x51c6, 0                                /* 标准 */
 mf_s_hud1:  .hword 0x66dd, 0x5149, '+', 0x5f20, 0x6570, 0           /* 曝光+张数 */
 mf_s_hud2:  .hword 0x4ec5, 0x66dd, 0x5149, 0                        /* 仅曝光 */
 mf_s_hud3:  .hword 0x5149, 0x5b66, 0x4eae, 0x7ebf, 0                /* 光学亮线 */
 mf_s_filmen:.hword 0x80f6, 0x7247, 0x6ee4, 0x955c, 0                /* 胶片滤镜 */
+mf_s_esnd:  .hword 0x7535, 0x5b50, 0x5feb, 0x95e8, 0x97f3, 0        /* 电子快门音 */
+mf_s_es1:   .hword 0x97f3, 0x6548, '1', 0                           /* 音效1 */
+mf_s_es2:   .hword 0x97f3, 0x6548, '2', 0                           /* 音效2 */
+mf_s_es3:   .hword 0x97f3, 0x6548, '3', 0                           /* 音效3 */
+mf_s_evol:  .hword 0x5feb, 0x95e8, 0x97f3, 0x91cf, 0                /* 快门音量 */
+mf_s_ev1:   .hword '1', 0
+mf_s_ev2:   .hword '2', 0
+mf_s_ev3:   .hword '3', 0
+mf_s_ev4:   .hword '4', 0
+mf_s_ev5:   .hword '5', 0
+mf_s_ev6:   .hword '6', 0
+ .ifdef OM3_AIRDROP
+mf_s_adbtn: .hword 'W','i','-','F','i',' ',0x6309,0x94ae,0 /* Wi-Fi 按钮 */
+mf_s_adb0:  .hword 'A','i','r','D','r','o','p',0 /* AirDrop */
+mf_s_adb1:  .hword 0x539f,0x7248,'W','i','-','F','i',0 /* 原版Wi-Fi */
+ .endif
 
 /* Dynamic UTF-16LE string buffers (16 B for "NN/20", 20 x 48 B = 960 B for film toggle rows). */
  .balign 4
@@ -1347,6 +1489,8 @@ mf_cfg_hud:    .long 0
 mf_cfg_filmen: .long 1
 ui_pal_cur:    .long 0
 mf_cfg_date:   .long 0
+mf_cfg_esnd:   .long 0
+mf_cfg_evol:   .long 3
  .balign 64
  .set MF_CFG_SPLIT,  mf_cfg_split  + 0x40000000
  .set MF_CFG_OFS,    mf_cfg_ofs    + 0x40000000
@@ -1360,6 +1504,8 @@ mf_cfg_date:   .long 0
  .set MF_CFG_HUD,    mf_cfg_hud    + 0x40000000
  .set MF_CFG_FILMEN, mf_cfg_filmen + 0x40000000
  .set MF_CFG_DATE,   mf_cfg_date   + 0x40000000
+ .set MF_CFG_ESND,   mf_cfg_esnd   + 0x40000000
+ .set MF_CFG_EVOL,   mf_cfg_evol   + 0x40000000
  .set UI_PAL_CUR,    ui_pal_cur    + 0x40000000
 
 /* ---- Minimalist Viewfinder / Live View HUD (Rear LCD + EVF) ----
@@ -1368,7 +1514,7 @@ mf_cfg_date:   .long 0
  *   MF_CFG_HUD == 1: 曝光+张数 (keeps Shutter, Aperture, ISO, EV numeric value, Still frame count)
  *   MF_CFG_HUD == 2: 仅曝光   (keeps only Shutter, Aperture, ISO) */
 si_min_apply:
- /* Custom UI themes (MF_CFG_THEME == 1/2) render their own private OSD1 canvas with MF_CFG_HUD density;
+ /* The custom UI (MF_CFG_THEME == 1) renders their own private OSD1 canvas with MF_CFG_HUD density;
   * Standard Stock Mode (MF_CFG_THEME == 0) MUST remain 100% pure untouched stock OM-3 UI!
   * Never zero stock Genifa Live View widget flags or hide the BT/Wi-Fi pill; only restore if previously masked. */
  bra .Lsi_min_restore
@@ -1443,25 +1589,25 @@ pm_acts:                          /* 7 x 24 B = 168 B */
  .space 24 * 7, 0
 pm_acts_end:
  .balign 4
-/* 2) Cam1 -> 7. Drive Mode (0xd1: 6 stock + 1 ours = 7 rows; vals 3+1=4; acts 6+1=7): */
-drv_ord:                          /* 7 x u16 = 14 B */
- .space 2 * 7, 0
+/* 2) Cam1 -> 7. Drive Mode (0xd1: 6 stock + 3 ours = 9 rows; vals 3+3=6; acts 6+3=9): */
+drv_ord:                          /* 9 x u16 = 18 B */
+ .space 2 * 9, 0
 drv_ord_end:
  .balign 4
-drv_labels:                       /* 7 x 12 B = 84 B */
- .space 12 * 7, 0
+drv_labels:                       /* 9 x 12 B = 108 B */
+ .space 12 * 9, 0
 drv_labels_end:
  .balign 4
-drv_helps:                        /* 7 x 12 B = 84 B */
- .space 12 * 7, 0
+drv_helps:                        /* 9 x 12 B = 108 B */
+ .space 12 * 9, 0
 drv_helps_end:
  .balign 4
-drv_vals:                         /* 4 x 8 B = 32 B */
- .space 8 * 4, 0
+drv_vals:                         /* 6 x 8 B = 48 B */
+ .space 8 * 6, 0
 drv_vals_end:
  .balign 4
-drv_acts:                         /* 7 x 24 B = 168 B */
- .space 24 * 7, 0
+drv_acts:                         /* 9 x 24 B = 216 B */
+ .space 24 * 9, 0
 drv_acts_end:
  .balign 4
 /* 3) Cam2 -> 1. Computational Modes (0xd3: 6 stock + 1 ours = 7 rows; vals 6+1=7; acts 6+1=7): */
@@ -1548,13 +1694,21 @@ cp_shift_vals:                    /* 3 x 12 B = 36 B (0=关, 1=3张XPan, 2=4张A
  .space 12 * 3, 0
 cp_shift_vals_end:
  .balign 4
-cp_theme_vals:                    /* 3 x 12 B = 36 B (0=标准配色, 1=经典黑红, 2=拟物胶片) */
- .space 12 * 3, 0
+cp_theme_vals:                    /* 2 x 12 B = 24 B (0=标准配色, 1=经典黑红) */
+ .space 12 * 2, 0
 cp_theme_vals_end:
  .balign 4
 cp_hud_vals:                      /* 4 x 12 B = 48 B (0=标准, 1=曝光+张数, 2=仅曝光, 3=光学亮线) */
  .space 12 * 4, 0
 cp_hud_vals_end:
+ .balign 4
+cp_esnd_vals:                     /* 4 x 12 B = 48 B (0=关, 1=音效1, 2=音效2, 3=音效3) */
+ .space 12 * 4, 0
+cp_esnd_vals_end:
+ .balign 4
+cp_evol_vals:                     /* 6 x 12 B = 72 B (0..5 -> 1..6) */
+ .space 12 * 6, 0
+cp_evol_vals_end:
  .balign 4
 /* Picker screens (0x42, keys 0x63..0x6c): */
 mf_ptitles:                       /* 10 x 8 B = 80 B */
@@ -1581,16 +1735,28 @@ mf_pshift_vals:                   /* 3 x 12 B = 36 B (0=关, 1=3张XPan, 2=4张A
  .space 12 * 3, 0
 mf_pshift_vals_end:
  .balign 4
-mf_ptheme_vals:                   /* 3 x 12 B = 36 B (0=标准配色, 1=经典黑红, 2=拟物胶片) */
- .space 12 * 3, 0
+mf_ptheme_vals:                   /* 2 x 12 B = 24 B (0=标准配色, 1=经典黑红) */
+ .space 12 * 2, 0
 mf_ptheme_vals_end:
  .balign 4
 mf_phud_vals:                     /* 4 x 12 B = 48 B (0=标准, 1=曝光+张数, 2=仅曝光, 3=光学亮线) */
  .space 12 * 4, 0
 mf_phud_vals_end:
  .balign 4
-mf_phelps:                        /* (2 + 11 + 6 + 3 + 2 + 21 + 3 + 2 + 3 + 4 + 2) x 12 B = 59 x 12 = 708 B */
- .space 12 * 59, 0
+mf_pesnd_vals:                    /* 4 x 12 B = 48 B (0=关, 1=音效1, 2=音效2, 3=音效3) */
+ .space 12 * 4, 0
+mf_pesnd_vals_end:
+ .balign 4
+mf_pevol_vals:                    /* 6 x 12 B = 72 B (0..5 -> 1..6) */
+ .space 12 * 6, 0
+mf_pevol_vals_end:
+ .balign 4
+mf_phelps:                        /* (2 + 11 + 6 + 3 + 2 + 21 + 3 + 2 + 3 + 4 + 2 + 4 + 6) x 12 B = 69 x 12 = 828 B */
+ .ifdef OM3_AIRDROP
+ .space 12 * 71, 0
+ .else
+ .space 12 * 69, 0
+ .endif
 mf_phelps_end:
  .balign 4
 mf_pickers:                       /* (96 + 10) x 36 B = 3816 B */
@@ -1605,3 +1771,35 @@ mf_acts:                          /* 5 x 24 B = 120 B (OK actions for MF Assist:
  .space 24 * 5, 0
 mf_acts_end:
  .balign 4
+ .ifdef OM3_AIRDROP
+
+/* 6) Setup -> 5. Wireless / Wi-Fi (0xee: ord 5+1=6, lbl/hlp 7+1=8, vals 2+1=3, acts 7+1=8): */
+wifi_ord:
+ .space 2 * 6, 0
+wifi_ord_end:
+ .balign 4
+wifi_labels:
+ .space 12 * 8, 0
+wifi_labels_end:
+ .balign 4
+wifi_helps:
+ .space 12 * 8, 0
+wifi_helps_end:
+ .balign 4
+wifi_vals:
+ .space 8 * 3, 0
+wifi_vals_end:
+ .balign 4
+wifi_acts:
+ .space 24 * 8, 0
+wifi_acts_end:
+ .balign 4
+cp_adbtn_vals:
+ .space 12 * 2, 0
+cp_adbtn_vals_end:
+ .balign 4
+mf_padbtn_vals:
+ .space 12 * 2, 0
+mf_padbtn_vals_end:
+ .balign 4
+ .endif

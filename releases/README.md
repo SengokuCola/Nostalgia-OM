@@ -4,17 +4,18 @@ This file was updated by SengokuCola for the fork.
 
 ## Fork release builds
 
-Nostalgia starts at `v0.1.0`, with the Git tag `fork-v0.1.0`. The **Nostalgia Release** workflow uses GNU binutils 2.42 for `mn10300-elf` on Ubuntu 24.04. A manual run uploads the matching `Nostalgia-OM3-<version>.zip` and `Nostalgia-EP1-<version>-Alpha.zip` kits and checksums. Tag pushes also build LookLab for Windows before publishing all three assets.
+Nostalgia starts at `v0.1.0`, with the Git tag `fork-v0.1.0`. The **Nostalgia Release** workflow uses GNU binutils 2.42 for `mn10300-elf` on Ubuntu 24.04. The OM-3 kit is a build intermediate. Both portable apps embed the same verified data. Tag releases attach only the Windows x64 EXE, the universal macOS app ZIP and SHA256SUMS. Manual runs only build artifacts. See [desktop packaging](../spectra/README.md#portable-desktop-apps).
 
-For an E068 release, build with the E-P1 1.4 input and pinned pen-ep-mods 2.6 recipe as described in [EP1.md](../docs/EP1.md). Pass the tag with `--version`. Run `node tools/ep1-release.mjs BUILD_DIR e-p1-v26.json` and commit the generated edits in `webapp/src/data/ep1-patch.json`. Verify both local inputs against the E068 build. CI packages those edits with the same local patcher as LookLab. Never commit the input or generated firmware images. Pushing the corresponding tag publishes a prerelease in `SengokuCola/Nostalgia-OM`. The firmware version screen allows at most nine characters after the leading `v`.
+For an E068 release, build with the E-P1 1.4 input and pinned pen-ep-mods 2.6 recipe as described in [EP1.md](../docs/EP1.md). Pass the tag with `--version`. Run `node tools/ep1-release.mjs BUILD_DIR e-p1-v26.json` and commit the generated edits in `spectra/src/data/ep1-patch.json`. Verify both local inputs against the E068 build. CI packages those edits with the same local patcher as Spectra. Never commit the input or generated firmware images. The v0.9 series starts at `v0.9.0`. Use `v0.9.1` and subsequent patch versions for bug fixes. In `SengokuCola/Nostalgia-OM`, pushing a matching v0.9.x tag publishes a regular release. E-P1 support remains Alpha. The firmware version screen allows at most nine characters after the leading `v`.
 
 For a local build, install `python3-pil`, `python3-numpy`, `python3-scipy`, `fonts-dejavu-extra` and `fonts-noto-cjk`. Set `OM3_TOOLCHAIN` to the binutils build directory and `OM3_STOCK` to the official OM-3 1.1 firmware file. Then run:
 
 ```sh
-bash tools/release-build.sh v0.1.0 out-release
+bash tools/release-build.sh v0.9.0 out-release
+python3 tools/release/spectra-payload.py out-release/Nostalgia-OM3-v0.9.0.zip
 ```
 
-The script uses `OM3_STOCK` when set and otherwise downloads firmware 1.1 from OM and verifies its SHA-256. The workflow compares the reconstructed firmware and generated card files byte for byte with the build. The ZIP contains the launchers, patch, matching card files, and the Apache `LICENSE` and `NOTICE`. Release builds omit the Sunlit Foliage effect and its calibration data.
+The script uses `OM3_STOCK` when set and otherwise downloads firmware 1.1 from OM and verifies its SHA-256. The workflow compares the reconstructed firmware and generated card files byte for byte with the build. The intermediate ZIP contains the launchers, patch, matching card files, and the Apache `LICENSE` and `NOTICE`. Release builds omit the Sunlit Foliage effect and its calibration data.
 
 ## Upstream release history
 

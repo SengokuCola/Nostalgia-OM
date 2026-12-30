@@ -579,26 +579,13 @@ fb_select_osd_pal:
  cmp 0,d1
  bne 2f
  mov hud_pal_leica,a0
- mov (MF_CFG_THEME),d1
- cmp 2,d1
- bne 1f
- mov hud_pal_film,a0
-1:
  ret [],0
 2:
- /* Film Box open: original scroll mode uses theme-matched Film Box surround palette:
-  *   Style 0 = fb_rim_palette_stock (Silver-Olive), Style 1 = fb_rim_palette (Wetzlar Black),
-  *   Style 2 = fb_rim_palette_film (Seasoned Brass + 35mm Sprocket Holes)! */
  mov (MF_CFG_THEME),d1
  mov fb_rim_palette,a0
  cmp 0,d1
- bne 3f
- mov fb_rim_palette_stock,a0
- ret [],0
-3:
- cmp 2,d1
  bne 4f
- mov fb_rim_palette_film,a0
+ mov fb_rim_palette_stock,a0
 4:
  ret [],0
 

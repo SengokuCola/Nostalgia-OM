@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/test/pr_gate.py\"",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tests/pr_gate.py\"",
             "timeout": 30
           }
         ]

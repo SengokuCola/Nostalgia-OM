@@ -16,7 +16,7 @@ This folder is everything needed to read it:
 | `demo.html` | A one-page reader: open a JPEG or paste a comment. Serve the folder over http (ES modules don't load from `file://`). |
 
 Other implementations in the [repository](https://github.com/androidfanman/caduceus-om3): Python `firmware/photocode.py`;
-the Control Panel's `recordFromPhotoCode` / `lookFromPhotoCode` in `webapp/src/om3.ts` (its Open and Paste link take
+the Control Panel's `recordFromPhotoCode` / `lookFromPhotoCode` in `spectra/src/om3.ts` (its Open and Paste link take
 a JPEG or a code).
 
 The same files come as a zip with each release (`caduceus-om3-photo-code-kit.zip` on the

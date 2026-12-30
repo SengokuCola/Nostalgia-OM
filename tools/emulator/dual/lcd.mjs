@@ -3,6 +3,7 @@
 // See Ilia/pen-ep-mods, research_notes/E-P1 art filters in PASM/live-control.md
 // for element IDs, the seven-slot strip and the Picture Mode / ART icon mapping.
 import { library } from '../../../firmware/src/ep1/library.mjs';
+import { FILM8 } from '../../../firmware/src/ep1/film-box.mjs';
 import { machine, B1 } from './ui-core.mjs';
 import { textIds } from './ui.mjs';
 import { blockProfile } from './firmware.mjs';
@@ -112,29 +113,72 @@ function printer({blocks,core,limit,language,large=false}, trace) {
 // The application probe instead runs all these services from reset.
 function drawBox(m,atlas,cursor,rect) {
   const {mem,run}=m, jobs=[];
-  const hook=0x6f373d11, descriptor=0x6f332a38;
+  const hook=0x6f373d11, descriptor=FILM8.valElem;
   const table=mem.ld32(descriptor+20)>>>0;
   const row=[0,1,2,4,3,5,6,7,8,9,10,11][cursor-1];
   const resource=mem.ld16(table+6+row*4);
   mem.st16(0x60244c16,174);
   mem.st32(0x6f477c54,2);
-  const target=0xaf03fc00;
+  mem.st32(FILM8.openFlag,0x46424f58);
+  const target=0xaf03fc00, target8=0xaeeee400;
+  mem.st32(0x60256a6c,0x27);
+  mem.st32(0x60256a88,target8-4*320); // include realistic factory LCD pan offset
+  const regs=new Map();
+  let lookup;
   // Approximate RGB equivalents of the 0x9be00300 palette from Fn
   // application startup. No new palette entries are installed on camera.
   const color=[undefined,0x000000,0xfefefe,0xff4b00,0x00ff00,0x0002f8,
     0x000000,0xfefefe,0x7c8389,0x282e2c,0x181e1c,0xfdfba4,0xf8f000,0x968f00,0x000000,0x8f90ad];
-  run('Fn Film Box',hook,{start:hook,end:hook+7,d0:0x1201,d1:resource,a2:descriptor,handlers:{
-    0x6f37e7c9:['existing label',0xf0,24,()=>0],
-    0x6f200057:['resolve Fn page',0xc0,20,page=>page===0x1201?target:0],
-    0x6f529c93:['Film Box submission',0,4,(_d0,_d1,a)=>{
-      const item=filmJob(atlas,mem,a);
-      check(item && (item.mode===undefined || item.mode===cursor),'Film Box selection mismatch');
-      paintGlyph(item,boundedBitmap(item,mem.ld8),item.colors.map(c=>color[c]),rect);
-      jobs.push(item.role);
-      return 0;
-    }],
-  }});
-  check(jobs.join(',')==='title,rail,previous,current,next,count','Incomplete Film Box frame');
+  const ycbcrRgb=word=>{
+    const y=word&255,cb=((word>>8)&255)-128,cr=((word>>16)&255)-128;
+    const cl=v=>Math.max(0,Math.min(255,Math.round(v)));
+    return (cl(y+1.402*cr)<<16)|(cl(y-.344136*cb-.714136*cr)<<8)|cl(y+1.772*cb);
+  };
+  mem.setStub({
+    read(addr){
+      throw Error('Unmodelled Film Box MMIO read at 0x'+addr.toString(16));
+    },
+    write(addr,val){
+      if(addr>=0x9be00400 && addr<0x9be00800){regs.set(addr,val>>>0);return}
+      throw Error('Unmodelled Film Box MMIO write at 0x'+addr.toString(16));
+    },
+  });
+  try {
+    run('Fn Film Box',hook,{start:hook,end:hook+7,d0:0x1201,d1:resource,a2:descriptor,handlers:{
+      0x6f37e7c9:['existing label',0xf0,24,()=>0],
+      0x6f200057:['resolve Fn page',0xc0,20,page=>page===0x1201?target:0],
+      0x6f529c93:['Film Box submission',0,4,(_d0,_d1,a)=>{
+        if(mem.ld16(a)===3){
+          const p=mem.ld32(a+20)>>>0;
+          check(p===FILM8.lut,'Unexpected Film Box LUT pointer');
+          lookup=Uint8Array.from({length:256},(_,i)=>mem.ld8(p+i));
+          return 0;
+        }
+        const item=filmJob(atlas,mem,a);
+        check(item && (item.mode===undefined || item.mode===cursor),'Film Box selection mismatch');
+        if(item.indexed){
+          check(lookup,'Missing 8-bit Film Box LUT');
+          const read=boundedBitmap(item,mem.ld8);
+          check(mem.ld32(item.pointer)===((7<<24)|((item.w-1)<<12)|(item.h-1)),'Bad type-7 header');
+          for(let j=0;j<item.h;j++)for(let i=0;i<item.w;i++){
+            const idx=lookup[read(item.pointer+4+j*item.w+i)];
+            const w=regs.get(0x9be00400+4*idx)??0;
+            if((w>>>24)&15)rect(item.x+i,item.y+j,1,1,ycbcrRgb(w));
+          }
+        } else {
+          paintGlyph(item,boundedBitmap(item,mem.ld8),item.colors.map(c=>color[c]),rect);
+        }
+        jobs.push(item.role);
+        return 0;
+      }],
+    }});
+  } finally {
+    mem.setStub(null);
+  }
+  const expectRoles=mem.ld32(0xaf1b7f0c)===0x38424c46
+    ?'title,rail,previous,current,next,count,hint'
+    :'title,rail,previous,current,next,count';
+  check(jobs.join(',')===expectRoles,'Incomplete Film Box frame');
   return jobs;
 }
 
@@ -166,9 +210,11 @@ export async function lcd({blocks,core,options,state,luma,looks,omCard,limit,lan
     const {draw,element,ld16,execution,m} = printer({blocks,core,limit:limit??(card?6_000_000:1_000_000),language},trace);
     if(card)readCard(m,looks,omCard);
     if(state.roll!==undefined){
-      check(fn && card && cursor>=7 && Number.isInteger(state.roll) && state.roll>=1 && state.roll<=20 &&
+      check(fn && card && (cursor>=7 || state.off) && Number.isInteger(state.roll) && state.roll>=1 && state.roll<=20 &&
         m.mem.ld8(0xaf1b7f00)===1 && m.mem.ld8(0x6f332c0d)===0xdc &&
         0x6f332c0d+Buffer.from(m.mem.dbgRead(0x6f332c0e,4)).readInt32LE()===library.entry,'Invalid library preview');
+      m.mem.st32(0xaf1b7f0c,0x38424c46);
+      m.mem.st32(FILM8.offFlag,state.off?1:0);
       m.mem.st32(library.cursor,state.roll-1);
       m.mem.st32(0xaf1b7f1c,cursor);
       m.run('Fn preview',library.entry+0x400,{mask:0xf0,frame:20});
@@ -176,6 +222,7 @@ export async function lcd({blocks,core,options,state,luma,looks,omCard,limit,lan
       check(n>0 && n<=15 && Buffer.from(m.mem.dbgRead(library.preview+4,n*2)).toString('utf16le')===state.rollName,
         'Library name mismatch');
       trace.roll=state.roll;
+      trace.off=!!state.off;
     }
     const atlas=fn && profile==='2.6' && filmAtlas(blocks[0],m.mem);
     const rgba = new Uint8Array(width*height*4);
@@ -203,7 +250,7 @@ export async function lcd({blocks,core,options,state,luma,looks,omCard,limit,lan
     } else rect(0,0,320,240,0x171d24);
     if (!atlas) draw(title[1],title[2],title[3],text,rect);
     const name = state.roll ? state.rollName : options[cursor-1].name;
-    draw(textIds[cursor-1]+56,atlas?ld16(0x6f332a3c)+4:value[2],value[3],active,rect,true,state.roll?undefined:name);
+    draw(textIds[cursor-1]+56,atlas?ld16(FILM8.valElem+4):value[2],atlas?ld16(FILM8.valElem+6):value[3],active,rect,true,state.roll?undefined:name);
     function strip(id,x,y,palette) {
       for (let i=0; i<5; i++) {
         const [op,gui,dx,dy,w,h] = element(id,i);
@@ -212,14 +259,16 @@ export async function lcd({blocks,core,options,state,luma,looks,omCard,limit,lan
         else check(op === 6,'Unsupported strip element');
       }
     }
-    strip(element(2784,1)[1],0,0,[undefined,0x848b91,0x283039,0x343d46]);
-    strip(box[5],box[2]+(cursor-1-first)*step,box[3],[undefined,0xf6cc26,0x705200,0x966900]);
-    for (let i=first; i<Math.min(first+count,options.length); i++) {
-      draw(icons[i],slots[2]+(i-first)*step,slots[3],text,rect,true);
+    if (!atlas) {
+      strip(element(2784,1)[1],0,0,[undefined,0x848b91,0x283039,0x343d46]);
+      strip(box[5],box[2]+(cursor-1-first)*step,box[3],[undefined,0xf6cc26,0x705200,0x966900]);
+      for (let i=first; i<Math.min(first+count,options.length); i++) {
+        draw(icons[i],slots[2]+(i-first)*step,slots[3],text,rect,true);
+      }
+      const arrow = arrows[10]+arrows[11]*65536;
+      if (first) draw(ld16(arrow),arrows[2],arrows[3],text,rect);
+      if (first+count < options.length) draw(ld16(arrow+2),arrows[4],arrows[5],text,rect);
     }
-    const arrow = arrows[10]+arrows[11]*65536;
-    if (first) draw(ld16(arrow),arrows[2],arrows[3],text,rect);
-    if (first+count < options.length) draw(ld16(arrow+2),arrows[4],arrows[5],text,rect);
     if (atlas) trace.filmBox=drawBox(m,atlas,cursor,rect);
     return {width,height,rgba,source,nativeFramebuffer:false,name,cursor,background:luma?'input luma':'solid',
       trace:{...trace,instructions:execution.instructions,standins:execution.standins}};

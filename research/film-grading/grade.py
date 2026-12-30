@@ -6,7 +6,7 @@ patch's brightness and a fitted 2x2 response per patch, from 'split_test'). Ever
 split colours Red, Violet, Green-cyan and Yellow-green are interpolated (guess) and never chosen by the solver.
 
 usage (see README.md):
-  python3 webapp/scripts/films.py --recipes /tmp/recipes.json      the looks as designed (no GRADED)
+  python3 spectra/scripts/films.py --recipes /tmp/recipes.json      the looks as designed (no GRADED)
   node preview_chart.ts (bundled) /tmp/recipes.json /tmp/preview_chart.json
   python3 grade.py /tmp/recipes.json /tmp/preview_chart.json [out.json]
 regrades every look except the camera's 20 so the camera matches its recipe's preview; the result goes into GRADED."""

@@ -9,6 +9,7 @@
 .set ready,state+0xd0
 .set last,state+0xe4
 .set delta,state+0xe8
+.set last_ev,state+0xec
 .set saved,0x601da7f4
 .set identity,0xaf634008
 .set name_table,0xaf634520
@@ -78,7 +79,14 @@ begin:
     clr d0
     mov d0,(active)
     mov d0,(delta)
+    mov d0,(last_ev)
     mov d0,(gui)
+    mov d0,(filmbox_ok_hold)
+    mov d0,(filmbox_fn_seen)
+    /* Only activate the 20-roll Film Library when opened via Fn = Film Box (175). */
+    mov (0xaf5e7ff4),d1
+    cmp 0x46424f58,d1
+    bne plain
     movbu (state),d1
     cmp 1,d1
     bne plain
@@ -96,27 +104,36 @@ begin:
     bhi plain
     inc d0
     mov d0,(before)
+    mov d0,(current)
     cmp 7,d0
-    bcc start_roll
-    /* From a standard mode open the most recently installed roll.
-       Back restores the exact standard mode from the entry snapshot. */
+    bcc start_on
+    /* Opened from a stock Picture Mode (1..6): match OM-3 Film Box exactly!
+       Snapshot stock mode, set filmbox_off=1 (B&W), and browse without
+       clobbering live view until the user long-presses OK to turn ON. */
+    mov d0,(filmbox_stock)
+    mov 1,d1
+    mov d1,(filmbox_off)
     movbu (last),d0
     cmp 19,d0
-    bls 1f
+    bls start_browse
     clr d0
+    bra start_browse
+start_on:
+    clr d1
+    mov d1,(filmbox_off)
+    mov (filmbox_stock),d1
+    add -1,d1
+    cmp 5,d1
+    bls 1f
+    mov 2,d1
+    mov d1,(filmbox_stock)
 1:
-    and 3,d0
-    mov color_modes,a0
-    movbu (d0,a0),d2
-    call apply_mode,[d2,d3,a2,a3],20
-    mov d2,d0
-start_roll:
-    mov d0,(current)
     add -7,d0
     mov slots,a0
     movbu (d0,a0),d0
     cmp 19,d0
     bhi plain
+start_browse:
     mov d0,(cursor)
     mov tag,d1
     mov d1,(active)
@@ -132,16 +149,6 @@ navigate:
     cmp 11,d0
     bhi unchanged
     mov (current),d2
-    cmp 7,d2
-    bcc rolling
-    cmp 7,d3
-    bcs regular
-    clr d0
-    cmp 7,d3
-    beq select
-    mov 19,d0
-    bra select
-rolling:
     mov (delta),d1
     clr d0
     mov d0,(delta)
@@ -160,23 +167,36 @@ rolling:
 advance:
     mov (cursor),d0
     add d1,d0
-    cmp 0,d0
-    bge 1f
-    add 20,d0
 1:
+    cmp 0,d0
+    bge 2f
+    add 20,d0
+    bra 1b
+2:
     cmp 20,d0
-    bcs select
+    bcs 3f
     add -20,d0
-select:
+    bra 2b
+3:
     mov d0,(cursor)
+    mov (filmbox_off),d1
+    cmp 0,d1
+    bne nav_off
     and 3,d0
     mov color_modes,a0
     movbu (d0,a0),d3
+    bra nav_show
+nav_off:
+    mov (filmbox_stock),d3
+    add -1,d3
+    cmp 5,d3
+    bls 4f
+    mov 1,d3
+4:
+    inc d3
+nav_show:
     mov d3,(current)
     call present,[d2,d3,a2,a3],20
-    bra unchanged
-regular:
-    mov d3,(current)
 unchanged:
     mov d3,d0
     ret [d2,d3,a2,a3],20
@@ -185,14 +205,31 @@ color_modes:
 
 finish:
     mov d0,d3
+    mov (filmbox_ok_hold),d0
+    cmp 1,d0
+    bne 1f
+    mov 6,d0
+    clr d1
+    call set_timer,[d2,d3],12
+1:
     clr d0
+    mov d0,(filmbox_ok_hold)
     mov d0,(gui)
     mov (active),d1
     mov d0,(active)
     cmp tag,d1
     bne closed
     cmp 0,d3
+    beq commit
+    mov (last_ev),d0
+    cmp 0x02000100,d0
+    beq commit
+    cmp 0x02000102,d0
     bne restore
+commit:
+    mov (filmbox_off),d0
+    cmp 0,d0
+    bne commit_off
     mov (current),d2
     cmp 7,d2
     bcs closed
@@ -219,19 +256,51 @@ finish:
     movbu d3,(last)
     call remember,[d2,d3,a2,a3],20
     bra update
+commit_off:
+    mov (cursor),d3
+    cmp 19,d3
+    bhi 2f
+    movbu d3,(last)
+2:
+    mov (filmbox_stock),d2
+    add -1,d2
+    cmp 5,d2
+    bls 3f
+    mov 1,d2
+3:
+    inc d2
+    bra update
 restore:
     mov (before),d2
+    clr d0
+    cmp 7,d2
+    bcc 4f
+    mov 1,d0
+4:
+    mov d0,(filmbox_off)
 update:
     mov d2,(current)
 apply_mode:
-    add -4,sp
+    /* Clear active temporarily so our own set_info(174) never re-enters
+       movement/navigate, and pass both Info 174 + Info 59 (monochrome flag). */
+    mov (active),d3
+    clr d0
+    mov d0,(active)
+    add -8,sp
     mov d2,(4,sp)
+    clr d0
+    cmp 5,d2
+    bne 1f
+    mov 1,d0
+1:
+    mov d0,(8,sp)
     mov sp,a0
     inc4 a0
     mov a0,d1
     mov 174,d0
     call set_info,[d2,d3,a2,a3],20
-    add 4,sp
+    add 8,sp
+    mov d3,(active)
 closed:
     ret [d2,d3,a2,a3],20
 
@@ -329,10 +398,10 @@ terminate:
     mov view+64,a0
     call picture,[d2,d3,a2,a3],20
     mov (current),d0
-    add -7,d0
+    add -1,d0
     mov 104,d1
     mul d1,d0
-    mov prototype,a0
+    mov rows_base,a0
     movhu (d0,a0),d0
     mov d0,(gui)
     ret [d2,d3,a2,a3],20
@@ -360,13 +429,13 @@ cached:
     asl 12,d2
     mov tiles,a0
     add d2,a0
-    mov (4080,a0),d0
+    mov 0x00ff8007,d0
     mov d0,(12,a2)
-    mov (4084,a0),d0
+    mov 0x00ff00ff,d0
     mov d0,(16,a2)
     cmp view+44,a2
     beq 1f
-    add 2048,a0
+    add 2560,a0
 1:
     mov a0,(4,a2)
     ret [d2,d3,a2,a3],20
@@ -449,37 +518,234 @@ foreign:
 
 .org 0x800
     mov d0,d3
-    mov (active),d0
-    cmp tag,d0
+    mov (0xaf5e7ff4),d0
+    cmp 0x46424f58,d0
     bne replay
     clr d0
     mov d0,(delta)
-    cmp 0x02000007,d3
-    beq left
-    cmp 0x02000008,d3
-    beq right
-    cmp 0x02030041,d3
+    /* Record only real user key/dial events in last_ev so continuous background
+       display/VSync/status events never clobber half-press shutter commit. */
+    mov d3,d0
+    and 0xfffc0000,d0
+    cmp 0x02000000,d0
+    bne check_fn_ev
+    mov d3,(last_ev)
+check_fn_ev:
+    /* Pressing Fn again inside Film Box closes it cleanly on release,
+       ignoring any stray release from the opening Fn press. */
+    cmp 0x0200000d,d3           /* Fn press */
+    beq fn_press
+    cmp 0x0201000d,d3           /* Fn release */
+    beq fn_release
+    /* Match OM-3 Film Box: long-press OK (~700ms) toggles ON/OFF in place;
+       short-press OK confirms & closes. Active only in 20-roll library mode. */
+    mov (active),d0
+    cmp tag,d0
+    bne check_nav
+    cmp 0x02000004,d3           /* OK press */
+    beq ok_press
+    cmp 0x02010004,d3           /* OK release */
+    beq ok_release
+    cmp 0x03010006,d3           /* Timer 6 expiry */
+    beq timer6
+    /* While OK hold is pending, NEVER cancel on background events (0xf0xxxxxx,
+       0x04xxxxxx, 0x03xxxxxx). Only cancel on another physical key press or dial,
+       and swallow stray arrow releases so stock 0x6f3915b3 cannot stop Timer 6. */
+    mov (filmbox_ok_hold),d0
+    cmp 1,d0
+    bne check_nav
+    mov d3,d0
+    add -0x02010005,d0
+    cmp 3,d0
+    bls swallow_ok
+    mov d3,d0
+    and 0xfffc0000,d0
+    cmp 0x02000000,d0
     bne replay
-    movhu (0x601e59ac),d0
-    cmp 0,d0
-    beq positive
-    cmp 19,d0
-    bhi left
-    not d0
-    inc d0
-    bra save_delta
-positive:
-    movhu (0x601e59ae),d0
-    cmp 19,d0
-    bls save_delta
-right:
+    mov d3,d0
+    and 0xffff0000,d0
+    cmp 0x02010000,d0
+    beq check_nav
+    clr d0
+    mov d0,(filmbox_ok_hold)
+    mov 6,d0
+    clr d1
+    call set_timer,[d2,d3],12
+check_nav:
+    cmp 0x02000005,d3           /* Up -> scroll prev (Left) */
+    beq map_left
+    cmp 0x02000007,d3           /* Left */
+    beq left
+    cmp 0x02000006,d3           /* Down -> scroll next (Right) */
+    beq map_right
+    cmp 0x02000008,d3           /* Right */
+    beq right
+    /* Intercept ALL 4 E-P1 dial event codes: 0x02030040 (rear control wheel),
+       0x02030041 (top main dial), 0x02030042, 0x02030043. Atomically read &
+       consume the pair at 0x601e5990 + idx*28 and rewrite to Left/Right. */
+    mov d3,d0
+    add -0x02030040,d0
+    cmp 3,d0
+    bhi replay
+    mov 28,d1
+    mulu d1,d0
+    mov 0x601e5990,a0
+    add d0,a0
+    movhu (a0),d0               /* CCW count */
+    movhu (2,a0),d1             /* CW count */
+    sub d0,d1                   /* signed net clicks = CW - CCW */
+    clr d0
+    movhu d0,(a0)
+    movhu d0,(2,a0)
+    cmp 0,d1
+    beq replay
+    blt dial_neg
+    cmp 19,d1
+    ble 1f
+    mov 1,d1
+1:
+    mov 0x02000008,d3
+    bra dial_done
+dial_neg:
+    cmp -19,d1
+    bge 2f
+    mov -1,d1
+2:
+    mov 0x02000007,d3
+dial_done:
+    mov d1,(delta)
     mov 1,d0
-    bra save_delta
+    movbu d0,(0x60240fe4)
+    jmp event_return
+map_left:
+    mov 0x02000007,d3
 left:
     mov -1,d0
+    bra save_delta
+map_right:
+    mov 0x02000008,d3
+right:
+    mov 1,d0
 save_delta:
     mov d0,(delta)
 replay:
     clr d0
     movbu d0,(0x60240fe4)
     jmp event_return
+
+fn_press:
+    mov (filmbox_ok_hold),d0
+    cmp 1,d0
+    bne 1f
+    clr d0
+    mov d0,(filmbox_ok_hold)
+    mov 6,d0
+    clr d1
+    call set_timer,[d2,d3],12
+1:
+    mov 1,d0
+    mov d0,(filmbox_fn_seen)
+    bra swallow_ok
+fn_release:
+    mov (filmbox_fn_seen),d0
+    cmp 1,d0
+    bne swallow_ok
+    clr d0
+    mov d0,(filmbox_fn_seen)
+    mov 0x02000004,d3
+    mov d3,(last_ev)
+    bra replay
+
+ok_press:
+    mov (filmbox_ok_hold),d0
+    cmp 0,d0
+    bne swallow_ok
+    mov 1,d0
+    mov d0,(filmbox_ok_hold)
+    mov 6,d0
+    mov 700,d1
+    call set_timer,[d2,d3],12
+swallow_ok:
+    clr d0
+    movbu d0,(0x60240fe4)
+    jmp event_noop
+ok_release:
+    mov (filmbox_ok_hold),d0
+    clr d1
+    mov d1,(filmbox_ok_hold)
+    cmp 1,d0
+    bne swallow_ok
+    mov 6,d0
+    clr d1
+    call set_timer,[d2,d3],12
+    mov 0x02000004,d3
+    mov d3,(last_ev)
+    bra replay
+timer6:
+    mov (filmbox_ok_hold),d0
+    cmp 1,d0
+    bne replay
+    call toggle_off,[d2,d3,a2,a3],20
+    mov 0x04020060,d3
+    bra replay
+
+/* Toggle Film Box ON <-> OFF on OK long-press while staying inside Film Box.
+   Commit the toggled mode into (before) as well (matching OM-3), so exiting
+   by OK, Fn, shutter, or MENU never reverts an explicit ON/OFF toggle. */
+toggle_off:
+    mov 6,d0
+    clr d1
+    call set_timer,[d2,d3],12
+    mov 5,d0
+    mov 8000,d1
+    call set_timer,[d2,d3],12
+    mov 2,d0
+    mov d0,(filmbox_ok_hold)
+    mov (filmbox_off),d0
+    cmp 0,d0
+    bne turn_on
+    mov 1,d0
+    mov d0,(filmbox_off)
+    mov (filmbox_stock),d2
+    add -1,d2
+    cmp 5,d2
+    bls 1f
+    mov 1,d2
+1:
+    inc d2
+    mov d2,(before)
+    mov d2,(current)
+    call apply_mode,[d2,d3,a2,a3],20
+    call present,[d2,d3,a2,a3],20
+    ret [d2,d3,a2,a3],20
+turn_on:
+    movhu (0x602090cc),d0
+    cmp 0,d0
+    beq toggle_done
+    mov (cursor),d3
+    cmp 19,d3
+    bhi toggle_done
+    mov d3,d0
+    and 3,d0
+    mov color_modes,a0
+    movbu (d0,a0),d2
+    mov d2,d0
+    add -7,d0
+    mov d3,d1
+    call install,[d2,d3,a2,a3],20
+    cmp 0,d0
+    bne toggle_done
+    mov d2,d0
+    add -7,d0
+    mov slots,a0
+    movbu d3,(d0,a0)
+    movbu d3,(last)
+    call remember,[d2,d3,a2,a3],20
+    clr d0
+    mov d0,(filmbox_off)
+    mov d2,(before)
+    mov d2,(current)
+    call apply_mode,[d2,d3,a2,a3],20
+    call present,[d2,d3,a2,a3],20
+toggle_done:
+    ret [d2,d3,a2,a3],20

@@ -1,15 +1,16 @@
 # Research
 
-How Caduceus for OM-3 was worked out, and the tools to keep going. Nothing here is needed to build or install a
-release (that is `firmware/`, `card/` and `webapp/`). No OM firmware, decoded firmware, disassembly dumps or camera
-graphics are stored here: the tools make them from the official firmware file you download yourself.
+Start with [testing](TESTING.md), [film grading](film-grading/README.md), [focus assist](focus-assist/README.md)
+or [shift mosaic](shift-mosaic/README.md). Keep [historical experiments](archive/) separate from current work.
+The OM-3 builder uses [Sunlit table generation](sunlit-foliage/README.md) and includes its scripts in the source digest.
+Keep those scripts at their current paths. Obtain the official firmware separately.
 
 | Path | What it is |
 |---|---|
 | [`NOTES.md`](NOTES.md) | **The lab notebook.** Every firmware address, hook, test result and dead end, in order (newest at the end). Read the section for an area before changing it. "camera" = seen on a real OM-3, "emulator" = om-emu only. |
 | [`../docs/DEVELOPER_NOTES.md`](../docs/DEVELOPER_NOTES.md) | The cleaned-up summary per release. |
-| [`../docs/FILM_SIMULATION_ROADMAP.md`](../docs/FILM_SIMULATION_ROADMAP.md) | What we want to add for film looks, with effort and status. |
-| [`TESTING.md`](TESTING.md) | Deterministic firmware tests (2026-11-15, emulator only): how to run the suite `tools/test/emu_test.py` (emulator tests plus the static build checks of `tools/test/static_check.py`), the pull request check, what om-emu can check, what to test next, and which past regressions it would catch. |
+| [`../docs/design/FILM_SIMULATION_ROADMAP.md`](../docs/design/FILM_SIMULATION_ROADMAP.md) | What we want to add for film looks, with effort and status. |
+| [`TESTING.md`](TESTING.md) | Deterministic firmware tests (2026-11-15, emulator only): how to run the suite `tests/emu_test.py` (emulator tests plus the static build checks of `tests/static_check.py`), the pull request check, what om-emu can check, what to test next, and which past regressions it would catch. |
 | `film-grading/` | Film looks graded on the camera (2026-11-11): measured slider response on a colour chart, the camera model and the solver behind films.py `GRADED`. |
 | `grain/` | The grain model (bit-exact with the camera's Monochrome grain). |
 | `halation/` | Halation (v0.28): `model.py`, the exact integer model of the firmware's pass (`hl_run`); `emu_check.py` + `emu_hl.mjs` (2026-11-16, h7) run `hl_run` directly in om-emu on test frames and check every byte against the model, with instruction counts (`--profile`: per function). |
@@ -22,6 +23,7 @@ graphics are stored here: the tools make them from the official firmware file yo
 | `osd/` | The camera's OSD picture format (type-11 streams) and the first guide / label makers (the current ones are `card/mkguides.py`, `card/mklabels.py`). |
 | `archive/editor-tests/` | Every editor test build from test 1 to v0.20 test 7 (sources and build scripts), as described in `NOTES.md`. |
 | `archive/experiments/` | Later experiment trees (grain routes `g21`, `gdx`, `glog`, `gprepo`, `gw`, `gwA`; looks `gz`, `gz2`) as patches against the v0.21 release, plus standalone variant sources. |
+| [archive/sdload/](archive/sdload/README.md) | Automatic SD loader removed in v0.27.1, with its original assembly and conversion script. |
 | `archive/early/` | The first proof of concept, early window / grain / frame / looks / profiles scripts. |
 
 Scripts in `archive/` and some in `osd/` and `porting/` still name the paths of the workspace they were written in

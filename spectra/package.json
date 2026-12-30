@@ -1,0 +1,31 @@
+{
+  "name": "spectra",
+  "private": true,
+  "version": "0.9.0",
+  "description": "Spectra: web and desktop darkroom & firmware workbench for OM SYSTEM OM-3 and Olympus PEN E-P1",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "gen-library": "node scripts/gen-library.mjs",
+    "build:reference": "node scripts/build-reference.mjs",
+    "gen-standard-card": "node -e \"import('vite').then(async ({createServer})=>{const s=await createServer({server:{middlewareMode:true},appType:'custom',logLevel:'error'});try{await s.ssrLoadModule('/scripts/gen-standard-card.ts')}finally{await s.close()}})\"",
+    "build": "tsc --noEmit && vite build",
+    "package:win": "tauri build --no-bundle --features portable -- --locked",
+    "package:mac": "tauri build --target universal-apple-darwin --bundles app --features portable -- --locked",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "build:tauri": "tsc --noEmit && vite build --outDir dist-tauri && node desktop/tauri-help.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "@colorhythm/libraw-wasm": "1.1.1",
+    "@tauri-apps/api": "2.12.5"
+  }
+}

@@ -1,4 +1,4 @@
-# Fork changes by SengokuCola. Publishes firmware patch kits and attaches LookLab.
+# Fork changes by SengokuCola. Publishes only portable Spectra apps and their checksums.
 name: Nostalgia Release
 
 on:
@@ -40,13 +40,12 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          if [[ -n $(git ls-files -- firmware/src/sunlit.lut webapp/src/data/sunlit.lut research/sunlit-foliage/sunlit.npz) ]]; then
+          if [[ -n $(git ls-files -- firmware/src/sunlit.lut spectra/src/data/sunlit.lut research/sunlit-foliage/sunlit.npz) ]]; then
             echo "::error::The release source must exclude the Sunlit Foliage calibration and lookup data."
             exit 1
           fi
           for notice in LICENSE NOTICE; do
-            cmp "$notice" "webapp/public/$notice"
-            cmp "$notice" "looklab/$notice"
+            cmp "$notice" "spectra/public/$notice"
           done
       - uses: actions/setup-node@v4
         with:
@@ -74,97 +73,105 @@ jobs:
         env:
           OM3_TOOLCHAIN: ${{ runner.temp }}/binutils/build
         run: bash tools/release-build.sh "$VERSION" "$RUNNER_TEMP/dist"
-      - name: Package the matching offline E-P1 installer
-        run: |
-          npm ci --prefix webapp
-          node webapp/scripts/ep1-kit.mjs "$VERSION" "$RUNNER_TEMP/ep1"
-          cd "$RUNNER_TEMP/ep1"
-          name="Nostalgia-EP1-$VERSION-Alpha"
-          python3 -m zipfile -c "../dist/$name.zip" "$name"
-          cd ../dist
-          sha256sum "$name.zip" >> SHA256SUMS
+      - name: Prepare internal firmware data for both desktops
+        run: python3 tools/release/spectra-payload.py "$RUNNER_TEMP/dist/Nostalgia-OM3-$VERSION.zip"
       - uses: actions/upload-artifact@v6
         with:
-          name: fork-patch-kit
-          path: ${{ runner.temp }}/dist/
+          name: spectra-firmware-data
+          path: spectra/src-tauri/target/om3.zip
+          retention-days: 1
           if-no-files-found: error
+
+  build-spectra:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x64
+          - os: macos-15
+            platform: macos-universal
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: spectra
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: spectra-firmware-data
+          path: spectra/src-tauri/target
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: spectra/package-lock.json
+      - run: rustup default stable
+      - run: npm ci
+      - name: Build Windows portable app
+        if: runner.os == 'Windows'
+        run: |
+          npm run package:win
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath src-tauri/target/release/spectra.exe -Destination "$env:RUNNER_TEMP/Spectra-windows-x64.exe"
+      - name: Build macOS universal app
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm run package:mac
+          bash scripts/archive-mac.sh "$RUNNER_TEMP/Spectra-macos-universal.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: spectra-${{ matrix.platform }}
+          path: ${{ runner.temp }}/Spectra-${{ matrix.platform }}.*
+          if-no-files-found: error
+          compression-level: 0
 
   publish:
     if: github.event_name == 'push' && github.repository == 'SengokuCola/Nostalgia-OM'
-    needs: [build, build-looklab]
+    needs: [build, build-spectra]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: fork-patch-kit
+          name: spectra-macos-universal
       - uses: actions/download-artifact@v7
         with:
-          name: looklab-windows-x64
+          name: spectra-windows-x64
       - uses: actions/checkout@v6
         with:
           path: source
           persist-credentials: false
-      - name: Publish fork prerelease
+      - name: Publish versioned release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           VERSION=${TAG#fork-}
-          mv LookLab-windows-x64.exe "LookLab-$VERSION-Windows-x64.exe"
-          sha256sum "LookLab-$VERSION-Windows-x64.exe" >> SHA256SUMS
+          mv Spectra-windows-x64.exe "Spectra-$VERSION-Windows-x64.exe"
+          mv Spectra-macos-universal.zip "Spectra-$VERSION-macOS-Universal.zip"
+          sha256sum "Spectra-$VERSION-Windows-x64.exe" "Spectra-$VERSION-macOS-Universal.zip" > SHA256SUMS
           sha256sum -c SHA256SUMS
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $VERSION already exists."
             exit 0
           fi
-          awk -v heading="## Nostalgia-OM $VERSION " '
-            index($0, heading) == 1 { found=1; next }
+          awk -v heading="## Nostalgia-OM $VERSION" '
+            ($0 == heading || index($0, heading " ") == 1) { found=1; next }
             found && /^## / { exit }
             found { print }
           ' source/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" "Nostalgia-OM3-$VERSION.zip" "Nostalgia-EP1-$VERSION-Alpha.zip" "LookLab-$VERSION-Windows-x64.exe" SHA256SUMS \
-            --verify-tag --prerelease --title "Nostalgia-OM $VERSION · OM-3 Beta / E-P1 Alpha" \
+          release_flags=(--prerelease)
+          if [[ $VERSION =~ ^v0\.9\.[0-9]+$ ]]; then
+            release_flags=()
+          fi
+          gh release create "$TAG" "Spectra-$VERSION-macOS-Universal.zip" "Spectra-$VERSION-Windows-x64.exe" SHA256SUMS \
+            --verify-tag "${release_flags[@]}" --title "Nostalgia-OM $VERSION · OM-3 / E-P1 Alpha" \
             --notes-file "$RUNNER_TEMP/notes.md"
-
-  build-looklab:
-    name: Build LookLab (Windows x64 portable exe)
-    if: github.repository == 'SengokuCola/Nostalgia-OM'
-    runs-on: windows-2022
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: webapp
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: webapp/package-lock.json
-      - name: Set up Rust
-        run: rustup default stable
-      - name: Install LookLab dependencies
-        run: npm ci
-      - name: Build LookLab portable executable
-        run: npm run package:win
-      - name: Collect the Windows executable
-        shell: pwsh
-        run: |
-          $exe = 'src-tauri/target/release/looklab.exe'
-          if (-not (Test-Path -LiteralPath $exe)) {
-            throw "Expected LookLab portable executable at $exe"
-          }
-          $assets = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'looklab-assets')
-          Copy-Item -LiteralPath $exe -Destination (Join-Path $assets.FullName 'LookLab-windows-x64.exe')
-      - uses: actions/upload-artifact@v6
-        with:
-          name: looklab-windows-x64
-          path: ${{ runner.temp }}/looklab-assets/
-          if-no-files-found: error
-          compression-level: 0

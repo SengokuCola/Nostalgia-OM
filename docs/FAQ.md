@@ -54,8 +54,8 @@ COLOR) to put it back.
 
 ### Can I use my own presets or LUTs?
 
-Yes, as a starting point, in LookLab. Choose **From LUT / preset…** and pick a `.cube`
-LUT or a Lightroom preset (`.xmp` or the older `.lrtemplate`). LookLab finds the camera settings that come
+Yes, as a starting point, in Spectra. Choose **From LUT / preset…** and pick a `.cube`
+LUT or a Lightroom preset (`.xmp` or the older `.lrtemplate`). Spectra finds the camera settings that come
 closest, shows your grade and the film side by side, and says how close they are. It's an approximation: the camera
 has 12 colour sectors, a tone curve, a WB shift and split toning, while a LUT can do much more. LUTs made for Log
 video are flagged, since they're far too strong on a photo. Your file stays on your computer.
@@ -64,11 +64,11 @@ You can also have an AI assistant build a look from a photo you like with [these
 
 ### Can I share films?
 
-Yes. Send a `LOOKS.BIN`, or use **Share** in LookLab to send a link. Copying a `LOOKS.BIN` onto a card
+Yes. Send a `LOOKS.BIN`, or use **Share** in Spectra to send a link. Copying a `LOOKS.BIN` onto a card
 replaces all the films on that camera, in every mode including the custom modes (from v0.29 when the camera never had
 that set; it keeps the selection and Extras).
 
-From v0.27 a JPEG taken on a FILM carries the film too: whoever has the photo can open it in LookLab
+From v0.27 a JPEG taken on a FILM carries the film too: whoever has the photo can open it in Spectra
 (**Open...**) and get the film. Sites can read it with the [developer kit](../devkit/photo-code/).
 
 ### Does grain slow the camera down?
@@ -107,7 +107,7 @@ the films as built. Assign your custom modes once after updating to v0.29.5.
 The camera holds one set of 20 films for all modes, so a custom mode keeps which films it uses, not a set of its own.
 A new `LOOKS.BIN` replaces the films in every mode, custom modes included: each mode stays on the same film numbers,
 picture mode and Save Settings, a film the new set changed comes in as built, and your changes to the films that stayed
-the same are kept. To give custom modes different films, put them all in one set of 20 (LookLab) and assign each
+the same are kept. To give custom modes different films, put them all in one set of 20 (Spectra) and assign each
 custom mode the ones it uses.
 
 ### Do I still need to half-press after switching on?
@@ -125,7 +125,7 @@ camera's memory, not the card.
 Half-press the shutter once after switching on: that's when the films load. (With no card in the camera, v0.29 never
 loaded them: update to v0.29.1.) The first time with v0.29 (or after a
 Reset in the camera's menu), check that `OM3MOD/LOOKS.BIN` is on the card (step 3 of the [install guide](INSTALL.md#step-3-copy-the-files-to-the-sd-card))
-and is exactly 1,632 bytes; if not, download it again, or save it again from LookLab. Then check the update
+and is exactly 1,632 bytes; if not, download it again, or save it again from Spectra. Then check the update
 really went on: v0.27 adds rows called CRT, ART, COLOR and MONO to the camera's Button Function menu. If they aren't
 there, flash again (install step 4). Still no films? Send us a [debug log](https://github.com/androidfanman/caduceus-om3/tree/main/debug-log).
 

@@ -65,7 +65,7 @@ fs_diag_text:
  .endif
  LGS sb_diag_label
  mov sb_diag_fields,a2
- mov 7,d3
+ mov 10,d3
  mov 1,d2
  call fs_diag_words,[d2,d3,a2,a3],24
  LGS fs_diag_title
@@ -168,6 +168,11 @@ fs_diag_text:
  mov (EYE_WORD),d0
  call lg_h,[],0
  LGN
+ LGS fs_telem_label
+ mov UI_TELEM,a2
+ mov 4,d3
+ clr d2
+ call fs_diag_words,[d2,d3,a2,a3],24
  /* Take a consistent copy of all four last-active snapshots. Limit the lock
   * to the copy; CADLOG formatting runs outside the critical section. */
  clr d0
@@ -287,8 +292,8 @@ fs_diag_display:
 fs_diag_states:
  .long FS_ON,FS_CHECKED,FS_FRAMES,FS_OWNER,FS_OWNER+4,FS_EPOCH,FS_BUSY,FS_LAST
 sb_diag_fields:
- .long sb_enabled+0x40000000,SB_JOBS,SB_DRIVE,sb_produced+0x40000000,SB_CONSUMED,SB_REFUSED,SB_RESULT
-sb_diag_label: .asciz "\r\nBEEP on jobs drive queued consumed refused lastResult: "
+ .long sb_enabled+0x40000000,SB_JOBS,SB_DRIVE,sb_produced+0x40000000,SB_CONSUMED,SB_REFUSED,SB_RESULT,SB_WAV_PTR,SB_WAV_LEN,SB_WAV_HITS
+sb_diag_label: .asciz "\r\nBEEP on jobs drive queued consumed refused lastResult wavPtr wavLen wavHits: "
 .balign 4
 zaf_hook_fields:
  .long PH_MODE,ZAF_LV_CNT,ZAF_ENG_CNT,ZAF_LLK1_CNT,ZAF_CAP_CNT,ZAF_DISP_CNT,ZAF_LPOS_CNT,ZAF_LUT_CNT
@@ -393,6 +398,7 @@ fs_active_copy: .space 624,0
 
 fs_th_tft_label: .asciz "TH_TFT mask fmt resize fromXY area src dst toXY fitXY size aspect: "
 fs_th_evf_label: .asciz "TH_EVF mask fmt resize fromXY area src dst toXY fitXY size aspect: "
+fs_telem_label:  .asciz "TELEM batt_bt_wifi foc_rem i39w0 i39w1: "
 .balign 4
 fs_th_copy: .space 88,0
 .set FS_TH_COPY,fs_th_copy+0x40000000

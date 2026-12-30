@@ -15,7 +15,7 @@ import {selectedExif} from './exif.mjs';
 import {applicationProbe} from './boot.mjs';
 
 const {EP1_V26:stock,OM3_EMU} = process.env;
-const ids = [...filmIds,350,368,451,419,418,421,422,534,535,537,586,408,590,587,407,456,457,636,637,638];
+const ids = [277,278,350,368,451,419,418,421,422,534,535,537,586,408,590,587,407,456,457,636,637,638];
 const languages = ['zh-CN','zh-TW'];
 
 function verifyGlyphs(before,after,language) {
@@ -51,7 +51,7 @@ function verifyGlyphs(before,after,language) {
       }
     }
   }
-  const chars=language==='zh-CN'?'峰值斑马纹':'峰斑馬紋';
+  const chars=language==='zh-CN'?'峰值斑马纹胶盒':'峰斑馬紋膠卷盒';
   assert.deepEqual(added.sort(),[...chars.repeat(2)].sort());
   return count;
 }
@@ -102,8 +102,8 @@ test('a packed E068 build draws both sizes and selects films after reset in both
     for (const language of languages) {
       const b=bank(blocks[1],language), tc=language==='zh-TW';
       const label=id=>b.read(id).map(r=>r.text).join('');
-      assert.deepEqual([368,451,419,418,534,535,537,587].map(label),[
-        '影像模式',tc?'峰值對焦 (MF)':'峰值对焦 (MF)',tc?'峰值強度':'峰值强度',tc?'斑馬紋':'斑马纹',
+      assert.deepEqual([278,368,451,419,418,534,535,537,587].map(label),[
+        tc?'膠卷盒':'胶卷盒','影像模式',tc?'峰值對焦 (MF)':'峰值对焦 (MF)',tc?'峰值強度':'峰值强度',tc?'斑馬紋':'斑马纹',
         'XPAN','21:9','5:4','EP1 LAB']);
       for (const large of [false,true]) {
         const commands=measureMenu({blocks,core,language,large},ids);
@@ -118,7 +118,7 @@ test('a packed E068 build draws both sizes and selects films after reset in both
       assert.equal(camera.language.loaded,true);
       assert.equal(camera.guiQueue.pictureMode?.open,true,camera.reason);
       assert.deepEqual(camera.guiQueue.pictureMode.writes.map(w=>w.value),[1,12]);
-      assert.equal(activeLabel(core.mem,59),(tc?'電影':'电影')+' CINE 800');
+      assert.equal(activeLabel(core.mem,59),tc?'針孔相機效果':'针孔相机效果');
       const lut=Buffer.alloc(722);
       lut.write('LUT1');
       lut.writeUInt16LE(32,6);
@@ -126,7 +126,7 @@ test('a packed E068 build draws both sizes and selects films after reset in both
       const looks=[lut,null,null,null,null,null];
       const menu=await ui({blocks,core,language,looks,keys:['fn','right','ok']});
       assert.equal(menu.partial.status,'passed',menu.reason);
-      assert.equal(menu.state.name,'柔光 PRO-MIST');
+      assert.equal(menu.state.name,'柔焦效果');
       assert.ok(menu.overlay.peaking && menu.overlay.zebra);
       const preview=tone({blocks,core,language,looks,sd:menu.sd});
       assert.equal(preview.slots[0].origin,'SD');

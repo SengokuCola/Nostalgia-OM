@@ -3,7 +3,7 @@
 Upstream: flatpanda/om-emu, MIT, pinned by om-emu.pin. This local overlay does not
 change the upstream revision or publish anything. camera-fidelity.patch and its
 SHA256 manifest are part of this firmware checkout. research/setup.sh applies it;
-tools/test/emu_test.py refuses a missing or changed overlay before any tests.
+tests/emu_test.py refuses a missing or changed overlay before any tests.
 Manual install/check: `python3 tools/emulator/camera_fidelity.py EMU_ROOT --apply`.
 Repeated application is a no-op; unexpected edits/base revisions are refused.
 Hashes normalize CRLF to LF for Windows checkouts. Review/regenerate the overlay
@@ -50,7 +50,7 @@ queue coverage remains in the separate existing cadence test.
 
 `OM_EMU_MODEL=E147 node EMU_ROOT/emu/checks/check_camera_layout.mjs` runs14 display
 cases with the private stock firmware already unpacked by setup.
-`python3 tools/test/emu_test.py BUILD --only camera-log-layout-and-refresh-replay`
+`python3 tests/emu_test.py BUILD --only camera-log-layout-and-refresh-replay`
 runs the compositor and608/882 stress, storing logs and camera-replay-results.json.
 It is included in the full suite (32 tests). Use the tested screen-test3 firmware
 or later; this work changes emulator/tests, not the SD firmware.

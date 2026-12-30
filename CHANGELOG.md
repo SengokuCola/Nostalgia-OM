@@ -1,8 +1,65 @@
 # Changelog
 
-What changed in each version of Caduceus for OM-3, newest first. To install or update, follow the
-[install guide](docs/INSTALL.md). When you update, always copy the new `GUIDES.BIN` with the firmware, and keep your
-`LOOKS.BIN`, `EDITS.BIN` and `BUNDLES.BIN` (from v0.29 only the firmware: the rest is built in or kept in the camera).
+## Nostalgia-OM v0.9.0
+
+**从 v0.8.0 升级**，OM-3 可以直接向 iPhone 隔空投送照片。物理胶卷增加高清拍后预览，每卷可以记住自己的白平衡，电子快门支持自定义音效。原来的 LookLab 工作台更名为 **Spectra**。E-P1 仍为独立的 Alpha 版本。
+
+### 升级前先看
+
+- **OM-3** 在 Spectra 中使用内置补丁和原厂 1.1 底版，可自动下载底版。先备份 SD 卡及个人配方，在电脑上保留 `restore/` 中的原厂恢复文件。
+- **机身和卡上模块要一起更新。** 将 `DCOLYMP/E1479999.BIN` 写入卡中，合并 `OM3MOD/`，配套更新 `GUIDES.BIN`、`LABELS.BIN`、`TONES.BIN`、`A53BENCH.DAT`、`S2SHIFT.DAT` 和新增的 `AIRDROP.DAT`。升级后请保留卡上的模块。旧版安装器可能漏装 AirDrop。
+- **保留个人胶卷**。安装器检测到已有配方时会保留原有胶卷库。想使用新版标准卷组，请先导出自己的配方，再单独写入新卷组。不要用整个默认目录覆盖个人文件。
+- **E-P1** 在 Spectra 中选择原厂 1.4 或 BODY 2.6 底版，输出 `DCOLYMP/E0689999.BIN`。两款机身的升级文件不能混用。
+
+### OM-3 · AirDrop 隔空投送
+
+- 在设置的 **Wi-Fi 按钮** 中选择 AirDrop 或原版 Wi-Fi。选择只会保存设置。回到拍摄画面，点 Wi-Fi 图标才会打开图库。标准配色和经典黑红界面均支持。
+- 图库按时间从新到旧显示最多 72 张 JPEG，每页 4×3。按 **OK** 勾选一张或多张，按 **INFO** 选择接收设备，在 iPhone 上接受。接收端需开启 Wi-Fi、蓝牙并允许隔空投送。发送原尺寸 JPEG，暂不传输 ORF 或视频。
+- 可以保持家庭 Wi-Fi 连接。相机会根据手机实际分配的时隙合并连续发送窗口，在较长空档预读下一张照片，并利用 TCP 选择性确认（SACK）定位需要补发的数据。
+- 持续低速时显示提速建议，速度恢复后自动隐藏。仅有 1 个可用时隙时，持续 3 秒后提示。有 2–4 个时隙时，需持续 5 秒且当前和区间速度均低于 150 KB/s 才提示。可先暂停占网应用，或在控制中心断开当前网络，保持 Wi-Fi 和蓝牙开启。
+- 每次启动无线会话时生成临时客户端证书。完成页显示传输结果，诊断数据自动写入 `OM3MOD/ADDIAG.TXT`。排查问题时请按 **MENU** 返回拍摄画面后再关机，保留日志即可，无需拍屏。
+
+### OM-3 · 胶卷、显影与白平衡
+
+- **拍后预览更清晰。** 负片浮现阶段沿用 320×240 动画，光带扫过时逐步显示高清成片。后屏以 800×600 居中显示完整的 4∶3 画面，电子取景器以 1024×768 显示。旧版暗房引擎仍使用小图预览。
+- **物理卷提前准备。** 进入拍摄取景后，如果上次启用的物理卷与卡上记录匹配，相机会在后台提前唤醒显影引擎。首次半按快门时仍会核对当前胶卷。
+- **每卷记住白平衡。** 浏览胶卷时保持当前白平衡，按 OK 或半按快门确认选卷后才载入该卷的设置。修改静态照片白平衡模式或自定义色温后，换卷再换回来会恢复之前的选择。关闭胶卷时恢复本次启用胶卷前的机身白平衡。
+- **白平衡微调独立保存。** 每卷的 A–B 和 G–M 偏移可分别在 −7 至 +7 之间设置，拍摄时只应用一次。关闭胶卷补偿后使用机身偏移。机身各白平衡模式的微调和视频白平衡独立保留。
+- **更新默认 20 卷。** 第 12–17 卷依次为 Sunlit Foliage、Roland Violet、Pro 400H、Pro 160S、Fuji C200 和 Vision3 500T。Reala Ace、NHG II 800 和 Superia 400 退出默认卷组。新卷组含 18 个物理卷，第 12、13 卷使用机身配方。
+- **初始色温可编辑。** Portra 400 默认 5200 K，Gold 200 为 5500 K，Pro 400H 为 5600 K，Vision3 500T 和 CineStill 800T 为 3200 K。旧配方未记录白平衡模式时使用自动白平衡。
+- 沿用 v0.8.0 的日期后背操作。在胶卷盒选中带彩虹条的物理卷，短按 **INFO** 切换日期后背，按 **OK** 确认。长按 **OK** 仍用于开关胶卷滤镜。
+
+### OM-3 · 快门音与取景操作
+
+- 新增 **电子快门音** 和 **快门音量**。在拍摄菜单 1 的「驱动模式」中可关闭声音，或选择音效 1–3，音量分 6 档。默认关闭音效，初始音量为第 4 档。相机在空闲时预加载选中的音效。
+- 在 Spectra 打开 **快门音效**，选择内置预设或导入音频，试听后将生成的 `SHUTTER1.WAV`、`SHUTTER2.WAV` 或 `SHUTTER3.WAV` 放入 `OM3MOD/` 对应槽位。
+- **显示风格由三种精简为两种**，保留标准配色和经典黑红，移除拟物胶片。调整经典黑红取景布局、对焦框及后屏与取景器的显示切换。支持触摸右下角 OK 区域打开 3×6 超级控制面板，轻触顶部黑条关闭。
+
+### OM-3 · 修复与行为变化
+
+- **回放胶卷标识**。单张回放时优先读取照片自身记录的胶卷编号，避免更换胶卷后旧照片跟着显示当前卷号。
+- **裁切与放大对焦**。修正 5∶4、XPan、21∶9 下放大对焦和手动对焦辅助的取景区域，校正画幅菜单的输出尺寸。调整模式拨盘切换后的画幅恢复，避免旧比例覆盖自定义模式的设置。
+- **颗粒与连拍**。修复启用胶片颗粒后，低 ISO 处理选择驱动优先时连拍可能关机的问题。受影响的拍摄改用细节优先处理。
+- **ART 包围曝光兼容性**。为避免胶片颗粒与包围曝光组合导致重启，ART BKT 列表移除 COLOR 1–4。拍摄时会清除旧的 COLOR 勾选，其他已选艺术滤镜保留。
+- **曲线导入**。如果新 `CURVES.BIN` 与当前胶卷全部不匹配，保留机身已有曲线，避免被无关卷组覆盖。
+
+### Spectra · 网页与桌面工作台
+
+- v0.8.0 的 LookLab 统一更名为 **Spectra**。更新暗房工作区、图库、胶卷编辑和写卡入口。Windows x64 和 macOS 通用版均免安装，内置 OM-3 和 E-P1 补丁，取消两个独立工具包。
+- 新增 **数据目录**，可管理配方、图库索引、缩略图缓存和备份。桌面端首次启动且新库为空时，复制旧版数据与存储配置，保留原目录。网页版可在支持的浏览器中绑定本地文件夹，同一网站下继续识别已有图库和目录授权，浏览器可能要求重新授权。
+- 物理胶卷编辑器可设置机身初始白平衡。新增电子快门音效编辑器，支持导入音频、波形预览、试听和 WAV 导出。
+- OM-3 安装流程统一校验机身包和六个配套系统文件，支持更新已有卡并保留个人配方。桌面版可直接写卡，网页版请使用导出功能。
+- 提供独立的离线参考图生成工具，其他相机项目可复用 Spectra 的物理胶片引擎，无需启动桌面或网页工作台。
+
+### E-P1 · Alpha
+
+从 Spectra 的 E-P1 入口生成刷机包。与 v0.8.0 相比，随包提供的 E-P1 机身补丁仅更新版本字段，补丁操作和目标固件哈希相同。已安装上一版的用户无需为此次改名重新刷机。AirDrop、物理暗房高清预览和自定义电子快门音仅适用于 OM-3。
+
+### 验证范围与已知问题
+
+已完成全新检出构建、OM-3 固件重建与安装回读、Spectra 网页及 Windows 打包、胶片像素与预览对照。无线接收兼容性、传输后退出、胶卷盒超级控制面板及触摸返回仍待真机复核。实际传输速度随手机网络占用和无线环境变化。
+
+此前有 4 项固件静态检查和 2 项胶卷盒模拟器测试未通过，关闭 AirDrop 的对照版本也出现同类失败。本轮全新构建未重跑这 6 项。
 
 ## Nostalgia-OM v0.8.0 - 2026-12-14
 
@@ -598,7 +655,7 @@ sd4).
 **Firmware**
 - **Films load at power-on:** the card files load by themselves a moment after the camera starts; no half-press
   first. Live view and the labels follow as soon as they are loaded. A half-press or OK still loads them too.
-  From [fernandezk26](https://github.com/fernandezk26/camera-stuff)'s fork (the loader task); see [docs/SD_LOADER.md](docs/SD_LOADER.md).
+  From [fernandezk26](https://github.com/fernandezk26/camera-stuff)'s fork (the loader task); see [research/archive/sdload/README.md](research/archive/sdload/README.md).
 - **Super control panel:** the dials on the Picture Mode cell step COLOR 1–4, then FILM 1–20 (and back round); the
   cell and the title follow.
 - **Fix: Film Grain with RAW+JPEG froze the camera** after the photo (v0.25 to v0.26.1). A RAW+JPEG photo develops a

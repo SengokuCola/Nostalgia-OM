@@ -1,6 +1,6 @@
 # ORF 胶片色彩显影
 
-从项目根目录运行。此工具以原始分辨率输出 sRGB 的 TIFF、PNG 或 JPEG，直接读取 LookLab 的胶片库及项目的相机标定数据。
+从项目根目录运行。此工具以原始分辨率输出 sRGB 的 TIFF、PNG 或 JPEG，直接读取 Spectra 的胶片库及项目的相机标定数据。
 
 ```powershell
 python -m pip install -r tools/raw_film/requirements.txt
@@ -37,4 +37,4 @@ TIFF 默认 16 位，PNG 默认 8 位，两者均可用 `--bits 16` 或 `--bits 
 
 **`--finish`** 依序应用胶卷设置的锐化、颗粒和红晕。锐化使用项目测量的亮度边缘响应。彩色颗粒使用固件 G6 的颗粒图案，按传感器尺寸缩放，并使用固定种子以便重现。红晕按 64 个相机像素为一格统计高光溢出并进行两级模糊，依照机身的明亮画面覆盖率规则淡出。处理过程中底图保持浮点精度。JSON 中的 `spatial_settings` 和 `omitted_spatial_settings` 记录本次选择。
 
-**JPEG 对照**可以将同一场景的中性 JPEG 传入相同命令。它会先读取内嵌 ICC、处理 EXIF 方向，再将显示 RGB 转回线性数值，应用同一套曝光和胶片参数。固定色温在 JPEG 上沿用 LookLab 的 5300 K 日光假设。已带 Caduceus 胶片码的机身 JPEG 会被识别，保留为直出对照。输入、输出和报告请使用不同文件名。
+**JPEG 对照**可以将同一场景的中性 JPEG 传入相同命令。它会先读取内嵌 ICC、处理 EXIF 方向，再将显示 RGB 转回线性数值，应用同一套曝光和胶片参数。固定色温在 JPEG 上沿用 Spectra 的 5300 K 日光假设。已带 Caduceus 胶片码的机身 JPEG 会被识别，保留为直出对照。输入、输出和报告请使用不同文件名。

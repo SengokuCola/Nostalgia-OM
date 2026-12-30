@@ -4,12 +4,12 @@ const base=0x6f191420,entry=0x6f1b5000,end=0x6f1b5f00;
 const tables=entry+0x200,atlas=0x6f334400;
 const hex=x=>'0x'+x.toString(16);
 
-// Type-1 header and pointer to the row offsets, then (byte, shift) for
-// each column. The two sentinel entries end a row and the whole image.
+// Type-7 (8-bit indexed) header and pointer to the row offsets, then (byte, shift)
+// for each column. Two sentinel entries end a row and the whole image.
 function samples(size,addr){
   const rows=8+size*2+2;
   const data=Buffer.alloc(rows+size*2+2,255);
-  data.writeUInt32LE(1<<24|(size-1)<<12|(size-1),0);
+  data.writeUInt32LE(7<<24|(size-1)<<12|(size-1),0);
   data.writeUInt32LE(addr+rows,4);
   for(let i=0;i<size;i++){
     const src=Math.floor((i+0.5)*48/size);
@@ -21,7 +21,7 @@ function samples(size,addr){
 }
 
 export function importArtOps(blocks,compile){
-  const big=samples(56,tables),small=samples(44,tables+big.length);
+  const big=samples(48,tables),small=samples(32,tables+big.length);
   // Film Box rows start at +76 and each contains a 4-byte ID field
   // and five descriptors (rail, previous, current, next, count).
   const symbols=[

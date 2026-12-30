@@ -20,7 +20,7 @@ function readImage(image) {
   if (hash === STOCK) return { bytes, hash, version: '1.1' };
   const build = JSON.parse(readFileSync(resolve(dirname(image), 'build.json'), 'utf8'));
   if (bytes.length !== MAIN_SIZE || build.main_sha256 !== hash) throw Error('E147 build.json main_sha256 mismatch');
-  // Match tools/test/emu_test.py's lg_wk task for builds with the debug logger.
+  // Match tests/emu_test.py's lg_wk task for builds with the debug logger.
   // Never add arbitrary unmodelled tasks encountered during boot.
   const elf = resolve(dirname(image), 'p.elf');
   let logger = null;

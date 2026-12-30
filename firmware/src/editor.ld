@@ -53,6 +53,8 @@ SECTIONS {
   .hook_fb_touch 0x611998f1 : { *(.hook_fb_touch) }
   .hook_fb_key 0x610b9fdb : { *(.hook_fb_key) }
   .hook_sb_done 0x6054c30f : { *(.hook_sb_done) }
+  .hook_sb_wav  0x6017bb1a : { *(.hook_sb_wav) }
+  .hook_sb_vol  0x60449f2a : { *(.hook_sb_vol) }
   .hook_af_write 0x609a0e4f : { *(.hook_af_write) }
   .hook_zaf_lv 0x609ed0d4 : { *(.hook_zaf_lv) }
   .hook_zaf_eng 0x60902150 : { *(.hook_zaf_eng) }
@@ -84,6 +86,9 @@ SECTIONS {
   .hook_crk     0x6111341e : { *(.hook_crk) }   /* crop round 9c: the single frame's info build, after its label code */
   .hook_crq     0x60c7c18a : { *(.hook_crq) }   /* crop round 10: the play component's record-mode lookup (reads only) */
   .hook_crr     0x611133cd : { *(.hook_crr) }   /* crop round 10: SimplePlayCommon's quality lookup */
+  .hook_cz1     0x60c15483 : { *(.hook_cz1) }   /* #97: live view zoom, getZoomArea's ratio read (Magnify) */
+  .hook_cz2     0x60c13f97 : { *(.hook_cz2) }   /* #97: the same read in adjustZoomFrameLimitPos */
+  .hook_cz3     0x611f965a : { *(.hook_cz3) }   /* #97: the Image Aspect screen's size record lookup */
   .hook_shutter 0x60415216 : { *(.hook_shutter) }
   .ext1         0x6031e910 : { *(.ext1) }
   .ext4         0x60a8f088 : { *(.ext4) }
@@ -97,6 +102,8 @@ SECTIONS {
   .hook_wl      0x604b8d91 : { *(.hook_wl) }
   .hook_trs     0x604cf156 : { *(.hook_trs) }
   .hook_trl     0x604cf1a4 : { *(.hook_trl) }
+  .hook_dp1     0x6054fffd : { *(.hook_dp1) }     /* #91: the per-photo Detail / Drive Priority choice (development parameters +323) */
+  .hook_dp2     0x60558041 : { *(.hook_dp2) }     /* #91: the same choice for capture+7482 */
   .hook_tone    0x605197d7 : { *(.hook_tone) }
   .hook_fx      0x60555e50 : { *(.hook_fx) }
   .hook_lv      0x6046b8bb : { *(.hook_lv) }
@@ -238,11 +245,15 @@ malloc        = 0x60024068;
 free          = 0x6002409a;
 LOCK          = 0x60075f73;   /* v0.28 halation: as the code block's xb_open */
 UNLOCK        = 0x60075fbc;
+AB_GET        = 0x6041a1f9;   /* #114 abkt.s: a setting's value by index (d0 id, d1 index, a0 store), `call ...,[],4` */
+AB_SET        = 0x60063431;   /* #114 abkt.s: the camera's setter (d0 id, d1 index, a0 store, a1 value), `call ...,[d2,d3,a2,a3],40` */
 WINMAP        = 0x60071018;
 FLUSH         = 0x60070e69;
 RES_SZ        = 0x601d7546;   /* better grain g1: the grain tile's size (resource 0x8001) */
 RES_LD        = 0x604ce6c9;   /* its load into the texture builder's buffer */
 TLD_BACK      = 0x604cf1a9;   /* after that call in the builder 0x604cf0b9 */
+FD_DEC        = 0x6055aa5c;   /* #91: the camera's per-photo choice, a0 = request -> 1 Detail processing, 0 Drive Priority's */
+FD2_BACK      = 0x60558046;   /* #91: after its call at 0x60558041 */
 OS_FOPEN      = 0x608d4d22;
 OS_FCLOSE     = 0x608d4d2b;
 OS_FSEEK      = 0x608d4fb1;
@@ -379,6 +390,7 @@ cr_ef         = 0x60060eff;         /* the store write's first call (replayed by
 cr_sin_back   = 0x6006118b;
 cr_sb_back    = 0x60061214;
 cr_pbk1_back  = 0x61113424;         /* crop round 9b: SimplePlayCommon after mov (2844,sp),d2; mov 78,a0 */
+ex_tag        = 0x6042f92e;         /* #93: the shown photo's Exif tag text (d0 group, d1 tag, a0 copy to / 0, a1 its size) -> a0 */
 cr_pq_back    = 0x60c7c18f;         /* crop round 10: the record-mode lookup after its first three */
 cr_pqg_back   = 0x611133d5;         /* crop round 10: SimplePlayCommon's call 0x6110130d */
 cr_lr_j       = 0x60bf2d2b;         /* the live view ratio switch: mov d0,(28,sp) (the height) */
@@ -386,6 +398,11 @@ cr_rc_j       = 0x60c0d35f;         /* ratioToConvertSize: mov d0,(4,a1); retf [
 cr_oa_j       = 0x60c14b95;         /* getOutputAspect: mov d0,(16,sp) */
 cr_spec_back  = 0x611cb253;         /* crop round 3: after the screen spec's ratio byte */
 cr_dhm_back   = 0x60dc4bb7;         /* crop round 5: Set_Histogram_CalcMode after its entry */
+cr_gar        = 0x60c14644;         /* #97: CapThr_ThroughImage::getAspectRatio (Image Aspect as it is; 10 / 1 / 3 in video) */
+cr_za1_back   = 0x60c15488;         /* #97: getZoomArea after its getAspectRatio call */
+cr_za2_back   = 0x60c13f9c;         /* #97: adjustZoomFrameLimitPos after the same call */
+cr_szt        = 0x61577278;         /* #97: the Image Aspect screen's size records (5 x 266 B: 4:3, 16:9, 3:2, 1:1, 3:4) */
+cr_szb        = 0x611f9660;         /* #97: its record loop after `add cr_szt,a1` (movhu (a1),d0: the record's ratio) */
 
 cap_lock      = 0x60075f73;
 cap_unlock    = 0x60075fbc;
@@ -406,6 +423,11 @@ dcffnode_get = 0x608b4b5a;
 dcfnum_exec = 0x608b7dd1;
 sb_sound_route = 0x6041aeae;
 sb_shutter_sound = 0x60449dbb;
+sb_play_raw = 0x60448d20;
+sb_sound_stop = 0x60448f4c;
+sb_wav_stock_resume = 0x6017bb25;
+sb_wav_custom_join = 0x6017bb75;
+sb_vol_resume = 0x60449f33;
 sget = 0x60419315;
 dr_stock_abs = 0x60306c12;
 dr_stock_sync = 0x603076bc;
@@ -444,3 +466,10 @@ a53_isc_attach = 0x6004cf97;
 a53_isc_detach = 0x6004cfa1;
 a53_sget_inner = 0x6041931e;
 a53_sget_ret   = 0x6041931b;
+
+PROVIDE(wifi_pw_module_on  = 0x61825592);
+PROVIDE(wifi_pw_module_off = 0x618255dd);
+PROVIDE(wifi_pw_dv_on      = 0x61825628);
+PROVIDE(wifi_pw_dv_off     = 0x61825673);
+PROVIDE(wifi_pw_sdio_on    = 0x618256be);
+PROVIDE(wifi_pw_sdio_off   = 0x61825709);

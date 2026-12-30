@@ -28,7 +28,7 @@ def run(emu, build, out, looks):
     sy = elf_symbols(build / 'p.elf')
     xb = elf_symbols(build / 'xb10000000.elf')
     target = f"W(P+{sy['XPTR']})+{xb['xb_gs'] - 0x10000000}"
-    photo = Path(__file__).parents[2] / 'webapp/public/samples/meadow.jpg'
+    photo = Path(__file__).parents[2] / 'spectra/public/samples/meadow.jpg'
     w, h = 160, 96
     with Image.open(photo) as image:
         rgb = np.asarray(image.resize((w, h)).convert('YCbCr'), dtype=np.uint16)

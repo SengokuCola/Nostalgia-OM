@@ -1,9 +1,9 @@
 // One before / after pair per Picture Mode setting, rendered with LookLab's preview code on a neutral look
 // (no film), so only that setting changes. make.sh runs it:
-//   cd webapp && npx vite-node ../research/showcase/demos.ts -- RAW_DIR   (writes RAW_DIR/demo/<id>-a / -b .rgba)
+//   cd spectra && npx vite-node ../research/showcase/demos.ts -- RAW_DIR   (writes RAW_DIR/demo/<id>-a / -b .rgba)
 import fs from 'node:fs';
-import { renderLook } from '../../webapp/src/preview';
-import { blankLook, type Look } from '../../webapp/src/pack';
+import { renderLook } from '../../spectra/src/preview';
+import { blankLook, type Look } from '../../spectra/src/pack';
 const dir = process.argv[process.argv.length - 1];
 fs.mkdirSync(`${dir}/demo`, { recursive: true });
 const load = (n: string) => { const d = JSON.parse(fs.readFileSync(`${dir}/${n}.rgba.json`, 'utf8')); return { width: d.w, height: d.h, data: new Uint8ClampedArray(fs.readFileSync(`${dir}/${n}.rgba`)) }; };

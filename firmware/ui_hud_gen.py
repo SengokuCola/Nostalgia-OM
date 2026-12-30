@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""High-DPI Dual-Style Camera UI Asset & RLE Canvas Generator (`ui_hud_gen.py`).
-
-Generates `ui_hud_assets.inc` for `.ext13` (~24 KB total):
-  1. Two 32-entry VSC `OSD1` YCbCr+Alpha palettes (`indices 48..79`, `(tra<<24)|(Cr<<16)|(Cb<<8)|Y`):
-       - `hud_pal_leica`: Wetzlar Minimalist (`#0A0A0C`, `#E2001A`, `#28CD56`, 38%/68%/13% alpha layers, AA ramps)
-       - `hud_pal_film`:  Tactile Mechanical Film (`#1C1E1A` vulcanite, `#C4C5B8` titanium, `#9A7B42` brass,
-                          `#85E085` Zuiko green, `#E04F2E` cinnabar, `#FFDCA2` 2700K tungsten, frosted cutouts)
-  2. Six lossless PackBits + Row-Repeat Byte-RLE `OSD1` base canvases:
-       - `hud_s1_lv_rle`       (900x600): Style 1 Rear LCD Live View (`800x600` clean 4:3 + `100x600` Right Tower)
-       - `hud_s1_mat_rle`      (900x600): Style 1 Rear LCD `2x4` Quick Status Matrix (`OK` panel)
-       - `hud_s1_evf_rle`      (800x600): Style 1 EVF Optical Brightline (38% margin + 2px Leica frame + OLED trough)
-       - `hud_s1_evf_xpan_rle` (800x600): Style 1 EVF 65:24 XPan Panoramic Brightline
-       - `hud_s2_lv_rle`       (900x600): Style 2 Rear LCD Form B Mechanical Drum Live View (`768x576` + `126x600` drums)
-       - `hud_s2_evf_rle`      (800x600): Style 2 EVF Classic OM-1 Match-Needle + 1-13 Microprism + 1984 OM-3 Bar
-  3. Supersampled 2-bit anti-aliased bitmap fonts (`font_din_22`, `font_serif_22`, `font_micro_11`) &
-     compact CJK Matrix stamps (`hud_cjk_stamps`).
-"""
+"""Generate the classic black/red OSD palette, canvases and fonts."""
 from __future__ import annotations
 import math
 import struct
@@ -49,8 +33,7 @@ def _lerp_rgb(c0: str, c1: str, t: float) -> tuple[int, int, int]:
     return (round(r0 + (r1 - r0) * t), round(g0 + (g1 - g0) * t), round(b0 + (b1 - b0) * t))
 
 
-def build_palettes() -> tuple[bytes, bytes, list[tuple[int, int, int, int]], list[tuple[int, int, int, int]]]:
-    """Build 32-entry VSC OSD1 palettes (`indices 48..79`) for Style 1 (Leica) and Style 2 (Film)."""
+def build_palette() -> tuple[bytes, list[tuple[int, int, int, int]]]:
     p1: list[tuple[int, int, int, int]] = [
         (*_hex_rgb('#030305'), 31),  # 48: EVF OLED pure-black bottom trough / M11 Status jet black
         (*_hex_rgb('#0A0A0C'), 31),  # 49: Rear LCD Right Telemetry Tower & M11 tile interior matte black
@@ -87,45 +70,8 @@ def build_palettes() -> tuple[bytes, bytes, list[tuple[int, int, int, int]], lis
     ]
     assert len(p1) == 32
 
-    p2: list[tuple[int, int, int, int]] = [
-        (*_hex_rgb('#090A08'), 31),  # 48: Deep mechanical drum recess / EVF prism housing
-        (*_hex_rgb('#131511'), 31),  # 49: Drum curvature shadow
-        (*_hex_rgb('#1C1E1A'), 31),  # 50: Vulcanite leatherette base
-        (*_hex_rgb('#272A24'), 31),  # 51: Vulcanite highlight / outer bevel
-        (*_hex_rgb('#3B3E36'), 31),  # 52: Machined window inner rim / LCD segment off
-        (*_hex_rgb('#7C8076'), 31),  # 53: Brushed titanium / knurled grip mid-silver
-        (*_hex_rgb('#C4C5B8'), 31),  # 54: Champagne-titanium crest / knurled highlight
-        (*_hex_rgb('#5E4A25'), 31),  # 55: Seasoned brass shadow chamfer
-        (*_hex_rgb('#94763E'), 31),  # 56: Seasoned brass mid-bevel
-        (*_hex_rgb('#CBA65C'), 31),  # 57: Seasoned brass specular crest
-        (*_lerp_rgb('#0B0C0A', '#F5EEDC', 0.35), 31),  # 58: Ivory AA 1
-        (*_lerp_rgb('#0B0C0A', '#F5EEDC', 0.70), 31),  # 59: Ivory AA 2
-        (*_hex_rgb('#F5EEDC'), 31),                    # 60: Ivory AA 3 (full ink)
-        (*_lerp_rgb('#121310', '#858378', 0.48), 31),  # 61: Muted AA mid
-        (*_hex_rgb('#858378'), 31),                    # 62: Muted full
-        (*_lerp_rgb('#0B0C0A', '#85E085', 0.36), 31),  # 63: Zuiko Green AA 1
-        (*_lerp_rgb('#0B0C0A', '#85E085', 0.72), 31),  # 64: Zuiko Green AA 2
-        (*_hex_rgb('#85E085'), 31),                    # 65: Zuiko Green AA 3
-        (*_lerp_rgb('#0B0C0A', '#E04F2E', 0.36), 31),  # 66: Cinnabar AA 1
-        (*_lerp_rgb('#0B0C0A', '#E04F2E', 0.72), 31),  # 67: Cinnabar AA 2
-        (*_hex_rgb('#E04F2E'), 31),                    # 68: Cinnabar AA 3
-        (*_hex_rgb('#241B0E'), 31),                    # 69: 2700K tungsten backlit window base
-        (*_lerp_rgb('#241B0E', '#FFDCA2', 0.52), 31),  # 70: 2700K tungsten AA mid
-        (*_hex_rgb('#FFDCA2'), 31),                    # 71: 2700K tungsten full glow
-        (*_hex_rgb('#DF8C34'), 31),                    # 72: Film rebate / spot amber
-        (18, 20, 18, 18),                              # 73: 58% frosted OM-1 left match-needle cutout
-        (14, 15, 13, 23),                              # 74: 74% frosted darkroom pill backing
-        (245, 238, 220, 15),                           # 75: 48% OM 1-13 optical reticle etching light
-        (0, 0, 0, 11),                                 # 76: 35% OM 1-13 optical reticle shadow rim
-        (*_hex_rgb('#3A2C17'), 31),                    # 77: Prism window inner warm bevel
-        (*_lerp_rgb('#241B0E', '#FFDCA2', 0.25), 31),  # 78: 2700K tungsten AA low
-        (*_hex_rgb('#B5B2A2'), 31),                    # 79: Bright engraved titanium ink
-    ]
-    assert len(p2) == 32
-
     b1 = b''.join(struct.pack('<I', rgb_to_vsc_pal_word(r, g, b, t)) for r, g, b, t in p1)
-    b2 = b''.join(struct.pack('<I', rgb_to_vsc_pal_word(r, g, b, t)) for r, g, b, t in p2)
-    return b1, b2, p1, p2
+    return b1, p1
 
 
 def stamp_aa_text(
@@ -196,47 +142,199 @@ def _stroke_rect(c: np.ndarray, x0: int, y0: int, x1: int, y1: int, idx: int, th
         _fill_rect(c, x1 - t, y0 + t, x1 - t, y1 - t, idx)
 
 
+def _stamp_1bit_bmp(c: np.ndarray, x0: int, y0: int, rows: tuple[str, ...], idx: int) -> None:
+    """Stamp a crisp pixel-aligned 1-bit icon bitmap onto indexed OSD1 canvas `c`."""
+    for dy, row in enumerate(rows):
+        for dx, ch in enumerate(row):
+            if ch == 'X':
+                c[y0 + dy, x0 + dx] = idx
+
+
+WIFI_ICON_BMP = (
+    '....XXXXXXX....',
+    '..XX.......XX..',
+    '.X...........X.',
+    '...............',
+    '.....XXXXX.....',
+    '...XX.....XX...',
+    '...............',
+    '......XXX......',
+    '...............',
+    '......XXX......',
+    '......XXX......',
+)
+
+BT_ICON_BMP = (
+    '....X....',
+    '....XX...',
+    '....X.X..',
+    '.X..X..X.',
+    '..X.X.X..',
+    '...XXX...',
+    '....X....',
+    '...XXX...',
+    '..X.X.X..',
+    '.X..X..X.',
+    '....X.X..',
+    '....XX...',
+    '....X....',
+)
+
+
 def build_s1_lv_canvas() -> np.ndarray:
-    """Screen 1A: Style 1 Rear LCD (`900 x 600`) Wetzlar Minimalist Live View."""
+    """Screen 1A: Style 1 Rear LCD (`900 x 600`) Leica Minimalist 50px Pillar + Lightweight Bottom Bar.
+      - Left 50px Pillar  (`x=0..49`,  pure OLED black idx 48): 0px over 4:3 IMG1!
+        Mode badge, Leica dot + Film, Drive, AF, IS, WB, Metering, SD remaining shots.
+      - Center 4:3 Frame  (`x=50..849`, `y=0..561`, 100% clear):
+        Whisper-thin horizon wings + centered AF bracket.
+      - Bottom 38px Bar   (`x=50..849`, `y=562..599`, 35% dark scrim idx 73):
+        S / F / ISO large readouts + Horizontal `-2..0..+2` EV meter + numeric EV.
+      - Right 50px Pillar (`x=850..899`, pure OLED black idx 48): 0px over 4:3 IMG1!
+        Dynamic Battery, pixel-crafted Wi-Fi/BT touch pill, Focal Length (mm), E-SND, RAW/FINE, 4:3, FACE, OK SCP.
+    """
     c = np.zeros((600, 900), dtype=np.uint8)
-    for gx in (266, 533):
-        _fill_rect(c, gx, 20, gx, 579, 72)
-    for gy in (200, 400):
-        _fill_rect(c, 20, gy, 779, gy, 72)
-    L = 16
-    for cx, cy, sx, sy in ((20, 20, 1, 1), (779, 20, -1, 1), (20, 579, 1, -1), (779, 579, -1, -1)):
-        x_a, x_b = sorted((cx, cx + sx * L))
-        y_a, y_b = sorted((cy, cy + sy * 1))
-        _fill_rect(c, x_a, y_a, x_b, y_b, 58)
-        x_a, x_b = sorted((cx, cx + sx * 1))
-        y_a, y_b = sorted((cy, cy + sy * L))
-        _fill_rect(c, x_a, y_a, x_b, y_b, 58)
-    # Bottom-left micro histogram frame (x=24..108, y=544..578)
-    _fill_rect(c, 24, 544, 108, 578, 73)
-    _fill_rect(c, 26, 548, 26, 575, 60)
-    _fill_rect(c, 26, 575, 105, 575, 60)
-
-    # Right 100x600 Independent Telemetry Tower (x=800..899)
-    _fill_rect(c, 800, 0, 899, 599, 49)
-    _fill_rect(c, 800, 0, 800, 599, 52)
-    _fill_rect(c, 831, 22, 869, 52, 58)
-    c[22, 831] = c[22, 869] = c[52, 831] = c[52, 869] = 56
     GREY_RAMP = (59, 60, 61)
-    stamp_aa_text(c, 850, 160, 'APERTURE', FONT_COND_BOLD, 10, GREY_RAMP, anchor='mt')
-    stamp_aa_text(c, 850, 242, 'SHUTTER',  FONT_COND_BOLD, 10, GREY_RAMP, anchor='mt')
-    stamp_aa_text(c, 850, 324, 'ISO',      FONT_COND_BOLD, 10, GREY_RAMP, anchor='mt')
+    SLV_RAMP  = (59, 61, 79)
 
+    # Subtle center horizon wings (100% clear 4:3 viewfinder)
+    _fill_rect(c, 298, 288, 382, 288, 72)
+    _fill_rect(c, 518, 288, 602, 288, 72)
+
+    # --- LEFT 50px PILLAR (x=0..49, cx=25): Pure OLED black (idx 48), zero 4:3 crop! ---
+    _fill_rect(c, 0, 0, 49, 599, 48)
+    # White Mode Badge (x=11..39, y=16..42)
+    _draw_rounded_box(c, 11, 16, 39, 42, r=3, fill_idx=58)
+    # Quiet hairline divider
+    _fill_rect(c, 16, 98, 34, 98, 52)
+    # Drive icon (shutter frame, amber 78) at y=118..129
+    _stroke_rect(c, 17, 118, 33, 129, 78, 1)
+    _fill_rect(c, 23, 122, 27, 125, 78)
+    # AF icon (silver-grey brackets + white dot) at y=180..192
+    for (x0, y0, x1, y1) in (
+        (17, 180, 21, 180), (17, 180, 17, 184),
+        (29, 180, 33, 180), (33, 180, 33, 184),
+        (17, 192, 21, 192), (17, 188, 17, 192),
+        (29, 192, 33, 192), (33, 188, 33, 192),
+    ):
+        _fill_rect(c, x0, y0, x1, y1, 79)
+    _fill_rect(c, 24, 185, 26, 187, 58)
+    # IS icon (stabilizer body + side waves) at y=244..254
+    _stroke_rect(c, 21, 244, 29, 254, 79, 1)
+    _fill_rect(c, 17, 246, 17, 252, 79)
+    _fill_rect(c, 15, 248, 15, 250, 61)
+    _fill_rect(c, 33, 246, 33, 252, 79)
+    _fill_rect(c, 35, 248, 35, 250, 61)
+    # WB icon (minimalist sun) at y=306..316
+    _stroke_rect(c, 22, 308, 28, 314, 79, 1)
+    for px, py in ((25, 305), (25, 317), (19, 311), (31, 311), (20, 306), (30, 306), (20, 316), (30, 316)):
+        c[py, px] = 79
+    # Metering icon (ESP matrix) at y=370..381
+    _stroke_rect(c, 17, 370, 33, 381, 79, 1)
+    _fill_rect(c, 23, 374, 27, 377, 79)
+    # SD Card icon at y=532..548
+    _stroke_rect(c, 19, 532, 31, 548, 79, 1)
+    _fill_rect(c, 28, 532, 31, 535, 48)
+    c[532, 27] = c[533, 28] = c[534, 29] = c[535, 30] = 79
+    _fill_rect(c, 22, 535, 22, 539, 61)
+    _fill_rect(c, 25, 535, 25, 539, 61)
+
+    # --- RIGHT 50px PILLAR (x=850..899, cx=875): Pure OLED black (idx 48), zero 4:3 crop! ---
+    _fill_rect(c, 850, 0, 899, 599, 48)
+    # Battery shell (dynamic fill painted in hud_paint_s1_lv!)
+    _stroke_rect(c, 862, 18, 886, 28, 79, 1)
+    _fill_rect(c, 887, 21, 888, 25, 79)
+    # Refined gunmetal-slate Wi-Fi + BT touch pill (x=855..895, y=48..76)
+    _draw_rounded_box(c, 855, 48, 895, 76, r=4, fill_idx=51, border_idx=52, border_w=1)
+    _stamp_1bit_bmp(c, 860, 57, WIFI_ICON_BMP, 61)
+    _stamp_1bit_bmp(c, 881, 56, BT_ICON_BMP,   61)
+    # Quiet hairline divider
+    _fill_rect(c, 866, 90, 884, 90, 52)
+    stamp_aa_text(c, 875, 126, 'LENS', FONT_COND_BOLD, 9, GREY_RAMP, anchor='mt')
+    # E-SND Speaker icon (amber 78) at y=162..174
+    _fill_rect(c, 868, 166, 871, 170, 78)
+    _fill_rect(c, 872, 165, 873, 171, 78)
+    _fill_rect(c, 874, 163, 875, 173, 78)
+    _fill_rect(c, 878, 165, 878, 171, 78)
+    _fill_rect(c, 881, 163, 881, 173, 78)
+    # Aspect static quiet caption
+    stamp_aa_text(c, 875, 310, 'CROP', FONT_COND_BOLD, 9, GREY_RAMP, anchor='mt')
+    # Face detect quiet icon at y=352..366
+    _stroke_rect(c, 871, 352, 879, 359, 79, 1)
+    _fill_rect(c, 868, 362, 882, 362, 79)
+    _fill_rect(c, 868, 362, 868, 366, 79)
+    _fill_rect(c, 882, 362, 882, 366, 79)
+    # Bottom quiet OK / SCP hint (tappable!)
+    stamp_aa_text(c, 875, 540, 'OK',  FONT_COND_BOLD, 11, SLV_RAMP,  anchor='mt')
+    stamp_aa_text(c, 875, 558, 'SCP', FONT_COND_BOLD, 9,  GREY_RAMP, anchor='mt')
+
+    # --- LIGHTWEIGHT BOTTOM EXPOSURE BAR (x=50..849, y=562..599, 35% translucent dark scrim idx 73) ---
+    _fill_rect(c, 50, 562, 849, 599, 73)
+    stamp_aa_text(c, 84,  576, 'S',   FONT_COND_BOLD, 10, SLV_RAMP, anchor='mt')
+    stamp_aa_text(c, 336, 576, 'ISO', FONT_COND_BOLD, 10, SLV_RAMP, anchor='mt')
+    # Horizontal EV Ruler centered at x=626 (-2..0..+2, 13 ticks step 16px)
+    for i in range(-6, 7):
+        tx = 626 + i * 16
+        major = (i % 3 == 0)
+        h = 9 if i == 0 else (6 if major else 3)
+        idx = 58 if i == 0 else (79 if major else 61)
+        _fill_rect(c, tx, 583 - h, tx + (1 if i == 0 else 0), 583, idx)
+    stamp_aa_text(c, 530, 586, '-2', FONT_COND_BOLD, 9, SLV_RAMP, anchor='mt')
+    stamp_aa_text(c, 626, 586, '0',  FONT_COND_BOLD, 9, (56, 57, 58), anchor='mt')
+    stamp_aa_text(c, 722, 586, '+2', FONT_COND_BOLD, 9, SLV_RAMP, anchor='mt')
+    return c
+
+
+def build_s1_lv_right_canvas() -> np.ndarray:
+    """Screen 1A-R: Style 1 Rear LCD (`900 x 600`) Classic Large-Font Right Sidebar (`x=796..899`, 104px wide).
+      - Left Viewfinder (`x=0..795`, 100% clear): Whisper-thin horizon wings + centered AF bracket (400, 300).
+      - Right 104px Sidebar (`x=796..899`, pure OLED black idx 48, cx=848):
+        Big Mode badge + Dynamic Battery %, Film, Focal + Drive/E-SND,
+        BIG DIN-22 Aperture / Shutter / ISO, Vertical EV Ruler + EV,
+        2-col compact status (AF/IS, WB/QUAL), SD Remaining Shots, tappable OK · SCP.
+    """
+    c = np.zeros((600, 900), dtype=np.uint8)
+    GREY_RAMP = (59, 60, 61)
+    SLV_RAMP  = (59, 61, 79)
+
+    # Whisper-thin horizon wings flanking center AF bracket at (400, 300)
+    _fill_rect(c, 260, 300, 340, 300, 72)
+    _fill_rect(c, 460, 300, 540, 300, 72)
+
+    # Right 104px pure OLED black sidebar (x=796..899) + subtle hairline at x=796
+    _fill_rect(c, 796, 0, 899, 599, 48)
+    _fill_rect(c, 796, 0, 796, 599, 52)
+
+    # Top row: White Mode Badge (x=808..842, y=14..42) + Battery shell (x=856..886, y=18..29)
+    _draw_rounded_box(c, 808, 14, 842, 42, r=3, fill_idx=58)
+    _stroke_rect(c, 856, 18, 885, 29, 79, 1)
+    _fill_rect(c, 886, 21, 888, 26, 79)
+
+    # Quiet horizontal dividers
+    _fill_rect(c, 808, 118, 888, 118, 52)
+    _fill_rect(c, 808, 314, 888, 314, 52)
+    _fill_rect(c, 808, 420, 888, 420, 52)
+    _fill_rect(c, 808, 514, 888, 514, 52)
+
+    # Exposure labels (right sidebar, generous 104px width for BIG DIN-22 values!)
+    stamp_aa_text(c, 848, 126, 'F',   FONT_COND_BOLD, 10, GREY_RAMP, anchor='mt')
+    stamp_aa_text(c, 848, 188, 'S',   FONT_COND_BOLD, 10, GREY_RAMP, anchor='mt')
+    stamp_aa_text(c, 848, 250, 'ISO', FONT_COND_BOLD, 10, GREY_RAMP, anchor='mt')
+
+    # Vertical EV Ruler (center y=366, 13 ticks at x=812)
     for i in range(13):
-        ty = 414 + i * 6
+        ty = 330 + i * 6
         major = (i % 3 == 0)
         w_tick = 11 if major else 6
-        idx = 57 if i == 6 else (60 if major else 53)
-        _fill_rect(c, 824, ty, 824 + w_tick - 1, ty + (1 if i == 6 else 0), idx)
+        idx = 58 if i == 6 else (79 if major else 53)
+        _fill_rect(c, 812, ty, 812 + w_tick - 1, ty + (1 if i == 6 else 0), idx)
 
-    _fill_rect(c, 824, 554, 876, 554, 52)
-    _stroke_rect(c, 835, 565, 862, 577, 60, 1)
-    _fill_rect(c, 863, 568, 865, 574, 60)
-    _fill_rect(c, 838, 568, 856, 574, 58)
+    # SD Card icon at bottom-left of right sidebar (x=812..824, y=526..542)
+    _stroke_rect(c, 812, 526, 824, 542, 79, 1)
+    _fill_rect(c, 821, 526, 824, 529, 48)
+    c[526, 820] = c[527, 821] = c[528, 822] = c[529, 823] = 79
+
+    # Tappable OK · SCP hint at bottom
+    stamp_aa_text(c, 848, 566, 'OK · SCP', FONT_COND_BOLD, 11, SLV_RAMP, anchor='mt')
     return c
 
 
@@ -268,133 +366,62 @@ def _draw_rounded_box(
 
 
 def build_s1_mat_canvas(zh_font: str) -> np.ndarray:
-    """Screen 1B: Style 1 Rear LCD (`900 x 600`) Leica M11-Inspired Super Control Panel.
+    """Screen 1B: Style 1 Rear LCD (`900 x 600`) Stock-Inspired 3x6 Black-Red Super Control Panel.
     3-Zone Wetzlar Hierarchy:
-      1) Top jet-black status strip (`y=0..62`): SD card icon + free shots + amber battery indicator
-      2) Center frosted-slate telemetry card (`x=34..865, y=64..348`): `-3..0..+3` precision EV meter
+      1) Top jet-black status strip (`y=0..54`): SD card icon + free shots + active film + battery
+      2) Compact frosted-slate exposure card (`x=34..865, y=56..266`): `-3..0..+3` EV meter
          + 5 big exposure readouts (`MODE | F | S | ISO | [EV]`)
-      3) Bottom `2 x 6` rounded-outline Leica quick-control tile grid (`y=370..556`)
+      3) Bottom `3 x 6` (18-tile) rounded-outline quick-control grid (`y=282..551`)
     """
     c = np.full((600, 900), 48, dtype=np.uint8)  # Pure OLED jet black (#030305)
 
-    # --- ZONE 1: Top Jet-Black Status Strip (y=0..62) ---
-    # Miniature SD card icon (x=40..56, y=20..42, notched top-right)
-    _stroke_rect(c, 40, 20, 56, 42, 58, 2)
-    _fill_rect(c, 52, 20, 56, 24, 48)
-    _fill_rect(c, 51, 20, 52, 21, 58)
-    _fill_rect(c, 53, 22, 54, 23, 58)
-    _fill_rect(c, 55, 24, 56, 25, 58)
+    # --- ZONE 1: Top Jet-Black Status Strip (y=0..54) ---
+    _stroke_rect(c, 40, 16, 56, 38, 58, 2)
+    _fill_rect(c, 52, 16, 56, 20, 48)
+    _fill_rect(c, 51, 16, 52, 17, 58)
+    _fill_rect(c, 53, 18, 54, 19, 58)
+    _fill_rect(c, 55, 20, 56, 21, 58)
     for px in (44, 48):
-        _fill_rect(c, px, 24, px, 29, 79)
-    # Miniature battery icon (top-right x=812..856, y=21..41, M11 warm amber charge bar)
-    _draw_rounded_box(c, 812, 21, 855, 41, r=3, fill_idx=48, border_idx=58, border_w=2)
-    _fill_rect(c, 856, 26, 860, 36, 58)
-    _fill_rect(c, 817, 25, 845, 37, 78)  # Glowing Leica M11 warm amber fill!
+        _fill_rect(c, px, 20, px, 25, 79)
+    _draw_rounded_box(c, 812, 17, 855, 37, r=3, fill_idx=48, border_idx=58, border_w=2)
+    _fill_rect(c, 856, 22, 860, 32, 58)
+    _fill_rect(c, 817, 21, 845, 33, 78)
 
-    # --- ZONE 2: Center Frosted-Slate Exposure Card (x=34..865, y=64..348) ---
-    _draw_rounded_box(c, 34, 64, 865, 348, r=12, fill_idx=50, border_idx=55, border_w=1)
+    # --- ZONE 2: Compact Frosted-Slate Exposure Card (x=34..865, y=56..266) ---
+    _draw_rounded_box(c, 34, 56, 865, 266, r=12, fill_idx=50, border_idx=55, border_w=1)
 
-    # Precision Leica Exposure Scale (-3 .. 0 .. +3 in 1/3 EV = 19 ticks, pitch=26px, 0 at x=450)
     SLATE_WHITE = (55, 57, 58)
     SLATE_SILVER = (55, 79, 79)
     for i in range(-9, 10):
         tx = 450 + i * 26
         major = (i % 3 == 0)
         if major:
-            _fill_rect(c, tx - 1, 102, tx, 122, 58)
-            _fill_rect(c, tx - 1, 126, tx, 130, 79)
+            _fill_rect(c, tx - 1, 76, tx, 94, 58)
+            _fill_rect(c, tx - 1, 98, tx, 102, 79)
         else:
-            _fill_rect(c, tx - 1, 110, tx, 122, 79)
+            _fill_rect(c, tx - 1, 84, tx, 94, 79)
     for stop, lbl in ((-3, '-3'), (-2, '2'), (-1, '1'), (0, '0'), (1, '1'), (2, '2'), (3, '3+')):
         tx = 450 + stop * 78
-        stamp_aa_text(c, tx, 148, lbl, FONT_COND_BOLD, 15, SLATE_WHITE, anchor='mt')
+        stamp_aa_text(c, tx, 114, lbl, FONT_COND_BOLD, 14, SLATE_WHITE, anchor='mt')
 
-    # Iconic rounded-outline [ EV ] box on the right of the slate card (x=708..832, y=202..274)
-    _draw_rounded_box(c, 708, 202, 832, 274, r=9, fill_idx=51, border_idx=79, border_w=2)
+    # Recessed [ EV ] box (x=708..832, y=152..214)
+    _draw_rounded_box(c, 708, 152, 832, 214, r=9, fill_idx=51, border_idx=79, border_w=2)
 
-    # 5 Exposure captions under the live readouts
     for cx, cap in ((108, 'MODE'), (250, 'F'), (418, 'S'), (590, 'ISO'), (770, 'EV')):
-        stamp_aa_text(c, cx, 294, cap, FONT_COND_BOLD, 13, SLATE_SILVER, anchor='mt')
+        stamp_aa_text(c, cx, 228, cap, FONT_COND_BOLD, 12, SLATE_SILVER, anchor='mt')
 
-    # --- ZONE 3: Bottom 2 x 6 Rounded-Outline Leica Quick Tile Grid (y=370..556) ---
+    # --- ZONE 3: Bottom 3 x 6 (18-tile) Quick Control Grid (y=282..551, each 128x82) ---
     col_x = (36, 176, 316, 456, 596, 736)
-    row_y = (370, 470)
+    row_y = (282, 376, 470)
     for ry in row_y:
         for rx in col_x:
-            _draw_rounded_box(c, rx, ry, rx + 127, ry + 85, r=8, fill_idx=49, border_idx=79, border_w=1)
+            _draw_rounded_box(c, rx, ry, rx + 127, ry + 81, r=8, fill_idx=49, border_idx=79, border_w=1)
 
-    # Subtle bottom control legend
     GREY = (59, 60, 61)
     stamp_aa_text(
-        c, 450, 580,
-        '方向 / 触摸 选格   ·   OK / 拨轮 改参   ·   INFO / 半按快门 / 点顶栏 退出',
+        c, 450, 578,
+        '方向 / 触摸 选格   ·   OK / 拨轮 改参   ·   长按OK / INFO / 点顶栏 退出',
         zh_font, 12, GREY, anchor='mm', font_index=2,
-    )
-    return c
-
-
-def build_s2_mat_canvas(zh_font: str) -> np.ndarray:
-    """Screen 2M: Style 2 Rear LCD (`900 x 600`) Skeuomorphic Mechanical Film Super Control Panel.
-    Cohesive Vulcanite + Seasoned Brass + 2700K Tungsten aesthetic using `hud_pal_film` (`p2`),
-    with the exact same 3-Zone & `2 x 6` tile hitboxes as Screen 1B so D-pad/OK/Dials/Touch match 1:1.
-    """
-    c = np.full((600, 900), 50, dtype=np.uint8)  # Vulcanite leatherette matte base (#1C1E1A)
-
-    # --- ZONE 1: Top Anodized Obsidian-Brass Status Bar (y=0..60) ---
-    _fill_rect(c, 0, 0, 899, 57, 48)
-    _fill_rect(c, 0, 58, 899, 58, 56)   # Seasoned brass hairline
-    _fill_rect(c, 0, 59, 899, 59, 55)   # Brass shadow bevel
-    # Miniature ivory SD card icon (x=40..56, y=19..41)
-    _stroke_rect(c, 40, 19, 56, 41, 60, 2)
-    _fill_rect(c, 52, 19, 56, 23, 48)
-    _fill_rect(c, 51, 19, 52, 20, 60)
-    _fill_rect(c, 53, 21, 54, 22, 60)
-    _fill_rect(c, 55, 23, 56, 24, 60)
-    for px in (44, 48):
-        _fill_rect(c, px, 23, px, 28, 79)
-    # Miniature battery icon (top-right x=812..856, y=20..40, warm film-rebate amber fill)
-    _draw_rounded_box(c, 812, 20, 855, 40, r=3, fill_idx=48, border_idx=60, border_w=2)
-    _fill_rect(c, 856, 25, 860, 35, 60)
-    _fill_rect(c, 817, 24, 845, 36, 72)  # Film rebate warm amber (#DF8C34)
-
-    # --- ZONE 2: Center Warm Vulcanite-Brass Optical Meter Card (x=34..865, y=64..348) ---
-    _draw_rounded_box(c, 34, 64, 865, 348, r=12, fill_idx=51, border_idx=56, border_w=2)
-    _draw_rounded_box(c, 36, 66, 863, 346, r=10, fill_idx=51, border_idx=55, border_w=1)
-
-    # Precision Mechanical Exposure Scale (-3 .. 0 .. +3 in 1/3 EV = 19 ticks, pitch=26px, 0 at x=450)
-    IVORY = (58, 59, 60)
-    TITAN = (61, 62, 79)
-    for i in range(-9, 10):
-        tx = 450 + i * 26
-        major = (i % 3 == 0)
-        if major:
-            _fill_rect(c, tx - 1, 102, tx, 122, 60)
-            _fill_rect(c, tx - 1, 126, tx, 130, 57 if i == 0 else 79)
-        else:
-            _fill_rect(c, tx - 1, 110, tx, 122, 79)
-    for stop, lbl in ((-3, '-3'), (-2, '2'), (-1, '1'), (0, '0'), (1, '1'), (2, '2'), (3, '3+')):
-        tx = 450 + stop * 78
-        stamp_aa_text(c, tx, 148, lbl, FONT_SERIF_BLD, 15, IVORY, anchor='mt')
-
-    # Recessed dark obsidian [ EV ] mechanical window with brass bezel (x=708..832, y=202..274)
-    _draw_rounded_box(c, 708, 202, 832, 274, r=9, fill_idx=48, border_idx=57, border_w=2)
-
-    # 5 Exposure captions under the live readouts
-    for cx, cap in ((108, 'MODE'), (250, 'F'), (418, 'S'), (590, 'ISO'), (770, 'EV')):
-        stamp_aa_text(c, cx, 294, cap, FONT_COND_BOLD, 13, TITAN, anchor='mt')
-
-    # --- ZONE 3: Bottom 2 x 6 Tactile Mechanical Film Tiles (y=370..556, identical hitboxes!) ---
-    col_x = (36, 176, 316, 456, 596, 736)
-    row_y = (370, 470)
-    for ry in row_y:
-        for rx in col_x:
-            _draw_rounded_box(c, rx, ry, rx + 127, ry + 85, r=8, fill_idx=49, border_idx=53, border_w=1)
-
-    # Subtle bottom control legend
-    stamp_aa_text(
-        c, 450, 580,
-        '方向 / 触摸 选格   ·   OK / 拨轮 改参   ·   INFO / 半按快门 / 点顶栏 退出',
-        zh_font, 12, TITAN, anchor='mm', font_index=2,
     )
     return c
 
@@ -439,246 +466,6 @@ def build_s1_evf_canvas(xpan: bool = False) -> np.ndarray:
         th = 10 if major else 4
         ty0 = 578 - th // 2
         _fill_rect(c, tx, ty0, tx, ty0 + th - 1, 58 if i == 6 else (60 if major else 53))
-    return c
-
-
-def build_s2_lv_canvas() -> np.ndarray:
-    """Screen 2B: Style 2 Rear LCD (`900 x 600`) Form B Mechanical Drum Live View."""
-    c = np.zeros((600, 900), dtype=np.uint8)
-    # Left 774x600 Framed 4:3 Live View Bezel (live image at x=4..771, y=12..587)
-    _fill_rect(c, 0, 0,   773, 10,  49)
-    _fill_rect(c, 0, 589, 773, 599, 49)
-    _fill_rect(c, 0, 11,  2,   588, 49)
-    _fill_rect(c, 773, 11, 773, 588, 49)
-    _stroke_rect(c, 3, 11, 772, 588, 56, 1)
-    _fill_rect(c, 18, 550, 224, 576, 74)
-    _stroke_rect(c, 18, 550, 224, 576, 55, 1)
-
-    # Right 126x600 Mechanical Drum Sidebar (x=774..899) with clean vulcanite recessed trim
-    _fill_rect(c, 774, 0, 899, 599, 50)
-    _fill_rect(c, 774, 0, 774, 599, 48)
-    _fill_rect(c, 775, 0, 775, 599, 56)
-    _fill_rect(c, 776, 0, 776, 599, 49)
-    _stroke_rect(c, 779, 6, 895, 593, 49, 1)
-
-    def drum_housing(y0: int, y1: int, header: str, ptr_y: int | None) -> None:
-        _fill_rect(c, 785, y0, 889, y1, 48)
-        _stroke_rect(c, 784, y0 - 1, 890, y1 + 1, 52, 1)
-        _fill_rect(c, 785, y1 + 1, 889, y1 + 1, 51)
-        _fill_rect(c, 786, y0 + 18, 888, y0 + 28, 49)
-        _fill_rect(c, 786, y1 - 12, 888, y1 - 2,  49)
-        _fill_rect(c, 786, y0 + 17, 888, y0 + 17, 52)
-        stamp_aa_text(c, 837, y0 + 4, header, FONT_COND_BOLD, 10, (61, 62, 79), anchor='mt')
-        if ptr_y is not None:
-            for dx in range(6):
-                _fill_rect(c, 879 + dx, ptr_y - dx // 2, 879 + dx, ptr_y + dx // 2, 68)
-
-    # Window 1: Knurled Mode Dial [ M ] (y=20..70)
-    _fill_rect(c, 785, 20, 889, 70, 53)
-    _stroke_rect(c, 784, 19, 890, 71, 48, 1)
-    for kx in range(787, 803, 3):
-        _fill_rect(c, kx, 22, kx, 68, 54)
-        _fill_rect(c, kx + 1, 22, kx + 1, 68, 49)
-    for kx in range(873, 888, 3):
-        _fill_rect(c, kx, 22, kx, 68, 54)
-        _fill_rect(c, kx + 1, 22, kx + 1, 68, 49)
-    _fill_rect(c, 804, 23, 870, 67, 48)
-    _stroke_rect(c, 804, 23, 870, 67, 52, 1)
-
-    drum_housing(98,  208, 'APERTURE f/', 160)
-    drum_housing(226, 336, 'SHUTTER SEC', 288)
-    drum_housing(354, 430, 'ASA / ISO',   400)
-
-    # Window 5: Galvanometer Needle Meter (y=448..540)
-    _fill_rect(c, 785, 448, 889, 540, 48)
-    _stroke_rect(c, 784, 447, 890, 541, 52, 1)
-    stamp_aa_text(c, 837, 452, 'METER', FONT_COND_BOLD, 10, (61, 62, 79), anchor='mt')
-    px_c, py_c, rad = 837, 534, 44
-    for deg in range(-36, 37, 6):
-        ang = math.radians(deg - 90)
-        r_in = rad - (6 if deg % 18 == 0 else 3)
-        for rr in range(r_in, rad + 1):
-            ax = round(px_c + rr * math.cos(ang))
-            ay = round(py_c + rr * math.sin(ang))
-            if 788 <= ax <= 886 and 468 <= ay <= 536:
-                c[ay, ax] = 68 if deg < -18 else (60 if deg == 0 else 62)
-    stamp_aa_text(c, 797, 498, '+', FONT_COND_BOLD, 11, (66, 67, 68), anchor='mm')
-    stamp_aa_text(c, 877, 498, '-', FONT_COND_BOLD, 11, (61, 62, 60), anchor='mm')
-    for dy in range(-4, 5):
-        for dx in range(-5, 6):
-            if dx * dx + dy * dy <= 20 and 448 <= py_c + dy <= 539:
-                c[py_c + dy, px_c + dx] = 57 if dy < 0 else 56
-
-    stamp_aa_text(c, 786, 566, 'EXP', FONT_COND_BOLD, 11, (61, 62, 79), anchor='lt')
-    _fill_rect(c, 832, 558, 888, 586, 48)
-    _stroke_rect(c, 831, 557, 889, 587, 56, 2)
-    return c
-
-
-def build_s2_fback_canvas(zh_font: str) -> np.ndarray:
-    """Screen 2A: Style 2 Rear LCD (`900 x 600`) Form A Film Gate & Memo Pocket (`OSD1` layer).
-    Leaves TWO transparent (`0`) windows:
-      - `(36, 102) .. (231, 311)` (`196 x 210` px): True-color `IMG2` Torn Cardboard Film Box Tab!
-      - `(298, 94) .. (871, 523)` (`574 x 430` px): Live `IMG1` 4:3 Camera Sensor Feed!
-    """
-    c = np.full((600, 900), 50, dtype=np.uint8)  # Vulcanite leatherette base (#1C1E1A)
-
-    # 1. Brushed Champagne-Titanium Top Plate (y=0..46)
-    _fill_rect(c, 0, 0,  899, 1,  79)
-    _fill_rect(c, 0, 2,  899, 38, 54)
-    _fill_rect(c, 0, 39, 899, 44, 53)
-    _fill_rect(c, 0, 45, 899, 47, 48)
-    # Left & Right machined slotted screws (cx=24, cy=23 and cx=876, cy=23)
-    for sx in (24, 876):
-        for dy in range(-7, 8):
-            for dx in range(-7, 8):
-                d2 = dx * dx + dy * dy
-                if d2 <= 49:
-                    c[23 + dy, sx + dx] = 53 if d2 >= 34 else 54
-        _fill_rect(c, sx - 5, 22, sx + 5, 24, 48)
-    # Engraved top-plate inscriptions
-    DARK_ENG = (52, 49, 48)
-    stamp_aa_text(c, 44,  23, 'OM-3 · MECHANICAL FILM BACK', FONT_COND_BOLD, 13, DARK_ENG, anchor='lm')
-    stamp_aa_text(c, 856, 23, '81-BAND C-41',                FONT_COND_BOLD, 11, DARK_ENG, anchor='rm')
-
-    # Vertical seam between Left Door (0..265) and Right Film Transport Gate (266..899)
-    _fill_rect(c, 265, 48, 265, 599, 48)
-    _fill_rect(c, 266, 48, 266, 599, 52)
-    _fill_rect(c, 0, 595, 899, 599, 48)
-
-    # 2. Left Door: Brushed Stainless Steel FILM MEMO HOLDER (x=20..247, y=72..328)
-    _fill_rect(c, 18, 70, 249, 330, 48)
-    _fill_rect(c, 20, 72, 247, 328, 53)
-    _stroke_rect(c, 20, 72, 247, 328, 54, 1)
-    _fill_rect(c, 21, 327, 246, 328, 52)
-    stamp_aa_text(c, 134, 86, 'FILM MEMO HOLDER', FONT_COND_BOLD, 10, (51, 49, 48), anchor='mm')
-    # Inner dark pocket recess + transparent cutout (36..231, 102..311) for IMG2 true-color box tab!
-    _fill_rect(c, 32, 98, 235, 315, 48)
-    _fill_rect(c, 36, 102, 231, 311, 0)
-    # Semicircular thumb-pull notch at bottom center of steel frame (cx=134, cy=324, r=14)
-    for dy in range(-12, 5):
-        for dx in range(-15, 16):
-            if dx * dx + dy * dy <= 196 and 312 <= 324 + dy <= 328:
-                c[324 + dy, 134 + dx] = 48
-
-    # 3. Left Door: Brass Loupe Frame Counter (y=396..512)
-    stamp_aa_text(c, 26, 422, 'FRAME',    FONT_COND_BOLD, 11, (61, 62, 79), anchor='lt')
-    stamp_aa_text(c, 26, 440, '已拍张数', zh_font,        14, (58, 59, 60), anchor='lt', font_index=2)
-    stamp_aa_text(c, 26, 466, 'EXP ·',    FONT_COND_BOLD, 11, (66, 67, 68), anchor='lt')
-    # Circular Seasoned Brass Loupe Bezel (cx=190, cy=452, r=38)
-    lx, ly = 190, 452
-    for dy in range(-41, 42):
-        for dx in range(-41, 42):
-            d = math.hypot(dx, dy)
-            if d <= 33.5:
-                c[ly + dy, lx + dx] = 48
-            elif d <= 36.5:
-                c[ly + dy, lx + dx] = 57 if (dx + dy) < 0 else 55
-            elif d <= 39.0:
-                c[ly + dy, lx + dx] = 56
-            elif d <= 40.5:
-                c[ly + dy, lx + dx] = 48
-    # Cinnabar top index triangle inside loupe
-    for ty_i in range(6):
-        _fill_rect(c, lx - (5 - ty_i), ly - 29 + ty_i, lx + (5 - ty_i), ly - 29 + ty_i, 68)
-    stamp_aa_text(c, lx, ly + 18, 'S··12··36', FONT_COND_BOLD, 9, (61, 62, 79), anchor='mm')
-
-    # Bottom Darkroom Ready Status Row (y=558..582)
-    for dy in range(-4, 5):
-        for dx in range(-4, 5):
-            if dx * dx + dy * dy <= 18:
-                c[569 + dy, 28 + dx] = 72
-    stamp_aa_text(c, 38,  569, '暗房就绪',     zh_font, 12, (61, 62, 79), anchor='lm', font_index=2)
-    stamp_aa_text(c, 244, 569, 'OK长按: 滤镜', zh_font, 12, (61, 62, 79), anchor='rm', font_index=2)
-
-    # 4. Right Gate: 35mm Sprocket Holes + Amber Rebate + Seasoned Brass 4:3 Chamfer
-    _fill_rect(c, 267, 48, 899, 594, 49)
-    # 6 top & 6 bottom 35mm film perforations (centered over gate x=440..720)
-    for k in range(6):
-        px0 = 456 + k * 42
-        for py0, py1 in ((60, 73), (544, 557)):
-            _fill_rect(c, px0, py0, px0 + 18, py1, 48)
-            _stroke_rect(c, px0, py0, px0 + 18, py1, 52, 1)
-    # Bottom static film rebate markings
-    AMBER = (78, 70, 72)
-    stamp_aa_text(c, 300, 551, 'SAFETY FILM', FONT_MONO_BOLD, 11, AMBER, anchor='lm')
-    stamp_aa_text(c, 870, 551, '> 81nm LUT',  FONT_MONO_BOLD, 11, AMBER, anchor='rm')
-
-    # Multi-step Seasoned Brass Pressure-Plate Chamfer around live 4:3 window (298, 94 .. 871, 523)
-    _stroke_rect(c, 290, 86, 879, 531, 48, 2)
-    _stroke_rect(c, 292, 88, 877, 529, 55, 2)
-    _stroke_rect(c, 294, 90, 875, 527, 57, 2)
-    _stroke_rect(c, 296, 92, 873, 525, 56, 2)
-    _fill_rect(c, 298, 94, 871, 523, 0)  # Transparent window for live 4:3 IMG1!
-    return c
-
-
-def add_procedural_1_13_reticle(c: np.ndarray) -> None:
-    """Draw the exact procedural OM 1-13 dual-ring microprism reticle (matching `ui_hud.s` runtime loop)."""
-    cx, cy = 400, 272
-    # r_in = 42 (r^2 = 1764), r_out = 76 (r^2 = 5776)
-    for dy in range(-78, 79):
-        y = cy + dy
-        for dx in range(-78, 79):
-            x = cx + dx
-            d2 = dx * dx + dy * dy
-            if 1700 <= d2 <= 1830 or 5660 <= d2 <= 5895:
-                c[y, x] = 75
-            elif 5896 <= d2 <= 6040:
-                c[y, x] = 76
-            elif 1920 < d2 < 5520:
-                if ((x + y) & 7) == 0 or ((x - y) & 7) == 0:
-                    c[y, x] = 75 if ((x + y) & 15) == 0 else 76
-    _fill_rect(c, cx - 40, cy, cx + 40, cy, 75)
-    _fill_rect(c, cx - 40, cy + 1, cx + 40, cy + 1, 76)
-    _fill_rect(c, cx, cy - 86, cx, cy - 78, 75)
-    _fill_rect(c, cx, cy + 78, cx, cy + 86, 75)
-
-
-def build_s2_evf_canvas(zh_font: str) -> np.ndarray:
-    """Screen 2C: Style 2 EVF (`800 x 600` -> `1024 x 768`) OM-1 Match-Needle + 1984 OM-3 Bar.
-    (Note: Center 1-13 microprism reticle is drawn procedurally by `hud_draw_1_13_reticle` after RLE unpack,
-    saving ~24 KB of ROM while keeping pixel-identical output!)
-    """
-    c = np.zeros((600, 800), dtype=np.uint8)
-    _fill_rect(c, 18, 132, 56, 416, 73)
-    _stroke_rect(c, 18, 132, 56, 416, 76, 1)
-    _fill_rect(c, 24, 140, 50, 168, 68)
-    stamp_aa_text(c, 37, 154, '+', FONT_COND_BOLD, 14, (67, 59, 60), anchor='mm')
-    stamp_aa_text(c, 37, 398, '-', FONT_COND_BOLD, 14, (58, 59, 60), anchor='mm')
-    _fill_rect(c, 19, 265, 36, 270, 48)
-    _fill_rect(c, 19, 278, 36, 283, 48)
-    _fill_rect(c, 19, 265, 25, 283, 48)
-    _stroke_rect(c, 19, 265, 36, 270, 60, 1)
-    _stroke_rect(c, 19, 278, 36, 283, 60, 1)
-
-    _fill_rect(c, 592, 16, 782, 42, 74)
-    _stroke_rect(c, 592, 16, 782, 42, 52, 1)
-    stamp_aa_text(c, 774, 29, '[MF 裂像]', zh_font, 12, (78, 70, 71), anchor='rm', font_index=2)
-
-    _fill_rect(c, 0, 544, 799, 599, 48)
-    _fill_rect(c, 0, 544, 799, 544, 55)
-    for wx0, wx1 in ((18, 90), (98, 170)):
-        _fill_rect(c, wx0, 554, wx1, 590, 69)
-        _stroke_rect(c, wx0, 554, wx1, 590, 77, 1)
-    stamp_aa_text(c, 180, 566, 'ASA', FONT_COND_BOLD, 11, (61, 62, 79), anchor='lt')
-
-    for stop in range(-3, 4):
-        sx = 400 + stop * 38
-        lbl = f'+{stop}' if stop > 0 else str(stop)
-        ramp = (58, 59, 60) if stop == 0 else (61, 62, 79)
-        stamp_aa_text(c, sx, 549, lbl, FONT_MONO_BOLD, 10, ramp, anchor='mt')
-    _fill_rect(c, 276, 568, 524, 588, 49)
-    _stroke_rect(c, 276, 568, 524, 588, 52, 1)
-    for seg in range(-9, 10):
-        sx = 400 + seg * 12
-        _fill_rect(c, sx - 4, 572, sx + 3, 584, 50)
-
-    _stroke_rect(c, 604, 558, 676, 586, 67, 1)
-    stamp_aa_text(c, 640, 566, 'H·SPOT', FONT_COND_BOLD, 11, (66, 67, 68), anchor='mt')
-    _fill_rect(c, 688, 555, 782, 589, 69)
-    _stroke_rect(c, 688, 555, 782, 589, 77, 1)
-    stamp_aa_text(c, 696, 566, 'EXP', FONT_COND_BOLD, 11, (78, 70, 79), anchor='lt')
     return c
 
 
@@ -872,23 +659,19 @@ def _db_asm(label: str, data: bytes) -> str:
 
 def generate_hud_assets_inc(zh_font: str, preview_dir: Path | None = None) -> str:
     """Generate complete `ui_hud_assets.inc` assembly source (~24 KB)."""
-    pal_leica, pal_film, p1_rgba, p2_rgba = build_palettes()
+    pal_leica, p1_rgba = build_palette()
 
     s1_lv       = build_s1_lv_canvas()
+    s1_lv_right = build_s1_lv_right_canvas()
     s1_mat      = build_s1_mat_canvas(zh_font)
     s1_evf      = build_s1_evf_canvas(xpan=False)
     s1_evf_xpan = build_s1_evf_canvas(xpan=True)
-    s2_lv       = build_s2_lv_canvas()
-    s2_mat      = build_s2_mat_canvas(zh_font)
-    s2_evf      = build_s2_evf_canvas(zh_font)
 
     rle_s1_lv       = encode_packbits_rows(s1_lv)
+    rle_s1_lv_right = encode_packbits_rows(s1_lv_right)
     rle_s1_mat      = encode_packbits_rows(s1_mat)
     rle_s1_evf      = encode_packbits_rows(s1_evf)
     rle_s1_evf_xpan = encode_packbits_rows(s1_evf_xpan)
-    rle_s2_lv       = encode_packbits_rows(s2_lv)
-    rle_s2_mat      = encode_packbits_rows(s2_mat)
-    rle_s2_evf      = encode_packbits_rows(s2_evf)
 
     din_map,   din_meta,   din_data   = build_aa_font(DIN_CHARSET,   FONT_COND_BOLD, 21, 26, 21)
     serif_map, serif_meta, serif_data = build_aa_font(SERIF_CHARSET, FONT_SERIF_BLD, 21, 26, 21)
@@ -896,15 +679,10 @@ def generate_hud_assets_inc(zh_font: str, preview_dir: Path | None = None) -> st
 
     if preview_dir is not None:
         preview_dir.mkdir(parents=True, exist_ok=True)
-        s2_evf_prev = s2_evf.copy()
-        add_procedural_1_13_reticle(s2_evf_prev)
         for name, canv, pal in (
             ('base_s1_lv.png',    s1_lv,       p1_rgba),
             ('base_s1_mat.png',   s1_mat,      p1_rgba),
             ('base_s1_evf.png',   s1_evf,      p1_rgba),
-            ('base_s2_lv.png',    s2_lv,       p2_rgba),
-            ('base_s2_mat.png',   s2_mat,      p2_rgba),
-            ('base_s2_evf.png',   s2_evf_prev, p2_rgba),
         ):
             H, W = canv.shape
             rgb = np.zeros((H, W, 3), dtype=np.uint8)
@@ -921,7 +699,6 @@ def generate_hud_assets_inc(zh_font: str, preview_dir: Path | None = None) -> st
     ]
     ext13_blobs = [
         ('hud_pal_leica',       pal_leica),
-        ('hud_pal_film',        pal_film),
         ('hud_din22_map',       din_map),
         ('hud_din22_meta',      din_meta),
         ('hud_din22_data',      din_data),
@@ -931,12 +708,10 @@ def generate_hud_assets_inc(zh_font: str, preview_dir: Path | None = None) -> st
         ('hud_micro11_map',     micro_map),
         ('hud_micro11_meta',    micro_meta),
         ('hud_s1_lv_rle',       rle_s1_lv),
+        ('hud_s1_lv_right_rle', rle_s1_lv_right),
         ('hud_s1_mat_rle',      rle_s1_mat),
         ('hud_s1_evf_rle',      rle_s1_evf),
         ('hud_s1_evf_xpan_rle', rle_s1_evf_xpan),
-        ('hud_s2_lv_rle',       rle_s2_lv),
-        ('hud_s2_mat_rle',      rle_s2_mat),
-        ('hud_s2_evf_rle',      rle_s2_evf),
     ]
     rt_bytes = sum(len(v) for _, v in fb_rt_blobs)
     e13_bytes = sum(len(v) for _, v in ext13_blobs)

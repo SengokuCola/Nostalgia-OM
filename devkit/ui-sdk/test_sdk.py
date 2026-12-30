@@ -99,7 +99,7 @@ class TestOm3SdkPure(unittest.TestCase):
         self.assertEqual(strs['mf_s_theme'], '显示风格')
         self.assertEqual(strs['mf_s_th0'], '标准配色')
         self.assertEqual(strs['mf_s_th1'], '经典黑红')
-        self.assertEqual(strs['mf_s_th2'], '拟物胶片')
+        self.assertNotIn('mf_s_th2', strs)
         self.assertEqual(strs['mf_s_hud'], '取景显示')
         self.assertEqual(strs['mf_s_hud0'], '标准')
         self.assertEqual(strs['mf_s_hud1'], '曝光+张数')
@@ -340,6 +340,16 @@ class TestOm3SdkPure(unittest.TestCase):
         self.assertIn('0x60e57474', out)
         self.assertIn('YC422 u32 (LE)', out)
         self.assertIn('LOOKS.BIN', out)
+
+    def test_filmbox_img2_decoupled_from_histogram(self):
+        ui_sdk = (ROOT / 'firmware' / 'src' / 'ui_sdk.inc').read_text(encoding='utf-8')
+        ui_hud = (ROOT / 'firmware' / 'src' / 'ui_hud.inc').read_text(encoding='utf-8')
+        filmbox = (ROOT / 'firmware' / 'src' / 'filmbox.s').read_text(encoding='utf-8')
+        self.assertIn('sdk_filmbox_tick:', ui_sdk)
+        self.assertIn('call fs_tick,[d2,d3,a2,a3],48', ui_sdk)
+        self.assertIn('call fb_close,[d2,d3,a2,a3],24', ui_sdk)
+        self.assertIn('call sdk_filmbox_tick,[d2,d3,a2,a3],28', ui_hud)
+        self.assertIn('call fb_retire_pages,[d2,d3,a2,a3],20', filmbox)
 
 
 @unittest.skipUnless(os.environ.get('OM3_STOCK'), 'OM3_STOCK not set')

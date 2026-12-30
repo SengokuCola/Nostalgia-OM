@@ -45,6 +45,8 @@ HOOKS = {'.hook_fb_clock': (0x610fd05c, bytes.fromhex('cde9020004')),
          '.hook_cc_recdisp': (0x60cbfa42, bytes.fromhex('dd055df4ff3018')),
          '.hook_fb_key': (0x610b9fdb, bytes.fromhex('43049f009e')),
          '.hook_sb_done': (0x6054c30f, bytes.fromhex('f1ecf064803e')),
+         '.hook_sb_wav': (0x6017bb1a, bytes.fromhex('f0678002dd28ba0500e010')),
+         '.hook_sb_vol': (0x60449f2a, bytes.fromhex('8012dde9f3fcff0004')),
          '.hook_af_write': (0x609a0e4f, bytes.fromhex('fc83e4ab3ea3')),
          '.hook_zaf_lv': (0x609ed0d4, bytes.fromhex('dd5d6190ff0004')),
          '.hook_zaf_eng': (0x60902150, bytes.fromhex('fc8e0ca33ca3')),
@@ -76,6 +78,9 @@ HOOKS = {'.hook_fb_clock': (0x610fd05c, bytes.fromhex('cde9020004')),
          '.hook_crk': (0x6111341e, bytes.fromhex('fab61c0b904e')),       # crop round 9c: SimplePlayCommon after its label code (s7)
          '.hook_crq': (0x60c7c18a, bytes.fromhex('839f394f00')),         # crop round 10: the record-mode lookup, read only (s6)
          '.hook_crr': (0x611133cd, bytes.fromhex('fab4f403fab5f803')),   # crop round 10: SimplePlayCommon's quality lookup (s7)
+         '.hook_cz1': (0x60c15483, bytes.fromhex('cdc1f18010')),         # #97: call 0x60c14644,[d2],16 in getZoomArea (s6)
+         '.hook_cz2': (0x60c13f97, bytes.fromhex('cdad068010')),         # #97: the same call in adjustZoomFrameLimitPos (s6)
+         '.hook_cz3': (0x611f965a, bytes.fromhex('fcd178725761')),       # #97: add 0x61577278,a1 (Image Aspect screen's records, s7)
          '.hook_shutter': (0x60415216, bytes.fromhex('cd2d01f024')),
          '.hook_set': (0x60b8798b, bytes.fromhex('dd04d90200f044')),
          '.hook_pmod': (0x6129ba07, bytes.fromhex('0cfcde10ec')),
@@ -124,6 +129,8 @@ HOOKS = {'.hook_fb_clock': (0x610fd05c, bytes.fromhex('cde9020004')),
          '.hook_wl': (0x604b8d91, bytes.fromhex('f1ecf000fa08e814')),
          '.hook_trs': (0x604cf156, bytes.fromhex('ddf083d0ffe010')),   # better grain g1: the grain tile's size (texture builder)
          '.hook_trl': (0x604cf1a4, bytes.fromhex('cd25f5f018')),
+         '.hook_dp1': (0x6054fffd, bytes.fromhex('dd5faa0000f028')),   # #91: call 0x6055aa5c,[d2,d3,a2,a3],40 (the Detail / Drive Priority choice -> development parameters +323)
+         '.hook_dp2': (0x60558041, bytes.fromhex('cd1b2af028')),       # #91: the same call (-> capture+7482)
          '.hook_bga': (0x6123825e, bytes.fromhex('dd9156ecfff01c')),   # border preview: grid builder 0x612380bf's grid read (call 0x610fd8ef,[d2,d3,a2,a3],28)
          '.hook_bgb': (0x611cb433, bytes.fromhex('ddbc24f3fff01c')),   # the same in grid builder 0x611cb359
          '.hook_bgc': (0x611e44d7, bytes.fromhex('dd1894f1fff01c')),   # the same in grid builder 0x611e4221
@@ -148,7 +155,20 @@ PM_IDLE_SITES = (0x611c2243, 0x611c22ae, 0x611c232d, 0x611c2481, 0x611c25dc, 0x6
 # bytes, stock -> new (v0.22 used one for the column list; v0.23 builds the list in pm_list instead).
 # v0.23 sliders: the left-column readout of the Sharpness row (item 7) looks its value up in 5-entry tables (-2..+2):
 # both lookups (sign 0x611d1697, digit 0x611d1708) now take the 11-entry -5..+5 tables of Shading (item 5399).
-DATA = {0x611d16c2: (bytes.fromhex('fcdc48c65461ca10'), bytes.fromhex('fcdca0ca5461ca24')),   # mov 0x6154caa0,a0; bra -> mov 11,d3
+DATA = {
+        # #114 fix114-2 (owner, 2026-11-27: "skip them in art bracketing"): the ART BKT Setting list without COLOR 1-4.
+        # Table 0x60380070 = the list's 48 picture-mode codes (Pop Art I 0x19c .. Underwater 0x361); its two list
+        # records {0xb6 / 0xb7, table, count} at 0x6163faec / 0x6163faf8 are its only users. The four COLOR codes
+        # (0x417..0x41a) go past the end and both counts become 44; a tick left on one is cleared by ab_clr (abkt.s).
+        0x603800b6: (struct.pack('<13H', 0x417, 0x418, 0x419, 0x41a, 0x249, 0x195, 0x196, 0x197, 0x198, 0x199, 0x19a, 0x19b, 0x361),
+                     struct.pack('<13H', 0x249, 0x195, 0x196, 0x197, 0x198, 0x199, 0x19a, 0x19b, 0x361, 0x417, 0x418, 0x419, 0x41a)),
+        **{a: (struct.pack('<II', 0x60380070, 48), struct.pack('<II', 0x60380070, 44)) for a in (0x6163faf0, 0x6163fafc)},
+        # the menu's own copy (om-emu: the ART BKT Setting screen draws from this one): table 0x61529a18, its record
+        # {table, 48, next id} at 0x61529fd4, the same 48 codes in the same order
+        0x61529a5e: (struct.pack('<13H', 0x417, 0x418, 0x419, 0x41a, 0x249, 0x195, 0x196, 0x197, 0x198, 0x199, 0x19a, 0x19b, 0x361),
+                     struct.pack('<13H', 0x249, 0x195, 0x196, 0x197, 0x198, 0x199, 0x19a, 0x19b, 0x361, 0x417, 0x418, 0x419, 0x41a)),
+        0x61529fd4: (struct.pack('<II', 0x61529a18, 48), struct.pack('<II', 0x61529a18, 44)),
+        0x611d16c2: (bytes.fromhex('fcdc48c65461ca10'), bytes.fromhex('fcdca0ca5461ca24')),   # mov 0x6154caa0,a0; bra -> mov 11,d3
         # OM-3 1.1 fcs_check_focus_stacking_enable: keep the first exclusion check at
         # 0x60901992; bypass only the stacking-capability rejection after 0x602fdc68.
         # bne 0x609019a2 -> nop; nop, so an otherwise eligible lens reaches mov 1,d2.
@@ -281,7 +301,7 @@ def arrange_shooting_readouts(main):
 
 
 def build(defaults, testfile, out, *, version=None, without_sunlit=False, highlight_trial=False, develop_trace=False,
-          a53_bench=False,
+          a53_bench=False, airdrop=False,
           shift_mosaic_lab=False, is_timing=False, is_command_trace=False, is_active_step=False,
           is_retain_stage=False, is_active_range=False, is_endpoints=False, is_mosaic_test=False,
           is_travel_test=False, is_travel_diagnostics=False, is_travel_ack_trace=False,
@@ -293,6 +313,10 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         assembler_flags += ['--defsym', 'OM3_DEVELOP_TRACE=1']
     if a53_bench:
         assembler_flags += ['--defsym', 'OM3_A53_BENCH=1']
+    if airdrop:
+        if not a53_bench:
+            raise ValueError('--airdrop requires --a53-bench')
+        assembler_flags += ['--defsym', 'OM3_AIRDROP=1']
     hooks = HOOKS
     if sum(map(bool, (is_retain_stage, is_active_range, is_endpoints, is_mosaic_test,
                       is_travel_test, is_travel_diagnostics, is_travel_ack_trace,
@@ -368,7 +392,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         hooks['.hook_ir_closed'] = (0x6054dd60, bytes.fromhex('5c1082f078'))
     out = Path(out); out.mkdir(parents=True, exist_ok=False)
     if not without_sunlit:
-        lookup = ROOT / 'webapp/src/data/sunlit.lut'
+        lookup = ROOT / 'spectra/src/data/sunlit.lut'
         if lookup.is_file():
             (out / 'sunlit.lut').write_bytes(lookup.read_bytes())
         else:
@@ -547,7 +571,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     # ROM artwork is read directly. Opening the picker never borrows focus/card pixels.
     def asset(label, data):
         return ' .balign 4\n'+label+':\n'+db(data)
-    surround, surround_palette, frame_runs, frame_words, frame_palette, rim_bg_idx, surround_palette_stock, frame_palette_stock, surround_palette_film, frame_palette_film = gate_surround()
+    surround, surround_palette, frame_runs, frame_words, frame_palette, rim_bg_idx, surround_palette_stock, frame_palette_stock = gate_surround()
     meta_face = ImageFont.truetype(zh_cn.FONT, 19, index=2)
     def meta_strip(labels):
         out_b = bytearray()
@@ -575,8 +599,6 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         ('fb_meta_iso', meta_iso),
         ('fb_surround_palette_stock', surround_palette_stock),
         ('fb_rim_palette_stock', frame_palette_stock),
-        ('fb_surround_palette_film', surround_palette_film),
-        ('fb_rim_palette_film', frame_palette_film),
     ]
     if a53_bench:
         for state, word in (('na', ''), ('off', '关'), ('on', '开')):
@@ -656,6 +678,11 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         assert len(blobs[s]) == len(stock), (s, blobs[s].hex())
     nm0 = subprocess.run([P.TC / 'binutils/nm-new', out / 'p.elf'], capture_output=True, text=True).stdout
     sy = {l.split()[2]: int(l.split()[0], 16) for l in nm0.splitlines() if len(l.split()) == 3}
+    if airdrop:
+        for name, address in {'AD_REQ_UC': 0xa103a46c, 'AD_REP_LEN_UC': 0xa103a4bc,
+                              'A53_REP_UC': 0xa0356980}.items():
+            if sy.get(name) != address:
+                raise ValueError(f'AirDrop shared address mismatch for {name}')
     IdNamespaceAuditor.assert_no_collisions(sy)
     arrange_shooting_readouts(m)
     for a, k in RECORD_KEYS.items():
@@ -747,6 +774,9 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     print('SIZE .ext13', len(b13), EXT13[1] - EXT13[0], file=sys.stderr)
     assert EXT13[0] + len(b13) <= EXT13[1] and set(m[o(EXT13[0]):o(EXT13[1])]) <= {0xff}, len(b13)
     m[o(EXT13[0]):o(EXT13[0]) + len(b13)] = b13
+    sizes = crop.size_records(m, o)
+    assert sy['cr_sizes_end'] - sy['cr_sizes'] == len(sizes)
+    m[o(sy['cr_sizes']):o(sy['cr_sizes_end'])] = sizes
     # Populate the dual-style class maps after loading the split-screen section:
     #   - fs_shape:       Classic OM 1-13 Split-Image + Microprism Collar + 4 cardinal ticks (Film & Stock)
     #   - fs_shape_leica: Leica M Rectangular Optical Rangefinder Coincidence Patch + Brightline Corners
@@ -1201,7 +1231,7 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     # Native-aligned custom menus (mfmenu.s / om3_sdk.menu):
     #   1) AF -> 7. MF -> 手动辅助对焦 (0x11a):     分像对焦, 合焦微调
     #   2) Cam1 -> 2. 影像风格/WB (0xcc):           胶卷滤镜, 滤镜选择
-    #   3) Cam1 -> 7. 驱动模式 (0xd1):              手动过片
+    #   3) Cam1 -> 7. 驱动模式 (0xd1):              手动过片, 电子快门音, 快门音量
     #   4) Cam2 -> 1. 计算拍摄模式 (0xd3):          位移扩幅
     #   5) Cam2 -> 2. 其它拍摄功能 (0xd4):          图卡, 图卡位置, 图卡预览
     #   6) Gear -> 4. 信息 / EVF类型 (0xe9):        显示风格, 取景显示
@@ -1217,8 +1247,10 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     card_pairs  = [(0, STOCK_OFF_REF), *((k + 1, str_ref(sy['ST_MF_C1'] + k)) for k in range(5))]
     pos_pairs   = [(k, str_ref(sy['ST_MF_P0'] + k)) for k in range(3)]
     shift_pairs = [(0, STOCK_OFF_REF), (1, str_ref(sy['ST_MF_SX3'])), (2, str_ref(sy['ST_MF_SX4']))]
-    theme_pairs = [(0, str_ref(sy['ST_MF_TH0'])),  (1, str_ref(sy['ST_MF_TH1'])),  (2, str_ref(sy['ST_MF_TH2']))]
+    theme_pairs = [(0, str_ref(sy['ST_MF_TH0'])),  (1, str_ref(sy['ST_MF_TH1']))]
     hud_pairs   = [(0, str_ref(sy['ST_MF_HUD0'])), (1, str_ref(sy['ST_MF_HUD1'])), (2, str_ref(sy['ST_MF_HUD2'])), (3, str_ref(sy['ST_MF_HUD3']))]
+    esnd_pairs  = [(0, STOCK_OFF_REF), (1, str_ref(sy['ST_MF_ES1'])), (2, str_ref(sy['ST_MF_ES2'])), (3, str_ref(sy['ST_MF_ES3']))]
+    evol_pairs  = [(k, str_ref(sy['ST_MF_EV1'] + k)) for k in range(6)]
     fl_pairs    = [(0, str_ref(sy['ST_MF_FLALL'])), *((k + 1, str_ref(sy['ST_MF_FL0'] + k)) for k in range(20))]
 
     put('cp_card_vals',   'cp_card_vals_end',   pack_label_recs(card_pairs, TAB_ROW_OBJ))
@@ -1228,6 +1260,8 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     put('cp_shift_vals',  'cp_shift_vals_end',  pack_label_recs(shift_pairs, TAB_ROW_OBJ))
     put('cp_theme_vals',  'cp_theme_vals_end',  pack_label_recs(theme_pairs, TAB_ROW_OBJ))
     put('cp_hud_vals',    'cp_hud_vals_end',    pack_label_recs(hud_pairs, TAB_ROW_OBJ))
+    put('cp_esnd_vals',   'cp_esnd_vals_end',   pack_label_recs(esnd_pairs, TAB_ROW_OBJ))
+    put('cp_evol_vals',   'cp_evol_vals_end',   pack_label_recs(evol_pairs, TAB_ROW_OBJ))
 
     put('mf_pcard_vals',  'mf_pcard_vals_end',  pack_label_recs(card_pairs, MF_POBJ))
     put('mf_ppos_vals',   'mf_ppos_vals_end',   pack_label_recs(pos_pairs, MF_POBJ))
@@ -1235,6 +1269,12 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
     put('mf_pshift_vals', 'mf_pshift_vals_end', pack_label_recs(shift_pairs, MF_POBJ))
     put('mf_ptheme_vals', 'mf_ptheme_vals_end', pack_label_recs(theme_pairs, MF_POBJ))
     put('mf_phud_vals',   'mf_phud_vals_end',   pack_label_recs(hud_pairs, MF_POBJ))
+    put('mf_pesnd_vals',  'mf_pesnd_vals_end',  pack_label_recs(esnd_pairs, MF_POBJ))
+    put('mf_pevol_vals',  'mf_pevol_vals_end',  pack_label_recs(evol_pairs, MF_POBJ))
+    if airdrop:
+        adbtn_pairs = [(0, str_ref(sy['ST_MF_ADB0'])), (1, str_ref(sy['ST_MF_ADB1']))]
+        put('cp_adbtn_vals',  'cp_adbtn_vals_end',  pack_label_recs(adbtn_pairs, TAB_ROW_OBJ))
+        put('mf_padbtn_vals', 'mf_padbtn_vals_end', pack_label_recs(adbtn_pairs, MF_POBJ))
 
     mf_specs = [
         CustomSettingSpec(MFB + 0, str_ref(sy['ST_MF_SPLIT']), 0x63, 0x380, 2,  MF_PONOFF),
@@ -1245,18 +1285,37 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         CustomSettingSpec(MFB + 5, str_ref(sy['ST_MF_FL']),    0x68, 0x385, 21, sy['mf_pfl_vals'],    'cp_fl_vals', cp_val_count=1),
         CustomSettingSpec(MFB + 6, str_ref(sy['ST_MF_SHIFT']), 0x69, 0x386, 3,  sy['mf_pshift_vals'], 'cp_shift_vals'),
         CustomSettingSpec(MFB + 7, str_ref(sy['ST_MF_WIND']),  0x6a, 0x387, 2,  MF_PONOFF,            'cp_prev_vals'),
-        CustomSettingSpec(MFB + 8,  str_ref(sy['ST_MF_THEME']),  0x6b, 0x388, 3,  sy['mf_ptheme_vals'], 'cp_theme_vals'),
+        CustomSettingSpec(MFB + 8,  str_ref(sy['ST_MF_THEME']),  0x6b, 0x388, 2,  sy['mf_ptheme_vals'], 'cp_theme_vals'),
         CustomSettingSpec(MFB + 9,  str_ref(sy['ST_MF_HUD']),    0x6c, 0x389, 4,  sy['mf_phud_vals'],   'cp_hud_vals'),
         CustomSettingSpec(MFB + 10, str_ref(sy['ST_MF_FILMEN']), 0x6d, 0x38a, 2,  MF_PONOFF,            'cp_prev_vals'),
+        CustomSettingSpec(MFB + 11, str_ref(sy['ST_MF_ESND']),   0x6e, 0x38b, 4,  sy['mf_pesnd_vals'],  'cp_esnd_vals'),
+        CustomSettingSpec(MFB + 12, str_ref(sy['ST_MF_EVOL']),   0x6f, 0x38c, 6,  sy['mf_pevol_vals'],  'cp_evol_vals'),
     ]
+    if airdrop:
+        mf_specs.append(CustomSettingSpec(MFB + 13, str_ref(sy['ST_MF_ADBTN']),  0x70, 0x38d, 2,  sy['mf_padbtn_vals'], 'cp_adbtn_vals'))
     assert len(mf_specs) == MFN
     mp = MenuPatcher(m, o, sy, put)
     mp.patch_mf_assist(mf_specs[0], mf_specs[1], 'mf_ofs_vals')
     mp.patch_tab_page(PAGE_CAM1_PICMODE, [mf_specs[10], mf_specs[5]])
-    mp.patch_tab_page(PAGE_CAM1_DRIVE,   [mf_specs[7]])
+    mp.patch_tab_page(PAGE_CAM1_DRIVE,   [mf_specs[7], mf_specs[11], mf_specs[12]])
     mp.patch_tab_page(PAGE_CAM2_COMP,    [mf_specs[6]])
     mp.patch_tab_page(PAGE_CAM2_OTHER,   [mf_specs[2], mf_specs[3], mf_specs[4]])
     mp.patch_tab_page(PAGE_GEAR_INFO,    [mf_specs[8], mf_specs[9]])
+    if airdrop:
+        # 7) Setup -> 5. Wireless/Wi-Fi (0xee: ord 5+1=6, lbl/hlp 7+1=8, val 2+1=3, act 7+1=8)
+        ab_sp = mf_specs[13]
+        assert u32(0x6152961c, 2) == (5 << 16, 0x615294de)
+        assert u32(0x61587ec4, 7) == (7, 0x615879f4, 0x61587064, 2, 0x61586780, 2, 0x61586780)
+        assert u32(0x6151007c, 2) == (0x6150deac, 7)
+        put('wifi_ord',    'wifi_ord_end',    bytes(m[o(0x615294de):o(0x615294de)+10]) + struct.pack('<H', ab_sp.setting_id))
+        struct.pack_into('<2I', m, o(0x6152961c), 6 << 16, sy['wifi_ord'])
+        ad_lbl = pack_label_recs([(ab_sp.setting_id, ab_sp.title_ref)], TAB_ROW_OBJ)
+        put('wifi_labels', 'wifi_labels_end', bytes(m[o(0x615879f4):o(0x615879f4)+84]) + ad_lbl)
+        put('wifi_helps',  'wifi_helps_end',  bytes(m[o(0x61587064):o(0x61587064)+84]) + ad_lbl)
+        put('wifi_vals',   'wifi_vals_end',   bytes(m[o(0x61586780):o(0x61586780)+16]) + struct.pack('<2HI', ab_sp.setting_id, 2, sy['cp_adbtn_vals']))
+        struct.pack_into('<7I', m, o(0x61587ec4), 8, sy['wifi_labels'], sy['wifi_helps'], 3, sy['wifi_vals'], 3, sy['wifi_vals'])
+        put('wifi_acts',   'wifi_acts_end',   bytes(m[o(0x6150deac):o(0x6150deac)+168]) + struct.pack('<6I', 1, ab_sp.setting_id, 0, 8, ab_sp.g8_id, 0))
+        struct.pack_into('<2I', m, o(0x6151007c), sy['wifi_acts'], 8)
     mp.patch_pickers_and_g8(mf_specs)
     a = 0x6139e26c + 16 * 1                                         # picker title icon 1
     assert u32(a, 4) == (0xffff, 7, 7, 1), hex(a)
@@ -1389,6 +1448,8 @@ def build(defaults, testfile, out, *, version=None, without_sunlit=False, highli
         rep['is_staged_travel_test'] = 1
     if is_single_shot_test:
         rep['is_single_shot_test'] = 1
+    if airdrop:
+        rep['airdrop'] = 1
     if is_center_shift_test:
         rep['is_center_shift_test'] = 1
     if is_retain_stage and not fixed_series:
@@ -1415,7 +1476,7 @@ def make_xblock(out, sy, xtag, assembler_flags):
                SEL=0x6052cf39, fwrite=0x608d4da9, PF_CAPTO=sy['pf_capto'], PF_CAP=sy['pf_cap'], E_LK=sy['e_lk'], E_RET=sy['e_ret'], E_RST=sy['e_rst'], REFRESH=0x611b20ea, XT_TAB=sy['xt_tab'], EMARK=680, EMAGIC=0x45334d4f,
                FL_HAS=sy['fl_has'], FACADE=0x60b8696a, AGET=0x603f039d, TXGET=0x604cd921, TXATT=0x604bc0cf, TXPF=0x604b77fb, TWO=sy['TWO'], TW_LEN=sy['TW_LEN'], FV0=sy['FV0'],
                WB_V=sy['wb_v'], wb_wtk=sy['wb_wtk'], wb_wem=sy['wb_wem'], HL_RUN=sy['hl_run'], BD_RUN=sy['bd_run'], TYPEMAP=0x60555b58,
-               TG_OWN=sy['tg_own'], TG_BAD=sy['tg_bad'], GS_EFF=sy['gs_eff'],
+               TG_OWN=sy['tg_own'], TG_BAD=sy['tg_bad'], GS_EFF=sy['gs_eff'], FD_G=sy['fd_g'],
                VG_RUN=sy['vg_run'], VG_LVL=sy['vg_lvl'], VG_NT=sy['vg_nt'], VG_ND=sy['vg_nd'],
                CC_RUN=sy['cc_run'], CC_CARD=sy['MF_CFG_CARD'],
                STYLE_SLOT=sy['film_style_slot'], STYLE_RUN=sy['film_style_run'],
@@ -1561,6 +1622,7 @@ if __name__ == '__main__':
                     help='link the shifted still capture and stitching modules for emulator tests')
     ap.add_argument('--without-sunlit', action='store_true', help='build without the experimental Sunlit Foliage lookup')
     ap.add_argument('--without-center-shift', action='store_true', help='build without the integrated CMOS center-shift mosaic feature')
+    ap.add_argument('--airdrop', action='store_true', help='OM-3 Wi-Fi button and AIRDROP.DAT loader')
     ap.add_argument('--a53-bench', action='store_true', help='include opt-in Cortex-A53 + MN10300 compute benchmark probe (C:\\OM3MOD\\A53TEST.TXT)')
     a = ap.parse_args()
     if a.model in ('E068', 'EP1'):
@@ -1579,7 +1641,7 @@ if __name__ == '__main__':
     P.TC = Path(a.toolchain); P.AS, P.LD, P.OBJCOPY = P.TC / 'gas/as-new', P.TC / 'ld/ld-new', P.TC / 'binutils/objcopy'
     P.STOCK = a.stock
     build({}, {}, a.out, version=a.version, without_sunlit=a.without_sunlit, highlight_trial=a.highlight_trial,
-          develop_trace=a.develop_trace, a53_bench=a.a53_bench, shift_mosaic_lab=a.shift_mosaic_lab, is_timing=a.is_timing,
+          develop_trace=a.develop_trace, a53_bench=a.a53_bench, airdrop=a.airdrop, shift_mosaic_lab=a.shift_mosaic_lab, is_timing=a.is_timing,
           is_command_trace=a.is_command_trace, is_active_step=a.is_active_step,
           is_retain_stage=a.is_retain_stage, is_active_range=a.is_active_range, is_endpoints=a.is_endpoints,
           is_mosaic_test=a.is_mosaic_test, is_travel_test=a.is_travel_test,

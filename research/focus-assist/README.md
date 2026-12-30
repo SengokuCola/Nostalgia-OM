@@ -112,7 +112,7 @@ SL 是最近一次尝试的配置，STFT/SEVF 是生成日志时的配置，均�
 
 完整回归入口新增 `focus-screen-native-pipeline-and-opt-in`：
 ```sh
-python3 tools/test/emu_test.py "$BUILD" --only focus-screen-native-pipeline-and-opt-in
+python3 tests/emu_test.py "$BUILD" --only focus-screen-native-pipeline-and-opt-in
 ```
 独立绘制／控制器测试仍可运行 `screen_check.py` 和 `overlay_check.sh`；研究目录的 `.s` 是同一固件实现的薄封装。
 下面保留先前诊断版与独立原型的记录，关于“尚未接入”的描述仅对应当时版本。
@@ -225,7 +225,7 @@ OM_EMU_MODEL=E147 node research/focus-assist/screen_display.mjs "$OM3_EMU" "$OUT
 
 ```sh
 OM_EMU_MODEL=E147 node research/focus-assist/probe.mjs "$OM3_EMU" "$OM3_MAIN" "$OM3_CARD" result.json
-python3 tools/test/emu_test.py "$BUILD" --only focus-probe-readonly-and-bounds focus-probe-log contrast-probe-snapshot-and-ring
+python3 tests/emu_test.py "$BUILD" --only focus-probe-readonly-and-bounds focus-probe-log contrast-probe-snapshot-and-ring
 ```
 
 采样器测试覆盖有效缓存/非缓存地址、无有效记录、空指针、外设地址、未对齐、DRAM 尾部和

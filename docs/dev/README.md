@@ -16,7 +16,7 @@
 2. 开机操作并半按/释放快门数次，固件后台任务会在松开快门后写出 `OM3MOD/CADLOG.TXT`。
 3. 排查完务必删掉卡上的 `DEBUG.TXT`，避免持续写卡。
 4. 常用离线解析与回归工具：
-   - 固件模拟器全量回归：`python3 tools/test/emu_test.py <BUILD_DIR> --stock <STOCK_BIN> --out <OUT_DIR>`
-   - 防抖时序与 ORF 位置匹配：`python tools/test/read_is_timing.py <CADLOG.TXT> [照片1.ORF ...]`
+   - 固件模拟器全量回归：`python3 tests/emu_test.py <BUILD_DIR> --stock <STOCK_BIN> --out <OUT_DIR>`
+   - 防抖时序与 ORF 位置匹配：`python tests/read_is_timing.py <CADLOG.TXT> [照片1.ORF ...]`
    - 显影链路参数采样：构建时加 `--develop-trace`，在 `CADLOG.TXT` 搜索 `DEVTRACE v1`
    - 偏移多帧拼接与自检：`python research/shift-mosaic/stitch.py ...`、`python research/shift-mosaic/telemetry.py <照片.ORF>`

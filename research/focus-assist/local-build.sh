@@ -15,7 +15,7 @@ exec docker run --rm -v "$repo:/repo" -v "$work:/opt/caduceus-om3-dev:ro" \
     mkdir "$dest"
     python3 firmware/build.py --stock "$OM3_STOCK" --toolchain "$OM3_TOOLCHAIN" --out "$dest/build" > "$dest/build.log" 2>&1
     shift
-    python3 tools/test/emu_test.py "$dest/build" --stock "$OM3_STOCK" --out "$dest/tests" "$@" > "$dest/tests.log" 2>&1
+    python3 tests/emu_test.py "$dest/build" --stock "$OM3_STOCK" --out "$dest/tests" "$@" > "$dest/tests.log" 2>&1
     mkdir -p "$dest/card/DCOLYMP" "$dest/card/OM3MOD"
     cp "$dest/build/E1479999.BIN" "$dest/card/DCOLYMP/"
     cp "$dest/build/"{GUIDES,LABELS,TONES}.BIN "$dest/card/OM3MOD/"

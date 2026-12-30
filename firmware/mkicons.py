@@ -119,7 +119,7 @@ def film_top(star=False):
 
 def film_digits():
     """10 arrays FD x FW: the digits 0..9, cap 24, baseline 68 - FT, centred in a common width."""
-    small = [word(str(d), 24, 99, 0.92) for d in range(10)]   # film test 7: owner: a little smaller (was 26, 0.95)
+    small = [word(str(d), 24, 14, 0.92) for d in range(10)]   # 14 ink + 4 edge pixels, as in FDB=9
     fw = max(a.shape[1] for a, _ in small) + 4
     out = []
     for a, b in small:
@@ -232,7 +232,7 @@ def sp_film(n, parts=None):
 # label style: white fill, dark edge, grey, faint) -> "FILM" and the number in that style (cap 24, baseline 33,
 # DejaVu Sans Condensed squeezed 0.8; 3 px between the word and the number, digits 1 px overlapped at their rims).
 # The firmware composes it (fl_sp with the fl_LVL layout) from these parts, as sp_film below.
-LVW, LVH, LV_BASE, LV_CAP, LV_SQ, LV_GAP, LV_DGAP = 96, 44, 33, 24, 0.80, 3, -1
+LVW, LVH, LV_BASE, LV_CAP, LV_SQ, LV_GAP, LV_DGAP = 96, 44, 33, 24, 0.77, 3, -1
 # the '*' of a changed film, placed as the camera's "COLOR1*": its fill 8 rows above the cap line, its dark edge over the digit's edge
 LV_SCAP, LV_STOP, LV_SGAP = 18, LV_BASE - LV_CAP + 1 - 8, -5
 

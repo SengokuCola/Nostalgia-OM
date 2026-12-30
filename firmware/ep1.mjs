@@ -112,7 +112,7 @@ export async function buildEp1({stock,recipeFile,out,version,sourceHash,patches=
   if (config.chineseMenus) ops.push(...chineseMenuOps(base.blocks[1],config.mode2Label),...filmExifOps(base.blocks));
   const compile = name => (offset,symbols) => Buffer.from(assemble({asm:name+'.s',block:0,offset},
     name,dirname(PATCHES),path,toolchain,symbols).new,'hex');
-  if (config.filmBox) ops.push(...filmBoxOps(base.blocks[0],config.mode2Label,compile('film-box')));
+  if (config.filmBox) ops.push(...filmBoxOps(base.blocks,config.mode2Label,compile('film-box')));
   if (config.focusZoom) ops.push(...focusZoomOps(base.blocks,compile('focus-zoom')));
   if (config.softPeaking) ops.push(...peakingOps(base.blocks,compile('peaking')));
   if (config.omCard) ops.push(...importNameOps(base.blocks,compile('import-name')),

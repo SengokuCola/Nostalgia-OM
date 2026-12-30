@@ -69,11 +69,12 @@ test('E068 Fn roll library, actual menu dispatcher and single-file validation',n
       const g=await lcd({...seed,options:r.options,state:r.state,fn:true});
       assert.equal(g.name,names[n-1],g.reason);
       assert.equal(g.trace.commands[0].glyphs,names[n-1].length);
-      assert.deepEqual(g.trace.filmBox,['title','rail','previous','current','next','count']);
+      assert.deepEqual(g.trace.filmBox,['title','rail','previous','current','next','count','hint']);
       shots.add(sha256(g.rgba));
     }
     assert.equal(shots.size,20);
-    for(const k of ['left','main-1'])assert.equal((await run(['fn',k])).state.roll,20);
+    for(const k of ['right','main+1','sub+1','down'])assert.equal((await run(['fn',k])).state.roll,2);
+    for(const k of ['left','main-1','sub-1','up'])assert.equal((await run(['fn',k])).state.roll,20);
     assert.equal((await run(['fn',...Array(20).fill('right')])).state.roll,1);
   });
   await t.test('all 20 rolls give the same LUT as direct import on a color slot',async()=>{
@@ -101,6 +102,11 @@ test('E068 Fn roll library, actual menu dispatcher and single-file validation',n
     const back=await run([...keys,'left','menu']);
     assert.equal(back.state.name,names[1]);
     assert.equal(back.entry.cardReads,undefined);
+    const halfPress=await run(['fn','right','right','shutter']);
+    assert.equal(halfPress.entry.installed,3);
+    assert.equal(halfPress.state.name,names[2]);
+    assert.equal(halfPress.state.selected,10);
+    assert.equal(tone({...seed,sd:halfPress.sd}).slots[3].name,names[2]);
     for(const broken of [undefined,card['P02.Y33'],Buffer.alloc(2)]){
       const r=await run(['fn','left','ok'],{omCard:{...card,'P19.Y33':broken}});
       assert.equal(r.entry.installed,undefined);
@@ -128,14 +134,74 @@ test('E068 Fn roll library, actual menu dispatcher and single-file validation',n
     assert.equal(exif.jpeg,names[8]);
     assert.equal(exif.orf,names[8]);
   });
+  await t.test('OM-3 unified long-press OK toggles ON/OFF with B&W visual feedback and remembered stock mode',async()=>{
+    const pixel=(g,x,y)=>Array.from(g.rgba.subarray(4*(g.width*(y*3+1)+(x*3+1)),4*(g.width*(y*3+1)+(x*3+1))+3));
+    // From film mode (7), Film Box opens ON (color) and long-press OK switches OFF to default Natural (2) + B&W rail.
+    const openedOn=await run(['fn']);
+    assert.equal(openedOn.state.off,false);
+    assert.equal(openedOn.state.roll,1);
+    const toggledOff=await run(['fn','ok_hold']);
+    assert.equal(toggledOff.state.off,true);
+    assert.equal(toggledOff.state.cursor,2);
+    assert.equal(toggledOff.state.roll,1);
+    const gOn=await lcd({...seed,options:openedOn.options,state:openedOn.state,fn:true});
+    const gOff=await lcd({...seed,options:toggledOff.options,state:toggledOff.state,fn:true});
+    assert.deepEqual(gOn.trace.filmBox,['title','rail','previous','current','next','count','hint']);
+    assert.deepEqual(gOff.trace.filmBox,['title','rail','previous','current','next','count','hint']);
+    assert.notDeepEqual(sha256(gOn.rgba),sha256(gOff.rgba));
+    // Leica red pointer (x=3,y=116) is vivid red when ON and neutral grayscale when OFF.
+    const pOn=pixel(gOn,3,116), pOff=pixel(gOff,3,116);
+    assert.ok(pOn[0]>200 && pOn[1]<20,'Expected red pointer when ON');
+    assert.ok(Math.abs(pOff[0]-pOff[1])<=2 && Math.abs(pOff[1]-pOff[2])<=2,'Expected monochrome pointer when OFF');
+    // Confirming while OFF exits in stock mode 2 with zero SD reads.
+    const closedOff=await run(['fn','ok_hold','ok']);
+    assert.equal(closedOff.state.screen,'live');
+    assert.equal(closedOff.state.selected,2);
+    assert.equal(closedOff.entry.cardReads,undefined);
+    // Double long-press toggles ON -> OFF -> ON and returns to film mode.
+    const doubleToggle=await run(['fn','ok_hold','right','ok_hold','ok']);
+    assert.equal(doubleToggle.state.selected,9);
+    assert.equal(doubleToggle.entry.installed,2);
+    // Opening from stock mode (1 = Vivid) starts OFF (preserves Vivid), browsing + short OK stays Vivid.
+    const fromStock=await run(['fn','right'],{initialMode:1});
+    assert.equal(fromStock.state.off,true);
+    assert.equal(fromStock.state.cursor,1);
+    assert.equal(fromStock.state.roll,2);
+    const stayStock=await run(['fn','right','ok'],{initialMode:1});
+    assert.equal(stayStock.state.selected,1);
+    assert.equal(stayStock.entry.cardReads,undefined);
+    // Long-press OK from stock mode turns ON immediately and commits the hovered roll.
+    const enableFromStock=await run(['fn','left','ok_hold','ok'],{initialMode:2});
+    assert.equal(enableFromStock.state.selected,12);
+    assert.equal(enableFromStock.entry.installed,20);
+    // From ART6 (12), toggling OFF switches immediately to Natural (2) and stays Natural
+    // on OK, second Fn press, shutter, or MENU exit (never snaps back to ART6!).
+    for(const exitKey of ['ok','fn_close','shutter','menu']){
+      const fromArt6=await run(['fn','fn_stray_up','ok_hold',exitKey],{initialMode:12});
+      assert.equal(fromArt6.state.screen,'live');
+      assert.equal(fromArt6.state.selected,2,'Expected Natural (2) after OFF toggle + '+exitKey);
+    }
+    // Stray opening Fn release stays open; second Fn press+release closes & commits cleanly.
+    const stayOpen=await run(['fn','fn_stray_up','right']);
+    assert.equal(stayOpen.state.screen,'pictureMode');
+    assert.equal(stayOpen.state.roll,2);
+    const fnClosed=await run(['fn','right','fn_close']);
+    assert.equal(fnClosed.state.screen,'live');
+    assert.equal(fnClosed.state.selected,9);
+    assert.equal(fnClosed.entry.installed,2);
+    // Cancelling with MENU without toggling restores original film mode.
+    const cancelled=await run(['fn','right','menu'],{initialMode:12});
+    assert.equal(cancelled.state.selected,12);
+  });
   await t.test('MODE record replay, foreign data, changed bank, standard mode and mixed card',async()=>{
-    const r=await run(['fn','left','ok'],{initialMode:2});
+    const r=await run(['fn','left','ok_hold','ok'],{initialMode:2});
     const {savedRoll}=r;
     assert.ok(savedRoll[0] && savedRoll[1]);
     for(const initialMode of [2,12]){
       const restored=await run(['fn'],{initialMode,savedRoll});
       assert.equal(restored.sd[5].roll,20);
       assert.equal(restored.state.roll,20);
+      assert.equal(restored.state.off,initialMode<7);
       assert.equal((await run(['fn','menu'],{initialMode,savedRoll})).state.selected,initialMode);
     }
     for(const pair of [[savedRoll[0]^1,savedRoll[1]],[savedRoll[0],savedRoll[1]^1],[0,23],[0x12345678,42]]){
@@ -146,6 +212,10 @@ test('E068 Fn roll library, actual menu dispatcher and single-file validation',n
     const mixed=await run(['fn','right'],{looks:[Buffer.alloc(10)]});
     assert.equal(mixed.state.roll,undefined);
     assert.equal(mixed.state.cursor,8);
+    const fnPm=await run(['fn','right'],{fnAssignment:174});
+    assert.equal(fnPm.state.roll,undefined);
+    assert.equal(fnPm.state.off,undefined);
+    assert.equal(fnPm.state.cursor,8);
     assert.equal((await run(['ok','right'])).state.roll,undefined);
     assert.equal((await run(['fn','right'],{omCard:{}})).state.cursor,8);
   });

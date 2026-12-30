@@ -1,0 +1,12 @@
+.ep1-kit { max-width: 680px; margin: auto; line-height: 1.65; color: #efeee6; font: 14px/1.65 system-ui,sans-serif; }
+.ep1-kit h2, .ep1-kit h3 { margin: 0; }
+.ep1-kit h3 { font-size: 16px; }
+.ep1-kit p { margin: 6px 0; color: #bfbbb1; }
+.ep1-kit .ep1-step { background: #252724; border: 1px solid #464841; padding: 18px; border-radius: 8px; }
+.ep1-kit input { max-width: 100%; margin: 12px 16px 12px 0; }
+.ep1-kit input::file-selector-button, .ep1-kit button { color: #191b18; background: #f4b25c; border: 0; border-radius: 4px; padding: 9px 14px; cursor: pointer; font-weight: 600; }
+.ep1-kit input::file-selector-button { background: #dedbcf; margin-right: 8px; }
+.ep1-kit button:disabled { opacity: .5; cursor: default; }
+.ep1-kit pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.ep1-kit .fw-web-notice, .ep1-kit a, .ep1-kit [role=status] { color: #f2bb74; }
+.ep1-kit summary { cursor: pointer; color: #bcbcb3; }

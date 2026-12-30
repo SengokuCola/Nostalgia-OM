@@ -16,7 +16,12 @@ const STATE = 0x62b4dd16, POOL = 0xa2852000, HMAX = 0xae81;
 // OM_WORKER_ENTRY=HEX: a task of ours (#85: the debug log's writer, lg_wk) the firmware makes and starts; the lab refuses
 // to start a task entry it does not model, so it joins the application's allowed entries (decoded address), as in
 // session_ed1_worker.mjs
-if (process.env.OM_WORKER_ENTRY) { const ca = await import(EMU + '/src/lab/camapp.mjs'); ca.CA_TASK_ENTRIES.push((parseInt(process.env.OM_WORKER_ENTRY, 16) - 0x10021020) >>> 0); }
+// Current builds also start the shutter-sound worker at the first half press.
+for (const entry of [process.env.OM_WORKER_ENTRY, process.env.OM_SOUND_WORKER_ENTRY]) {
+  if (!entry) continue;
+  const ca = await import(EMU + '/src/lab/camapp.mjs');
+  ca.CA_TASK_ENTRIES.push((parseInt(entry, 16) - 0x10021020) >>> 0);
+}
 let c0 = cardFromImage(new Uint8Array(fs.readFileSync(CARD)));
 const card = { open: () => c0, save: (x) => { c0 = x; } };
 const rom = expandImage(new Uint8Array(fs.readFileSync(IMAGE)));
@@ -295,8 +300,17 @@ for (const t of SCRIPT.split(/\s+/).filter(Boolean)) {
     // expect:count:PC=N ends the run with exit 1 unless that count is N (decimal). count: again starts it over.
     const [pc, d0] = t.slice(6).split(':'), PC = parseInt(pc, 16) >>> 0;
     let c = counts.get(PC);
-    if (!c) { c = { n: 0 }; counts.set(PC, c); Debugger.attach(lab.sim, { lab }).traceExec((r) => { if (c.any || (r.d0 >>> 0) === c.d0) c.n++; }, { pcs: [PC] }); }
+    if (!c) { c = { n: 0 }; counts.set(PC, c); Debugger.attach(lab.sim, { lab }).traceExec((r) => {
+      if (c.any || (r.d0 >>> 0) === c.d0) { c.n++; c.lastD1 = r.d1 | 0; }
+    }, { pcs: [PC] }); }
     c.any = d0 === '*'; c.d0 = c.any ? 0 : parseInt(d0, 16) >>> 0; c.n = 0;
+  }
+  else if (t.startsWith('expect:last-d1:')) {
+    // For task-bound settings (e.g. WB mode 1578), observe the real manager call.
+    const [pc, want] = t.slice(15).split('='), c = counts.get(parseInt(pc, 16) >>> 0);
+    if (!c?.n || c.lastD1 !== Number(want)) {
+      console.error('last-d1', pc, c?.n ? c.lastD1 : 'no call', 'expected', want); process.exit(1);
+    }
   }
   else if (t.startsWith('expect:count:')) {
     const [pc, want] = t.slice(13).split('='), c = counts.get(parseInt(pc, 16) >>> 0), got = c ? String(c.n) : 'not counted';

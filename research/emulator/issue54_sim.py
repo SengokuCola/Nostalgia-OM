@@ -18,7 +18,7 @@ Emulator only. Results (2026-11-15, om-emu 0819080): 6fd2988 (before the fix) "B
 import argparse, io, os, pathlib, re, subprocess, sys, tarfile, tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / 'tools/test'))
+sys.path.insert(0, str(REPO / 'tests'))
 import emu_test as T  # noqa: E402
 
 ANCHOR = """sx_set:                           /* from sl_set (entered as the manager: d0 id, d1 value, a0, a1; frame 68) */
@@ -89,7 +89,7 @@ def main():
     a = ap.parse_args()
     emu = os.environ.get('OM3_EMU')
     if not emu or not pathlib.Path(emu, 'bin/card.mjs').exists():
-        sys.exit('OM3_EMU must be an om-emu emu/ folder with bin/card.mjs (as tools/test/emu_test.py)')
+        sys.exit('OM3_EMU must be an om-emu emu/ folder with bin/card.mjs (as tests/emu_test.py)')
     work = (a.out or pathlib.Path(tempfile.mkdtemp(prefix='issue54-'))).resolve()
     work.mkdir(parents=True, exist_ok=True)
     build, fn, arm = sim_build(a.commit, work)

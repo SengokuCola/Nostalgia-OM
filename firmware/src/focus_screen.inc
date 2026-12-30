@@ -498,7 +498,181 @@ fs_release_out:
 1:
  ret [d2,d3,a2,a3],20
 
+ .ifdef OM3_A53_BENCH
+ .set A53_HD_PAIR,    0x280000
+ .set A53_HD_STEPS,   11
+ .set A53_HD_SIZE,    (A53_HD_STEPS+1)*A53_HD_PAIR
+ .set A53_HD_EVF,     0x100000     /* panel_preview.h: rear at +0, EVF at +1 MiB */
+/* d1 = paired TFT address for the next publication, or zero for the
+ * legacy animation. Pair 0 is the final still. Only advance after a
+ * successful IMG2 submission, never on an aborted or gated tick. */
+fs_print_pair:
+ mov (A53_HD_BASE),d1
+ cmp 0,d1
+ beq 3f
+ mov (A53_PREV_STAGE),d0
+ cmp 2,d0
+ bne 2f
+ mov (A53_SWEEP),d0
+ cmp 16,d0
+ bcc 3f
+ mov (A53_HD_SEQ),d1
+ cmp 1,d1
+ bne 2f
+ cmp A53_HD_STEPS,d0
+ bcc 1f
+ inc d0
+ mov A53_HD_PAIR,d1
+ mulu d1,d0
+ mov (A53_HD_BASE),d1
+ add d0,d1
+ ret [],0
+1:
+ mov (A53_HD_BASE),d1
+ ret [],0
+2:
+ clr d1
+3:
+ ret [],0
+
+/* The rear through-image may restart before the first histogram callback.
+ * On that gap only, present the completed EVF page on the live 900x600 TFT.
+ * Reuse the animation page or select its immutable native TFT counterpart.
+ * DISPLAY owns FS_REQ while busy. Otherwise LOCK protects it and FS_OWNER. */
+fs_darkroom_return:
+ clr d0
+ call LOCK,[d2],8
+ mov d0,(4,sp)
+ mov (FS_BUSY),d0
+ mov (FB_RETIRE),d1
+ or d1,d0
+ mov (FB_SLOT),d1
+ or d1,d0
+ bne .Ldr_out
+ mov (FS_LV_CARD),d0
+ cmp 2,d0
+ bne .Ldr_out
+ mov (A53_PROG),d0
+ cmp 0,d0
+ beq .Ldr_out
+ mov (A53_EVF_PAGE),d2
+ cmp 0,d2
+ beq .Ldr_out
+ mov (A53_HD_BASE),d0
+ cmp 0,d0
+ beq .Ldr_anim
+ cmp d0,d2
+ bcs .Ldr_anim
+ add A53_HD_SIZE,d0
+ cmp d0,d2
+ bcc .Ldr_anim
+ sub A53_HD_EVF,d2                 /* preserve the displayed step, even mid-sweep */
+ bra 1f
+.Ldr_anim:
+ mov (FB_FRONT_PAGE),d0
+ cmp d2,d0
+ bne .Ldr_out
+ mov (FB_PAGES),d0
+ cmp 0,d0
+ beq .Ldr_out
+ cmp d2,d0
+ beq 1f
+ mov (FB_PAGE2),d0
+ cmp d2,d0
+ bne .Ldr_out
+1:
+ call fs_gate,[],0
+ cmp 1,d0
+ bne .Ldr_out
+ mov (0x9bb88060),d0
+ btst 32,d0
+ bne .Ldr_out
+ mov (0x9bb90060),d0
+ and 0x30,d0
+ cmp 0x20,d0                      /* live IMG1, no stock IMG2 */
+ bne .Ldr_out
+ mov (0x9bb90420),d0
+ exthu d0
+ cmp 900,d0
+ bne .Ldr_out
+ mov (0x9bb90424),d0
+ exthu d0
+ cmp 600,d0
+ bne .Ldr_out
+ mov (FS_OWNER),d0
+ cmp 0,d0
+ beq 2f
+ mov (FS_OWNER+4),d0
+ cmp 1,d0
+ bne .Ldr_out
+ call fs_release,[d2,d3,a2,a3],20
+2:
+ /* Keep the current TFT origin, never the previous EVF field geometry. */
+ lsr 4,d2
+ mov d2,(FS_REQ)
+ mov FB_PITCH/16,d0
+ mov d0,(FS_REQ+4)
+ mov d0,(FS_REQ+8)
+ clr d0
+ mov d0,(FS_REQ+12)
+ mov d0,(FS_REQ+32)
+ mov d0,(FS_REQ+40)
+ mov d0,(FS_REQ+44)
+ mov (0x9bb90420),d0
+ and 0xffff0000,d0
+ add 50*65536+800,d0
+ mov d0,(FS_REQ+16)
+ mov (0x9bb90424),d0
+ mov d0,(FS_REQ+20)
+ mov (A53_HD_BASE),d0
+ cmp 0,d0
+ beq .Ldr_scale
+ lsr 4,d0
+ mov d2,d1
+ sub d0,d1
+ cmp A53_HD_SIZE/16,d1
+ bcc .Ldr_scale
+ mov 1664/16,d0
+ mov d0,(FS_REQ+4)
+ mov d0,(FS_REQ+8)
+ clr d0
+ mov d0,(FS_REQ+24)
+ mov 4096,d0
+ mov d0,(FS_REQ+28)
+ mov d0,(FS_REQ+36)
+ bra .Ldr_present
+.Ldr_scale:
+ mov 0x11,d0
+ mov d0,(FS_REQ+24)
+ mov 319*4096/799,d0
+ mov d0,(FS_REQ+28)
+ mov 239*4096/599,d0
+ mov d0,(FS_REQ+36)
+.Ldr_present:
+ mov 0x100,d0
+ mov d0,(FS_REQ+48)
+ mov 2,d0
+ mov FS_OWNER,a0
+ mov FS_REQ,a1
+ call overlay_native,[d2,d3,a2,a3],40
+ cmp 0,d0
+ bne .Ldr_out
+ clr d0
+ mov d0,(A53_EVF_PAGE)
+ mov 2,d0
+ call fb_osd_hide,[d2,d3],12
+.Ldr_out:
+ mov (4,sp),d0
+ call UNLOCK,[d2],8
+ ret [d2,d3,a2,a3],24
+ .endif
+
 fs_tick:
+ .ifdef OM3_AIRDROP
+ mov (AD_RUNNING_UC),d1
+ cmp 0,d1
+ bne fs_tick_out
+ .endif
  mov d0,(FB_DISPLAY_MASK)
  mov d0,(4,sp)
  cmp 2,d0
@@ -675,6 +849,12 @@ fs_capture_geometry:
  exthu d2
  mov (0x424,a0),d1                  /* panel_h (600 on LCD, 768 on EVF) */
  exthu d1
+ mov (4,sp),d0
+ call cap_scan,[],0
+ cmp 1,d0
+ bhi fs_failed
+ mov d0,(12,sp)
+ asl d0,d1                          /* use the complete frame for 4:3 geometry */
  mov d1,(FS_LV_H)
  mov d1,d0
  asl2 d0                            /* panel_h * 4 */
@@ -693,7 +873,10 @@ fs_capture_geometry:
  mov d0,d2
 101:
  mov d2,(FS_LV_W)
- mov d3,(12,sp)                     /* (y0=0 << 16) | x0 */
+ mov (12,sp),d0
+ asl 15,d0
+ or d0,d3
+ mov d3,(12,sp)                     /* bit 15 = EVF field, low 15 bits = x0 */
  jmp fs_captured_tile
 10:
  .endif
@@ -799,7 +982,40 @@ fs_captured_tile:
  mov (A53_PROG),d0
  cmp 0,d0
  beq 636f
- /* A53 Film live progress bar overlay */
+ /* Only the developer bath and legacy engines use film-box pages.
+  * The slit and the final still share the same native geometry.
+  * (16,sp) is normally a 0/1 flip index. A larger value is a read-only
+  * plane's pitch in 16-byte units, never a film-box bank index. */
+ call fs_print_pair,[],0
+ cmp 0,d1
+ beq .Ldr_draw
+ mov (4,sp),d0
+ cmp 1,d0
+ beq .Ldr_evf
+ cmp 2,d0
+ bne .Ldr_draw
+ mov (FS_LV_W),d0
+ cmp 800,d0
+ bne .Ldr_draw
+ mov (FS_LV_H),d0
+ cmp 600,d0
+ bne .Ldr_draw
+ mov 1664/16,d0
+ bra .Ldr_native
+.Ldr_evf:
+ mov (FS_LV_W),d0
+ cmp 1024,d0
+ bne .Ldr_draw
+ mov (FS_LV_H),d0
+ cmp 768,d0
+ bne .Ldr_draw
+ add A53_HD_EVF,d1
+ mov 2048/16,d0
+.Ldr_native:
+ mov d1,(24,sp)
+ mov d0,(16,sp)
+ jmp fs_mapped
+.Ldr_draw:
  mov (FB_FRONT_PAGE),d0
  cmp d3,d0
  bne 635f
@@ -1201,6 +1417,15 @@ fs_tile_area:
  mov (FS_LV_W),d1
  cmp 2,d0
  bne fs_scale_small
+ .ifdef OM3_A53_BENCH
+ mov (16,sp),d3
+ cmp 1,d3
+ bls .Ldr_small
+ mov d3,(FS_REQ+4)
+ mov d3,(FS_REQ+8)
+ bra fs_scale_done
+.Ldr_small:
+ .endif
  mov FB_PITCH/16,d3
  mov d3,(FS_REQ+4)
  mov d3,(FS_REQ+8)
@@ -1240,7 +1465,7 @@ fs_scaled:
  mov (A53_PROG),d3
  cmp 0,d3
  beq 1f
- mov 320*4096-4096,d0              /* Full-screen darkroom source width = 320 px! */
+ mov 320*4096-4096,d0              /* Animation width */
  .endif
 1:
  add -1,d1
@@ -1263,7 +1488,10 @@ fs_vertical_step:
  mov (A53_PROG),d3
  cmp 0,d3
  beq 12f
- mov 240*4096-4096,d0              /* Full-screen darkroom source height = 240 px! */
+ mov 240*4096-4096,d0              /* Animation is 240 lines, 120 per EVF field. */
+ cmp 0,d2
+ beq 1f
+ mov 120*4096-4096,d0
  bra 1f
 12:
  .endif
@@ -1287,6 +1515,11 @@ fs_scale_done:
  call fs_gate,[],0
  cmp 1,d0
  bne fs_cancel
+ /* A panel can stop while the darkroom frame is being rendered. */
+ call sdk_vsc_active_ch,[],0
+ mov (4,sp),d1
+ cmp d1,d0
+ bne fs_cancel
  mov (FS_LV_CARD),d0
  cmp 2,d0
  bne 1f
@@ -1308,6 +1541,23 @@ fs_scale_done:
  .ifdef OM3_A53_BENCH
  mov (A53_PROG),d1
  or d1,d0
+ mov (16,sp),d2
+ cmp 1,d2
+ bls .Ldr_validated
+ cmp 0,d1
+ beq fs_cancel
+ call fs_print_pair,[],0
+ cmp 0,d1
+ beq fs_cancel
+ cmp 2048/16,d2
+ bne .Ldr_recheck
+ add A53_HD_EVF,d1
+.Ldr_recheck:
+ mov (24,sp),d2
+ cmp d1,d2
+ bne fs_cancel
+ mov 1,d0
+.Ldr_validated:
  .endif
  cmp 0,d0
  beq fs_cancel
@@ -1378,7 +1628,37 @@ fs_published:
  mov d0,(16,a0)
 6:
  mov (24,sp),d0
+ .ifdef OM3_A53_BENCH
+ mov (16,sp),d1
+ cmp 1,d1
+ bls .Ldr_bank
+ mov (A53_SWEEP),d1
+ cmp A53_HD_STEPS,d1
+ bcc .Ldr_finished
+ inc d1
+ bra .Ldr_step
+.Ldr_finished:
+ mov 16,d1
+.Ldr_step:
+ mov d1,(A53_SWEEP)
+ bra .Ldr_still
+.Ldr_bank:
+ .endif
  mov d0,(FB_FRONT_PAGE)
+ .ifdef OM3_A53_BENCH
+.Ldr_still:
+ clr d1
+ mov d1,(16,sp)
+ mov d1,(A53_EVF_PAGE)
+ mov (4,sp),d1
+ cmp 1,d1
+ bne 91f
+ mov (A53_PROG),d1
+ cmp 0,d1
+ beq 91f
+ mov d0,(A53_EVF_PAGE)
+91:
+ .endif
  mov (FB_NEXT_KEY),d0
  mov d0,(FB_PAINTED)
  mov (FB_Q_ACTIVE),d0
@@ -1431,6 +1711,9 @@ fs_publish_skip:
  mov d0,(FS_BUSY)
  mov (20,sp),d0
  call UNLOCK,[d2],8
+ mov (FB_SLOT),d0
+ cmp 0,d0
+ bne fs_tick_out
  mov (PH_MODE),d0
  cmp 0,d0
  beq fs_tick_out

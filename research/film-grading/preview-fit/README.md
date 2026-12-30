@@ -1,6 +1,6 @@
 # Fitting the Control Panel preview to the camera (2026-11-11)
 
-`webapp/src/preview.ts` `OM3_CAL` came from here. `port.py` is a Python copy of the preview's colour path (WB, tone
+`spectra/src/preview.ts` `OM3_CAL` came from here. `port.py` is a Python copy of the preview's colour path (WB, tone
 curve, 12-sector engine, split bend; checked against the real preview to 1 level in 8 bits). `fit.py` fits per-colour
 saturation gains (up / down), hue degrees per step (camera Hue − / +), a luminance scale, WB gains per channel and the
 split scale to the single-slider chart tests; `fit2.py` adds the 80 film shots (release, v3, v5, v6) and checks each

@@ -2,10 +2,10 @@
 
 **仅限 E068。** 当前版本基于 pen-ep-mods BODY 2.6。读卡、拍摄、保存和关机记忆仍待真机确认。非官方固件有导致相机无法启动的风险。请备份相机设置和卡上文件。
 
-1. 在 [LookLab](https://sengokucola.github.io/Nostalgia-OM/looklab/) 顶部选择 **E-P1 → 固件安装**。离线时可解压 [E-P1 专用包](https://github.com/SengokuCola/Nostalgia-OM/releases/download/v0.8.0/Nostalgia-EP1-v0.8.0-Alpha.zip)，用浏览器打开 `E-P1.html`。
+1. 在 [Spectra 桌面版](https://github.com/SengokuCola/Nostalgia-OM/releases) 顶部选择 **E-P1 → 固件安装**。内置补丁可离线使用。
 2. 选择本机的 E-P1 原厂 1.4 BIN 或未修改的 pen-ep-mods BODY 2.6 BIN。工具会校验 SHA-256，在本机生成 ZIP。选 1.4 时会自动应用上游 2.6 配方，机身无需先刷 2.6。
 3. 解压生成的 ZIP，升级文件应在卡根目录下的 `DCOLYMP/E0689999.BIN`。请勿与 OM-3 升级文件混放。刷写前阅读[上游 E-P1 操作说明](https://github.com/Ilia/pen-ep-mods/tree/e-p1-v2.6)，使用充满电的电池。
-4. 在 LookLab 的胶片暗房选择 E-P1，下载 SD 卡包并解压到卡根目录。用双机共用胶卷卡时选择 OM-3 导出，保留两台相机所需的文件。E-P1 不支持日期后背，物理胶片预览仅供参考。
+4. 在 Spectra 的胶片暗房选择 E-P1，下载 SD 卡包并解压到卡根目录。用双机共用胶卷卡时选择 OM-3 导出，保留两台相机所需的文件。E-P1 不支持日期后背，物理胶片预览仅供参考。
 5. 重新开机，将 Fn 指派为「影像模式」。按 Fn 看胶卷，左右键或拨轮选择，OK 确认，MENU 取消。若只显示六槽，检查下方的旧版 LUT 覆盖说明。
 
 ## 开发与验证
@@ -22,7 +22,7 @@ E-P1（E068）和 OM-3（E147）使用同一个 [firmware/build.py](../firmware/
 
 ## 共用 OM3MOD 目录
 
-box03 默认启用 `omCard`。把 LookLab 导出的 **OM3MOD 整个文件夹**放在卡根目录。已有 OM 卡可直接使用这份目录。E-P1 在挂载时读取目录和配方表。box08 支持直接在机身上换卷，更新卡上文件后需重新开机。机身不改写 OM 文件。固件升级文件仍只用 E068 版本。
+box03 默认启用 `omCard`。把 Spectra 导出的 **OM3MOD 整个文件夹**放在卡根目录。已有 OM 卡可直接使用这份目录。E-P1 在挂载时读取目录和配方表。box08 支持直接在机身上换卷，更新卡上文件后需重新开机。机身不改写 OM 文件。固件升级文件仍只用 E068 版本。
 
 ### box08 用 Fn 浏览 20 卷
 

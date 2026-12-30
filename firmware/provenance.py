@@ -6,7 +6,7 @@ SOURCE_DIRS = ('firmware', 'card')
 SOURCE_FILES = ('research/sunlit-foliage/make_tables.py', 'research/sunlit-foliage/measure-ramp.mjs')
 EP1_SRC = 'firmware/src/ep1'
 EP1_MODULES = ('firmware/ep1.mjs', 'firmware/ep1_container.mjs', 'firmware/ep1_patch.mjs',
-               'webapp/src/data/camera-labels.json')
+               'spectra/src/data/camera-labels.json')
 SHARED = ('firmware/VERSION', 'firmware/build.py', 'firmware/oe_container.py', 'firmware/provenance.py')
 SKIP_DIR_NAMES = {'__pycache__'}
 SKIP_SUFFIXES = {'.pyc'}

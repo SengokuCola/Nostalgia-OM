@@ -186,15 +186,25 @@ export function cover(index,size=60) {
   return pixels;
 }
 
-// OM films without an 80px reference, plus the unnamed ART fallback.
-export function rollTile(top,bottom) {
+// OM-3 style film tag for rolls without an 80px reference, plus the unnamed ART fallback.
+// Palette roles: 0 = body, 1 = paper/text, 2 = diagonal accent, 3 = header ink.
+export function rollTile(top,bottom,{headerInk=3}={}) {
   const {pixels,box,line}=face(48,0);
-  box(0,0,60,5,2);
-  box(0,6,60,2,1);
-  line(top,null,13,Math.min(top.length*11,52),10,1);
-  box(0,28,60,26,1);
-  line(bottom,null,32,Math.min(bottom.length*15,52),17,3);
-  box(0,55,60,5,2);
+  // Light paper top band matching OM-3's 39/144 header proportion.
+  box(0,0,60,16,1);
+  line(top,3,3,Math.min(top.length*9,52),10,headerInk);
+  // Diagonal accent ribbon matching OM-3's (0,104)->(143,69) stripe.
+  for (let x=0;x<48;x++) {
+    const ry=Math.round(35-x*12/47);
+    for (let y=ry;y<Math.min(48,ry+7);y++) {
+      if (y>=13) pixels[y*48+x]=2;
+    }
+  }
+  // Left-aligned speed/model name and subtle 135/36 footer mark.
+  line(bottom,3,19,Math.min(bottom.length*13,52),14,1);
+  line('135',3,50,15,6,1);
+  box(21,52,2,2,1);
+  line('36',26,50,10,6,1);
   return pixels;
 }
 

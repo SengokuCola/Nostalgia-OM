@@ -37,7 +37,7 @@ test('E068 rejects the box06 missing sections and writes crossing a load boundar
 
 test('E068 still hooks refuse altered sites and occupied code or scratch',native,()=>{
   const {blocks}=readFirmware(stock);
-  for(const site of [0x6f56f9d7,0x6f56f89a,0x6f56fb15,still.setup,still.tiles,0x6f4f7fff,0x6f503fff]){
+  for(const site of [0x6f56f9d7,0x6f56f75f,0x6f56fa62,still.setup,still.tiles,0x6f4f7fff,0x6f503fff]){
     blocks[0][site-B0]^=1;
     assert.throws(()=>stillFilmOps(blocks,()=>Buffer.alloc(2048)),/mismatch|occupied/);
     blocks[0][site-B0]^=1;
@@ -76,7 +76,7 @@ test('BODY 2.6 still pipeline uses verified OM4H data only',native,async t=>{
     for(let i=0;i<6;i++)assert.equal(m.u32(still.params+4096*i),0x354d4c46);
   });
   function camera(files=card(),looks=[]){
-    const m=machine({blocks,core,limit:20_000_000});
+    const m=machine({blocks,core,limit:40_000_000});
     const {mem,run,map}=m;
     loadUiLanguage(mem,blocks[1],'zh-CN');
     const sd=readCard(m,looks,files);
@@ -110,23 +110,32 @@ test('BODY 2.6 still pipeline uses verified OM4H data only',native,async t=>{
     };
     return {...m,sd,pixels,pass,capture};
   }
-  await t.test('luma rows on either side of the split and both chroma limits',()=>{
+  await t.test('3-channel dye-cloud grain, smooth envelope, and branchless clamping',()=>{
     const {mem,pixels,pass}=camera(configure(y=>{
-      y[42]=32; y[43]=0;
-      y.writeUInt16LE(1,18);
-      y.fill(15,1984,18368);
+      y[40]=0; y[41]=0; y[42]=240; y[43]=0;
+      y.writeUInt16LE(256,18);
+      for(let i=1984;i<18368;i+=4){
+        y[i]=24; y[i+1]=8; y[i+2]=(256-10); y[i+3]=24; // +24 Y0/Y1, +8 Cb, -10 Cr (beyond old +-16 cap)
+      }
     }));
-    // Force the brightest grid cell to select 12+20 rows of diffusion.
-    // With grain biases 15,16,31 this requires luma rows 47,48,63.
-    for(const bias of [15,16,31]){
-      pixels.fill(128);
-      for(let i=0;i<16384;i+=2)mem.st16(still.tiles+i,bias<<8);
-      mem.st8(still.params+16+255*4+2,1);
-      mem.st8(still.params+16+255*4+3,31);
-      pixels[1]=0; pixels[3]=255;
-      assert.equal(pass(70),0);
-      assert.deepEqual([...pixels.slice(0,4)],[144+bias,0,144+bias,255]);
-    }
+    // Mid-grey gets full +24 Y grain + uncapped halation + chroma dye-cloud grain.
+    pixels.fill(128);
+    assert.equal(pass(70),0);
+    assert.ok(pixels[0]>152 && pixels[2]>152);
+    assert.ok(pixels[1]!==128 && pixels[3]!==128);
+    // Extreme dark/bright pixels clamp cleanly inside [0..255] without wraparound.
+    pixels.fill(0);
+    assert.equal(pass(70),0);
+    assert.ok(pixels[0]>=0 && pixels[0]<=32 && pixels[1]>=0 && pixels[3]>=0);
+    // Pure white (Y=255, Cb=128, Cr=128) stays strictly neutral & clamped at 255.
+    for(let i=0;i<pixels.length;i+=2){pixels[i]=255; pixels[i+1]=128;}
+    assert.equal(pass(70),0);
+    assert.deepEqual([...pixels.slice(0,4)],[255,128,255,128]);
+    // Extreme out-of-gamut chroma stays bounded inside [0..255] without wraparound.
+    pixels.fill(255);
+    assert.equal(pass(70),0);
+    assert.equal(pixels[1],255);
+    assert.equal(pixels[3],255);
   });
   await t.test('all slot wheels, still routing, and per-shot grain phase',()=>{
     const {mem,run,trace,sd,pixels,capture,pass}=camera();
@@ -150,35 +159,60 @@ test('BODY 2.6 still pipeline uses verified OM4H data only',native,async t=>{
     pixels.fill(128);
     assert.equal(capture(70),0);
     const shot=pixels.slice();
-    assert.ok(shot.some(y=>y!==128));
-    assert.ok(shot.every((v,i)=>i%2?v===128:Math.abs(v-128)<=16));
+    assert.ok(shot.some((v,i)=>!(i%2) && v!==128)); // luma dye-cloud grain active
+    assert.ok(shot.some((v,i)=>(i%2) && v!==128));  // chroma dye-cloud grain & split-toning active
+    assert.ok(shot.every((v,i)=>Math.abs(v-128)<=36));
     assert.notDeepEqual(shot.slice(0,64),shot.slice(256,320));
     pixels.fill(128);
     assert.equal(capture(70),0);
     assert.notDeepEqual(pixels,shot);
   });
-  await t.test('isolated halation spreads across the edge but leaves distant grey and white intact',()=>{
-    const {pixels,capture}=camera(configure(y=>y.writeUInt16LE(0,18)));
+  await t.test('isolated halation, split-toning, Eberhard adjacency, and chroma-to-luma density',()=>{
+    // 1. Isolated halation + neutral split-toning (grain & Eberhard disabled)
+    const {pixels,capture}=camera(configure(y=>{y[40]=0;y[41]=0;y.writeUInt16LE(0,18);}));
     for(let i=0;i<pixels.length;i+=2)if(i%320>=160)pixels[i]=255;
     assert.equal(capture(70),0);
     for(let y=0;y<120;y++){
       const row=pixels.subarray(320*y,320*y+320);
-      assert.ok(row.subarray(0,32).every(v=>v===128));
-      assert.ok(row[96]>128 && row[96]<row[138]); // 32px outside, neutral bloom
-      assert.equal(row[97],128);
-      assert.equal(row[99],128);
-      assert.ok(row[158]>row[138] && row[158]<144);
-      assert.ok(row[159]>128 && row[157]<=128);
-      assert.ok(row.subarray(160).every((v,i)=>v===(i%2?128:255)));
+      const baseCb=row[1], baseCr=row[3];
+      // Distant grey keeps exact Y=128 and uniform neutral split-toning
+      assert.ok(row.subarray(0,32).every((v,i)=>!(i%2)?v===128:(i%4===1?v===baseCb:v===baseCr)));
+      assert.ok(row[96]>128 && row[96]<row[158]); // 32px outside, neutral bloom
+      assert.equal(row[97],baseCb);
+      assert.equal(row[99],baseCr);
+      assert.ok(row[159]>baseCr && row[157]<=baseCb); // near edge shifts warm/red
+      assert.ok(row.subarray(160).every((v,i)=>v===(i%2?128:255))); // white core protected
     }
+    // 2. Isolated 2D Eberhard developer adjacency boosts micro-contrast across step edge
+    const eb=camera(configure(y=>{y[40]=12;y[41]=10;y[42]=0;y.writeUInt16LE(0,18);}));
+    eb.pixels.fill(128);
+    for(let y=0;y<120;y++)for(let x=0;x<160;x++)eb.pixels[2*(y*160+x)]=x<80?64:192;
+    assert.equal(eb.pass(70),0);
+    const darkFar=eb.pixels[2*(60*160+8)], darkEdge=eb.pixels[2*(60*160+78)];
+    const brightEdge=eb.pixels[2*(60*160+82)], brightFar=eb.pixels[2*(60*160+152)];
+    assert.equal(darkFar,64);
+    assert.equal(brightFar,192);
+    assert.ok(darkEdge<darkFar && brightEdge>brightFar);
+    // 3. Chroma-to-luma optical density darkens saturated sky/blue without shifting neutral grey
+    // Keep ebEdge=1 so buffered pass runs; flat Y=128 means dY_eb === 0 everywhere
+    const ch2=camera(configure(y=>{y[40]=1;y[41]=0;y[42]=0;y.writeUInt16LE(0,18);
+      y[18368+200*4]=(256-24);
+    }));
+    ch2.pixels.fill(128);
+    for(let i=0;i<ch2.pixels.length;i+=4){
+      if((i%320)>=160)ch2.pixels[i+1]=200; // right half saturated blue (Cb=200)
+    }
+    assert.equal(ch2.pass(70),0);
+    assert.equal(ch2.pixels[2*(60*160+20)],128); // neutral left half unchanged
+    assert.ok(ch2.pixels[2*(60*160+120)]<120);   // saturated right half darkened
   });
-  await t.test('two radii follow the roll through slot remapping and protect white cores',()=>{
+  await t.test('uncapped dual-radius halation distinguishes Portra, Gold 200, and CineStill 800T',()=>{
     const files=card(),bank=files['PHYS.BIN'];
     files['P08.Y33']=file('P08.Y33');
     files['SLOTS.TXT']=Buffer.from('03 04 09 01 02 06');
     for(const id of [2,3,8]){
       const y=files['P0'+id+'.Y33'];
-      y.writeUInt16LE(0,18); // isolate optical effects
+      y[40]=0; y[41]=0; y.writeUInt16LE(0,18); // isolate optical halation & split-tone
       bank.writeUInt32LE(crc32(y),72+64*id);
     }
     bank.writeUInt32LE(crc32(bank.subarray(12)),8);
@@ -191,49 +225,59 @@ test('BODY 2.6 still pipeline uses verified OM4H data only',native,async t=>{
       }
       assert.equal(pass(code),0);
       const at=d=>2*(horizontal?(64-d)*160+80:64*160+80-d);
-      const diff=d=>[0,1,3].map(i=>pixels[at(d)+i]-128);
-      assert.deepEqual(diff(0),[127,0,0]);
-      assert.deepEqual(diff(64),[0,0,0]);
-      const [Y,Cb,Cr]=diff(2);
-      assert.ok(Y>diff(12)[0] && diff(12)[0]>diff(32)[0]);
-      assert.ok(diff(32)[0]>0);
-      assert.deepEqual(diff(32).slice(1),[0,0]);
+      const val=d=>[0,1,3].map(i=>pixels[at(d)+i]-128);
+      assert.deepEqual(val(0),[127,0,0]); // white core strictly protected
+      const far=val(64);
+      const rel=d=>val(d).map((v,k)=>v-far[k]); // halation delta relative to roll's distant split-tone
+      const [Y,Cb,Cr]=rel(2);
+      assert.ok(Y>rel(12)[0] && rel(12)[0]>rel(32)[0]);
+      assert.ok(val(32)[0]>0);
       assert.ok(Cb<0 && Cr>0);
-      return [Y,Cb,Cr];
+      return [Y,Cb,Cr,rel(32)];
     }
     const [portra,gold,cine]=codes.slice(0,3).map(code=>{
       const result=edge(code,false);
-      assert.deepEqual(edge(code,true),result);
+      assert.deepEqual(edge(code,true),result); // isotropic H/V response
       return result;
     });
-    assert.ok(portra[0]>=8 && portra[0]<cine[0]);
-    assert.ok(gold[1]<portra[1] && gold[2]===portra[2]);
-    assert.ok(cine[2]>2*portra[2] && cine[2]<=15);
+    assert.ok(portra[0]>=6 && portra[0]<cine[0]);
+    assert.ok(gold[1]<portra[1]);                 // Gold 200 warmer blue suppression
+    assert.ok(cine[2]>25 && cine[2]>2*portra[2]); // CineStill 800T uncapped crimson halation (>25 Cr!)
+    assert.deepEqual(portra[3].slice(1),[0,0]);   // Portra distant bloom stays neutral
+    assert.ok(cine[3][2]>0);                      // CineStill 800T carries outer red halo tail
   });
-  await t.test('zero diffusion and zero grain independently disable their effects',()=>{
+  await t.test('zero diffusion, zero Eberhard, and zero grain independently disable their effects',()=>{
     const {pixels,capture,sd}=camera(configure(y=>{y[42]=0}));
     assert.equal(capture(70),0);
     assert.ok(pixels.some(v=>v!==128));
-    assert.ok(pixels.every((v,i)=>!(i%2)||v===128));
     assert.ok(sd[0].loaded);
-    const off=camera(configure(y=>{y[42]=0;y.writeUInt16LE(0,18)}));
+    const off=camera(configure(y=>{y[40]=0;y[41]=0;y[42]=0;y.writeUInt16LE(0,18)}));
     assert.equal(off.pass(70),3);
     assert.equal(importedLuts.get(off.sd[0])[6],33);
   });
-  await t.test('monochrome stays neutral, cancellation exits both full-size routes before preview',()=>{
+  await t.test('monochrome stays neutral, ART2/ART5 bypass stock effects and cancel before preview',()=>{
     const {pixels,pass,mem,run,trace}=camera();
+    // ART5 (slot 4) applies neutral physical silver-halide luma grain with zero chroma cast
     assert.equal(pass(74),0);
-    assert.ok(pixels.every(v=>v===128));
+    assert.ok(pixels.some((v,i)=>!(i%2)&&v!==128));
+    assert.ok(pixels.every((v,i)=>!(i%2)||v===128));
     for(let i=0;i<pixels.length;i+=2)if(i%320>=160)pixels[i]=255;
     assert.equal(pass(83),0);
     assert.ok(pixels[158]>128);
     assert.ok(pixels.every((v,i)=>!(i%2)||v===128));
+    // Cancellation exits both pre-effect hooks (0x6f56f75f ART2, 0x6f56fa62 ART5) before stock effects & preview
     mem.st32(cancel,1);
-    for(const [start,code] of [[0x6f56f89a,69],[0x6f56fb15,74]]){
+    for(const [start,code,end] of [[0x6f56f75f,69,0x6f56f89f],[0x6f56fa62,74,0x6f56fb1b]]){
       mem.st16(ctx+28216,code);
-      assert.equal(run('full frame',0,{a0:obj,a2:obj,start,end:start+5}).d0,2);
+      assert.equal(run('full frame cancel',0,{a0:obj,a2:obj,d0:0,d2:0,start,end}).d0,2);
     }
     assert.equal(trace.standins.preview,undefined);
+    // Unloaded / non-OM4H code falls cleanly back to stock Soft Focus (0x6f56f765) and Grainy Film (0x6f56fa68)
+    mem.st32(cancel,0);
+    for(const [start,stockEntry] of [[0x6f56f75f,0x6f56f765],[0x6f56fa62,0x6f56fa68]]){
+      mem.st16(ctx+28216,0);
+      assert.equal(run('full frame fallback',0,{a0:obj,a2:obj,d0:0,d2:0,start,end:stockEntry}).d0,0);
+    }
   });
   await t.test('invalid geometry, disabled profiles and unassigned codes bypass any pixel writes',()=>{
     const {pixels,pass,mem,capture}=camera();

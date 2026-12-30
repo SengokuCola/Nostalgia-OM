@@ -1,6 +1,6 @@
 # Local calibration data
 /firmware/src/sunlit.lut
-/webapp/src/data/sunlit.lut
+/spectra/src/data/sunlit.lut
 /research/sunlit-foliage/sunlit.npz
 
 # never commit firmware: official or modified
@@ -20,9 +20,7 @@ __pycache__/
 !card/standard/CURVES.BIN
 !card/standard/PHYS.BIN
 
-# web app (build output is published as looklab/)
-webapp/node_modules/
-webapp/dist/
-
-webapp/public/samples/raw/
-looklab/samples/raw/
+# web app
+spectra/node_modules/
+spectra/dist/
+spectra/dist-tauri/

@@ -18,7 +18,7 @@
 
 /* Round 7b (round 7 boot-looped the camera: research/NOTES.md "Crop round 7: the boot loop"). The firmware's sections
  * are copied 1..10 while the camera starts, and code in a section already in runs before the later ones arrive, so
- * nothing in sections 1..5 may reach .ext11..13 (section 6) unless section 6 is in (tools/test/static_check.py,
+ * nothing in sections 1..5 may reach .ext11..13 (section 6) unless section 6 is in (tests/static_check.py,
  * section-order). The two lists that section-2 records point to live in sections 1 / 2, and the two store-write hooks
  * (section 1) go through cr_g1 / cr_g2, which check the camera's own ready bit for section 6 first (SEC_READY, as
  * its check 0x60045e39 reads it; stock section 1 waits on it before calling section 9, 0x60062210). */
@@ -59,7 +59,7 @@ cr_on:                            /* 1 once cr_rst has run this power-on (at sta
  .byte 0
 cr_dwh:                           /* #83: where cr_rst ran (the log): 1 at start-up (cr_el), 2 at a shutter event */
  .byte 0
-cr_rch:                           /* crop83-2: 1 while cr_chk keeps the crop set at start-up (until the first shutter event) */
+cr_rch:                           /* crop83-2: 1 while cr_chk keeps the crop set after its restore (#105: shutter events no longer end it) */
  .byte 0
 cr_crp:                           /* crop83-2: the crop cr_rst set (5 / 6 / 7) */
  .byte 0
@@ -68,6 +68,8 @@ cr_usr:                           /* crop83-2: 1 once Image Aspect was set from 
 cr_self:                          /* crop83-2: 1 around our own ar_setv(269), so cr_sv does not count it */
  .byte 0
  .balign 2
+cr_rmd:                           /* #105: the mode dial and photo / movie switch (UI_DIAL, 2 B) when cr_chk's watch began */
+ .hword 0
 
 /* Live view / preview boxes in CapThr_ThroughImage: six switches on the aspect id pick a box in the 640 class (7:6
  * 560 x 480, 6:5 576 x 480 in stock). Their jump-table entries for ids 6 / 7 come here: 640 x 240 (65:24) and 640 x 272
@@ -496,17 +498,16 @@ cr_sbuf:                          /* jmp from 0x6006120e (0x60061183's frame; a3
 /* cr_hp: `call cr_hp,[d2,d3,a2,a3],20` from nm_ex (sd_load's last call) and from lg_pr (every later shutter event),
  * both in the HLS_EVENT task: once per power-on, at the first shutter event, cr_rst, unless cr_el already ran it at
  * start-up. sd_load also runs in the early load (el_go, GUI task, during start-up, el_nc 1): nothing then (cr_el
- * follows el_go in gx_map). */
+ * follows el_go in gx_map).
+ * #105: a shutter event checks the restored crop again without ending the watch. */
 cr_hp:
  movbu (el_nc),d0
  cmp 0,d0
  bne 9f
- movbu (cr_rch),d0                /* crop83-2: the first shutter event checks the start-up crop once more, then stops */
+ movbu (cr_rch),d0                /* crop83-2: a shutter event checks the start-up crop once more (#105: not the end) */
  cmp 0,d0
  beq 1f
  call cr_chk,[d2,d3,a2,a3],24
- clr d0
- movbu d0,(cr_rch)
 1:
  movbu (cr_on),d0
  cmp 0,d0
@@ -527,11 +528,12 @@ cr_el:
  movbu (cr_on),d0
  cmp 0,d0
  bne 9f
- mov (SECBITS),d0
+ mov (SECBITS),d0                 /* #124: nothing of ours before all ten sections are in (the start-up rule) */
  and 0x3ff,d0
  cmp 0x3ff,d0
  bne 9f
- mov cr_gtid,a0                   /* crop83-2: the GUI task, for cr_sv */
+ mov cr_gtid,a0                   /* crop83-2: the GUI task, for cr_sv (#124: after the gate again, as v0.41-beta;
+                                   * #105 had moved it above, and switching on at the viewfinder boot-looped) */
  call get_tid,[a2],4
  call cr_pho,[],0
  cmp 0,d0
@@ -561,9 +563,10 @@ cr_pho:
  * Aspect read 3 again, with no half-press needed for it: something in the camera's own start-up put the base back
  * after us (om-emu does not show it: its start-up is over before the GUI's first state change, and it runs no live
  * view). cr_chk keeps the crop for the rest of the start-up: from si_upd (each pass of the shooting screen's updater,
- * GUI task, as cr_el) while cr_rch is 1, and once more from cr_hp at the first shutter event, which closes it; so does
- * the next GUI state change (gx_map: a screen the user opens; a ratio picked on the control panel does not reach
- * sx_set, om-emu, and the updater does not run while the panel is open). If
+ * GUI task, as cr_el) while cr_rch is 1, and from cr_hp at each shutter event (#105: they no longer close it: a
+ * half-press while the camera still starts had ended it too soon). It stops at the next GUI state change (gx_map: a screen the user opens; a ratio picked on the control panel does not reach
+ * sx_set, om-emu, and the updater does not run while the panel is open), and (#105) a turn of the mode dial or the
+ * photo / movie switch (a custom mode brings its own ratio, which may be the crop's base). If
  * Image Aspect is back at the crop's base and nobody picked a ratio from the GUI since (cr_usr), it sets the crop
  * again (ar_setv, as cr_rst), at most CR_NRE times; a ratio that is neither the crop nor its base closes it. Notes
  * for the log: the passes checked, the pass and the tag in memory when the base was first seen back (the tag is
@@ -576,6 +579,10 @@ cr_chk:                           /* `call cr_chk,[d2,d3,a2,a3],24` */
  movbu (cr_usr),d0
  cmp 0,d0
  bne 8f                           /* a ratio picked since: it stays */
+ movhu (UI_DIAL),d0               /* #105: the mode dial turned (a custom mode brings its own ratio) or the switch */
+ movhu (cr_rmd),d1                /* moved since: it stays */
+ cmp d1,d0
+ bne 8f
  mov (cr_npa),d0
  inc d0
  mov d0,(cr_npa)
@@ -720,11 +727,10 @@ cr_rst:
  call ar_setv,[d2,a2],20          /* d1 = the crop */
  clr d0
  movbu d0,(cr_self)
- movbu (cr_dwh),d0                /* crop83-2: set at start-up: cr_chk keeps it until the first shutter event */
- cmp 1,d0
- bne 3f
- movbu d0,(cr_rch)
-3:
+ movhu (UI_DIAL),d0               /* #105: the mode dial and switch now: a turn ends the watch */
+ movhu d0,(cr_rmd)
+ mov 1,d0                         /* crop83-2: cr_chk keeps it (#105: after a shutter-event restore too, and */
+ movbu d0,(cr_rch)                /* until a screen opens, a ratio is picked, the mode dial turns, or CR_NRE times) */
  mov 269,d0
  mov (SEC_READY),d3
  and 0x40,d3
@@ -1027,8 +1033,9 @@ cr_owt:                           /* the task of the last write of 269 by others
  .hword 0xffff
 cr_gtid:
  .hword 0xffff
+.section .ext13,"ax"
 cr_t1:
- .asciz "\r\n\r\nCROP MODES (crop round 14): tag "
+ .asciz "\r\n\r\nCROP MODES (crop round 15): tag "
 cr_w0:
  .asciz " (not read yet)"
 cr_w1:
@@ -1081,7 +1088,10 @@ cr_t28:
  .asciz ", last tag written "
 cr_t29:
  .asciz "; frame lines set to the crop "
+cr_t30:                           /* #97 */
+ .asciz "; zoom reads given the base "
  .balign 2
+.section .ext12,"ax"
 cr_txt:                           /* `call cr_txt,[d2,d3,a2,a3],24` */
  LGS cr_t1
  mov (cr_dtg),d0
@@ -1168,6 +1178,9 @@ cr_txt:                           /* `call cr_txt,[d2,d3,a2,a3],24` */
  call lg_h,[],0
  LGS cr_t29                       /* framelines-1 */
  mov (cr_nfr),d0
+ LGD
+ LGS cr_t30                       /* #97 */
+ mov (cr_zn),d0
  LGD
  ret [d2,d3,a2,a3],24
 
@@ -1673,6 +1686,9 @@ cr_pbk1:                          /* jmp from 0x6111341e (d0 = the stock code; a
  mov 6,d2
 8:
  movbu d2,(cr_pbk)
+ add -8,sp                        /* #93: the photo's own film for its picture-mode label (playfilm.s pb_note); our */
+ call pb_note,[d2,d3,a2,a3],24    /* own call slot below SimplePlayCommon's frame */
+ add 8,sp
  mov (cr_pbsv),d0
  mov (cr_pbsv + 4),d1
  mov (2844,sp),d2                 /* the stock instructions */
@@ -1826,4 +1842,78 @@ cr_pqg:                           /* jmp from 0x611133cd (SimplePlayCommon: (101
 .section .hook_crr,"ax"
  jmp cr_pqg                       /* stock 0x611133cd: mov (1012,sp),d0; mov (1016,sp),d1 */
  .byte 0xcb, 0xcb, 0xcb
+.section .ext12,"ax"
+
+/* ---- #97 (2026-11-20): Magnify in a crop, and the Image Aspect screen's sizes for 5:4 / XPan / 21:9.
+ * (1) The live view's zoom (CapThr_ThroughImage, section 6) reads the ratio through its getAspectRatio 0x60c14644
+ * (Image Aspect as it is: 6 at XPan; 10 / 1 / 3 in video and some scene modes) and turns it into a table row with a
+ * compare chain for 1, 2, 3, 4, 9, 10 only. getZoomArea 0x60c15477 returns no area (0) for 5 / 6 / 7 and
+ * adjustCoordinates 0x60c14581 reads the area's four limit bytes from address 0 without a check (om-emu, Magnify on
+ * Delete at XPan: getZoomArea's miss 19 times per press); adjustZoomFrameLimitPos 0x60c13f91 takes 4:3's row. The two
+ * getAspectRatio calls in those (hook_cz1 0x60c15483, hook_cz2 0x60c13f97) come here: the stock call, then cr_zm
+ * gives the zoom tables the crop's base, 5:4 -> 4:3 (1), XPan / 21:9 -> 16:9 (3), as the AF target screen does
+ * (cr_spec). getOutputSize / getOutputAspect / getTakeAreaSize, the other readers, keep the crop (round 1's cases).
+ * Only in the zoom path (Magnify, MF assist); section 6 code into its own tail (ext6): no gate.
+ * (2) The Image Aspect screen 0x611f9572 (Shooting Menu 1 > Image Aspect) shows the sizes of the ratio under its cursor
+ * from 266-B records {u16 ratio, 11 UTF-16 sizes of 24 B} at 0x61577278, one each for 4:3, 16:9, 3:2, 1:1, 3:4: on 5:4 /
+ * XPan / 21:9 nothing matched, so the sizes stayed the last ratio's and the row names (RAW, Large ...) went. hook_cz3
+ * (0x611f965a) reads the extra records in section 6, also available without a card. */
+.section .hook_cz1,"ax"
+ jmp cr_za1                       /* stock 0x60c15483: call 0x60c14644,[d2],16 (getZoomArea) */
+.section .hook_cz2,"ax"
+ jmp cr_za2                       /* stock 0x60c13f97: call 0x60c14644,[d2],16 (adjustZoomFrameLimitPos) */
+.section .hook_cz3,"ax"
+ jmp cr_szr                       /* stock 0x611f965a: add 0x61577278,a1 */
+ .byte 0xcb
+.section .ext6,"ax"
+cr_za1:
+ call cr_gar,[d2],16              /* the stock call */
+ call cr_zm,[],0
+ jmp cr_za1_back                  /* 0x60c15488: mov d0,d2 */
+cr_za2:
+ call cr_gar,[d2],16
+ call cr_zm,[],0
+ jmp cr_za2_back                  /* 0x60c13f9c: mov d0,d2 */
+ .balign 4
+cr_zn:                            /* zoom table reads given the crop's base (debug log) */
+ .long 0
+.section .ext13,"ax"
+cr_zm:                            /* d0 = the ratio -> the one the zoom tables have (d1 used: free after the call) */
+ cmp 5,d0
+ bne 1f
+ mov 1,d0                         /* 5:4 -> 4:3 */
+ bra 2f
+1:
+ cmp 6,d0
+ bcs 9f
+ cmp 8,d0
+ bcc 9f
+ mov 3,d0                         /* XPan / 21:9 -> 16:9 */
+2:
+ mov (cr_zn),d1
+ inc d1
+ mov d1,(cr_zn)
+9:
+ ret [],0
+ .balign 2
+cr_sizes:
+ .space 3 * 266
+cr_sizes_end:
+cr_szr:                           /* jmp from .hook_cz3, the frame of 0x611f9572: a1 = index x 266, d2 = the index,
+                                   * (56,sp) = the ratio under the cursor; d0 / d1 / MDR free, a0 kept */
+ cmp 0,d2
+ bne 8f
+ mov (56,sp),d0
+ add -5,d0
+ cmp 3,d0
+ bcc 8f                           /* not 5:4 / XPan / 21:9 */
+ mov d0,d1
+ mov cr_sizes,a1
+ mov 266,d0
+ mul d1,d0
+ add d0,a1                        /* our record (its ratio is the cursor's: the loop takes it) */
+ jmp cr_szb
+8:
+ add cr_szt,a1                    /* the stock instruction */
+ jmp cr_szb                       /* 0x611f9660 */
 .section .ext12,"ax"

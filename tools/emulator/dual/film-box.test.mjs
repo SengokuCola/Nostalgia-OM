@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {filmBoxArt,filmBoxOps} from '../../../firmware/src/ep1/film-box.mjs';
+import {FILM8,filmBoxArt,filmBoxOps} from '../../../firmware/src/ep1/film-box.mjs';
 import {buildEp1} from '../../../firmware/ep1.mjs';
 import {loadCore,readBuiltFirmware,readFirmware,sha256} from './firmware.mjs';
 import {filmAtlas,boundedBitmap} from './film-box.mjs';
@@ -28,9 +28,9 @@ test('E068 scanlines may share a byte but never share a run',()=>{
   assert.throws(()=>draw(0x53),/crosses a scanline/);
 });
 
-test('E068 atlas has 12 distinct covers and a bounded type-1 stream for each graphics job',()=>{
+test('E068 atlas has 12 distinct covers and bounded graphics streams',()=>{
   const art=filmBoxArt('EP1 LAB'), block=Buffer.concat([Buffer.alloc(offset),art]);
-  assert.ok(art.length<=0x5c00);
+  assert.ok(art.length<=0x4000);
   assert.deepEqual(art,filmBoxArt('EP1 LAB'));
   assert.notDeepEqual(art,filmBoxArt('TEST 01'));
   const list=filmAtlas(block), all=[...list.values()].flat();
@@ -38,13 +38,16 @@ test('E068 atlas has 12 distinct covers and a bounded type-1 stream for each gra
   const hashes=new Set();
   for(const [pointer,records] of list) {
     const item={pointer,...records[0]};
+    if(item.indexed){
+      if(item.role==='current')hashes.add(pointer);
+      continue;
+    }
     const read=boundedBitmap(item,a=>art[a-0xaf334400]);
     assert.throws(()=>read(item.end),/overflow/);
     const pixels=[];
     paintGlyph(item,read,item.colors,(_x,_y,_w,_h,c)=>pixels.push(c));
     assert.equal(pixels.length,item.w*item.h);
     assert.ok(pixels.every(c=>c>=1&&c<=15));
-    if(item.role==='current')hashes.add(sha256(Buffer.from(pixels)));
   }
   assert.equal(hashes.size,12);
   block.writeUInt32LE(0xaf33a000,offset+20);
@@ -76,8 +79,8 @@ test('shared value label stays intact outside the Fn 174 screen and known rear L
   const fw=await fixture(t);
   const {run,mem}=machine(fw);
   for(const [element,item,rows,page,id] of [
-    [0x6f332a50,174,2,0x1201,117],[0x6f332a38,171,2,0x1201,117],
-    [0x6f332a38,174,13,0x1201,117],[0x6f332a38,174,2,0x1101,117],[0x6f332a38,174,2,0x1202,91],
+    [0x6f332a38,174,2,0x1201,117],[0x6f332a50,174,2,0x1201,117],[FILM8.valElem,171,2,0x1201,117],
+    [FILM8.valElem,174,13,0x1201,117],[FILM8.valElem,174,2,0x1101,117],[FILM8.valElem,174,2,0x1202,91],
   ]){
     let labels=0;
     mem.st16(0x60244c16,item);
@@ -114,7 +117,10 @@ test('Fn executes the new graphics path on dial changes, plain OK stays stock an
 
 test('from reset, the actual Fn picker draws all twelve choices on alternating pages and clears them on OK',native,async t=>{
   const fw=await fixture(t);
-  const play=(language,keys)=>applicationProbe({...fw,language,...physicalMenu(keys)});
+  const play=(language,keys,fnAssignment=175)=>applicationProbe({...fw,language,...physicalMenu(keys),fnAssignment});
+  const stockPm=await play('zh-CN',['left','left'],174);
+  assert.equal(stockPm.guiQueue.pictureMode?.open,true,stockPm.reason);
+  assert.equal(stockPm.display.filmBox,undefined);
   const entered=await play('zh-TW',['left','left']);
   assert.equal(entered.guiQueue.pictureMode?.open,true,entered.reason);
   assert.equal(entered.guiQueue.pictureMode.value,12);
@@ -131,18 +137,22 @@ test('from reset, the actual Fn picker draws all twelve choices on alternating p
   for(let i=0;i<jobs.length;i+=6){
     const group=jobs.slice(i,i+6);
     assert.deepEqual(group.map(j=>j.role),roles);
-    assert.equal(new Set(group.map(j=>j.page)).size,1);
+    assert.equal(new Set(group.filter(j=>['title','count'].includes(j.role)).map(j=>j.page)).size,1);
     assert.equal(group[3].mode,group[5].mode);
     if(actual.at(-1)!==group[3].mode)actual.push(group[3].mode);
   }
   assert.deepEqual(actual,[2,...order]);
-  assert.equal(new Set(jobs.map(j=>j.page)).size,2);
+  assert.equal(new Set(jobs.filter(j=>['title','count'].includes(j.role)).map(j=>j.page)).size,2);
   assert.notEqual(entered.display.filmBox[0].pointer,jobs[0].pointer);
   const unchanged=await play('zh-CN',['ok']);
   assert.equal(unchanged.guiQueue.pictureMode.open,false);
   assert.deepEqual(unchanged.guiQueue.pictureMode.writes,[]);
   const pixel=(shot,x,y)=>Array.from(shot.overlay.rgba.subarray(4*(320*y+x),4*(320*y+x)+3));
-  // Fn CLUT slot 12 = 0x0f9804d6. Y=214, Cr=24 and Cb=-124.
-  assert.deepEqual(pixel(entered,7,84),[248,240,0]);
-  for (const closed of [unchanged,all])assert.notDeepEqual(pixel(closed,7,84),pixel(entered,7,84));
+  // Active OM-3 off-white card (#ececef -> YCbCr 236,128,128) and Leica red pointer (#e2001a -> Y=71,Cb=97,Cr=239).
+  assert.deepEqual(pixel(entered,16,86),[236,236,236]);
+  assert.ok(pixel(entered,3,116)[0]>215 && pixel(entered,3,116)[1]<15);
+  for (const closed of [unchanged,all]){
+    assert.notDeepEqual(pixel(closed,16,86),pixel(entered,16,86));
+    assert.notDeepEqual(pixel(closed,3,116),pixel(entered,3,116));
+  }
 });

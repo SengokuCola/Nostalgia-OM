@@ -1,0 +1,13 @@
+# WSL and native release builds must consume the same scripts and card bytes.
+*.sh text eol=lf
+*.command text eol=lf
+*.DAT binary
+*.BIN binary
+*.PHF binary
+*.Y33 binary
+*.elf binary
+*.ORF binary
+*.UU -text
+NOTICE text eol=lf
+LICENSE text eol=lf
+spectra/src/physical/engine.ts text eol=lf
